@@ -43,7 +43,8 @@ Equalizer/
 │       ├── response.py     # Biquad cascade response model (mirrors DSP/Biquad.cpp)
 │       ├── export.py       # JSON preset write/read
 │       └── cli.py          # measure / eqapo / visualize / plot / send
-│   └── tools/              # Sweep capture + Farina deconvolution (needs sounddevice)
+│   └── tools/              # Sweep capture + Farina deconvolution (needs sounddevice);
+│                            # loopback.py: digital check of the live audio engine (needs soundcard)
 ├── Equalizer/               # Windows APO DLL (legacy)
 │   ├── ApoDsp.{h,cpp}      # Per-block gain/EQ/clamp math, extracted from APOProcess for testability (cross-platform)
 │   ├── RegistryUtil.{h,cpp} # Registry helpers behind Dll(Un)RegisterServer, parameterized by root HKEY (Windows-only)
@@ -118,6 +119,11 @@ This repo should be kept clean and current:
 - [`LOCAL_TEST_GUIDE.md`](LOCAL_TEST_GUIDE.md) — Guide to conducting tests
 - [`TEST_PLAN.md`](TEST_PLAN.md) — end-to-end verification procedure, cold
   checkout through a real acoustic room-correction loop (phases 0–5)
+- [`LIVE_TEST_PLAN.md`](LIVE_TEST_PLAN.md) — verification against the running
+  Windows audio engine (L0–L6): digital loopback first, then acoustic, then the
+  in-repo APO and the Linux daemon. Its §1 and findings table record what is
+  actually installed and active on the test machine — re-run L0 before
+  trusting either.
 - [`TEST_RESULTS.md`](TEST_RESULTS.md) — what happened when it was run, with
   the numbers. Read this before claiming any part of the system works.
 - [`REPORT_APO_INSTALL_ATTEMPTS.md`](REPORT_APO_INSTALL_ATTEMPTS.md) — Description of past problems with installation of APO on Windows machine

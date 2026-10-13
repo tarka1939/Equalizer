@@ -73,6 +73,40 @@ The resulting WAV is an impulse response, so pass `--ir`:
 eq-curvegen eqapo --input room_before.wav --ir --output room_curve.txt
 ```
 
+### Digital loopback: what the audio engine actually applies
+
+`loopback.py` plays the sweep to a render endpoint and records that endpoint's
+WASAPI *loopback* — the mix after its APOs have processed it — then compares
+the measured transfer function with the response an Equalizer APO config
+should produce. No microphone and no room are involved, and the absolute level
+is kept, so a `Preamp:` line is checked as well:
+
+```bash
+python loopback.py --list                                 # endpoints and mix rates
+python loopback.py --device DC04U                         # expect flat: nothing installed
+python loopback.py --device DC04U --expect curve.txt      # expect exactly this config
+```
+
+It exits non-zero unless every point from 30 Hz to 16 kHz is within
+`--tolerance` (0.25 dB). It is the digital half of
+[`LIVE_TEST_PLAN.md`](../../LIVE_TEST_PLAN.md): it proves the right curve is in
+the audio path before an acoustic measurement judges what that curve does to
+the room.
+
+Needs `pip install soundcard` (WASAPI loopback, which `sounddevice`'s PortAudio
+build does not expose) as well as `sounddevice`. Endpoints are chosen by name
+substring, never by index, and the sweep plays at the endpoint's own mix rate
+so the engine never resamples. Both choices fix live failures: see
+`LIVE_TEST_PLAN.md` findings F1 and F2.
+
+It divides spectra directly instead of using `deconvolve()`. Over a digital
+path division is exact, and `deconvolve()` is not: its 256-sample pre-peak
+window clips low-frequency pre-ringing (`LIVE_TEST_PLAN.md` F4). Validated
+offline against a simulated engine, at 44.1 and 48 kHz, with a latency offset
+and with different curves on L and R: max error 0.0001 dB. A deliberately
+wrong expectation (L and R swapped) fails by 9.2 dB. On real hardware, a
+bypassed DC04U measured 0.000 dB.
+
 ### Never analyse the raw sweep or its recording
 
 `capture.py` writes the deconvolved impulse response, which is the only thing

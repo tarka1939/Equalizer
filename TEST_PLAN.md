@@ -15,6 +15,9 @@ Related documents:
 - [`README.md`](README.md) — build overview.
 - [`TEST_RESULTS.md`](TEST_RESULTS.md) — what actually happened when this
   plan was executed, including the Phase 3 numbers.
+- [`LIVE_TEST_PLAN.md`](LIVE_TEST_PLAN.md) — verification against the running
+  audio engine. Phases 0–2 here are its gate; its digital loopback checks give
+  Phases 3 and 4 an exact pass criterion.
 
 ---
 
@@ -182,12 +185,14 @@ pointless.
 **Expected:**
 
 ```
-88 passed, 1 warning
+188 passed, 2 warnings
 ```
 
-The single warning is expected: `test_output_length_matches_bands` deliberately
-requests a 20 Hz band from a measurement that starts at 23.4 Hz, exercising the
-out-of-range warning. A warning here is the feature working.
+Both warnings are expected, and both are the feature working:
+`test_output_length_matches_bands` deliberately requests a 20 Hz band from a
+measurement that starts at 23.4 Hz, exercising the out-of-range warning; and
+`test_parametric.py` feeds the parametric solver an already-flat response,
+exercising its "placed no filters" warning.
 
 ### 1.5 GUI
 
@@ -554,7 +559,9 @@ endpoint) → §3 (verify loaded) → §4/§5 (disable and uninstall).
 
 **Expected audibly:** the built-in default curve is a "smiley" — +5 dB at
 31 Hz, +3 at 62, +2 at 125, flat mids, +2 at 4 kHz, +3 at 8 kHz, +5 at 16 kHz.
-Bass and treble should lift noticeably versus bypass.
+Bass and treble should lift noticeably versus bypass. That is a weak test;
+[`LIVE_TEST_PLAN.md`](LIVE_TEST_PLAN.md) L4 measures the curve through the
+endpoint's loopback and holds it to ±0.25 dB.
 
 **If audio goes silent**, unlock the endpoint and restore per §4 immediately.
 There is no IPC to the APO on Windows, so the curve is compiled-in — it is not
@@ -612,10 +619,10 @@ sudo apt install cmake libpipewire-0.3-dev && cmake -B build -DCMAKE_BUILD_TYPE=
 [ ] 1.2  Equalizer.dll .......... all 4 configurations build
 [ ] 1.3  RegistryUtilTests ...... 28 checks, 0 failures
 [ ] 1.3  ComExportsTests ........ 42 checks, 0 failures
-[ ] 1.4  pytest ................. 88 passed, 1 expected warning
+[ ] 1.4  pytest ................. 188 passed, 2 expected warnings
 [ ] 1.5  GUI .................... 0 warnings, 0 errors
 [ ] 1.6  eq-daemon ............ starts, exits 1 on the IPC stub
-[ ] 2.2  Synthetic curve ........ 125 Hz ≈ -9.6, 2 kHz ≈ +4.1
+[ ] 2.2  Synthetic curve ........ 125 Hz ≈ -9.0, 2 kHz ≈ +4.8, preamp -4.07
 [ ] 3.1  "Before" IR captured from REW
 [ ] 3.2  Curve generated, no bands pinned at the clip limit
 [ ] 3.3  Curve applied in Equalizer APO, no clipping

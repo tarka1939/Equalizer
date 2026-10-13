@@ -294,6 +294,67 @@ previous ones rather than replacing them.
 
 ---
 
+## Run 2 — 2026-10-13, live environment: L0–L2.1
+
+**Procedure:** [`LIVE_TEST_PLAN.md`](LIVE_TEST_PLAN.md).
+**Commit:** `aadbbc5`, plus `CurveGen/tools/loopback.py` from the commit that
+adds this entry.
+**Outcome:** offline gate green; the loopback harness is bit-exact on the DUT;
+**L2.2 onward blocked** because Equalizer APO is not attached to any active
+endpoint (F3).
+
+### L1 — offline gate (`TEST_PLAN.md` phases 0–2)
+
+| Step | Expected | Actual |
+|---|---|---|
+| 1.1 ctest | 7/7 | ✅ 7/7 |
+| 1.2 APO DLL | 4 configurations | ✅ all 4 (only pre-existing `C4003` / `C4267` warnings) |
+| 1.3 RegistryUtilTests | 28 checks, 0 failures | ✅ |
+| 1.3 ComExportsTests | 42 checks, 0 failures | ✅ |
+| 1.4 pytest | 188 passed, 2 warnings | ✅ — the plan still said 88 / 1 (F7, fixed) |
+| 1.5 GUI | 0 warnings, 0 errors | ✅ |
+| 1.6 eq-daemon | exits 1 on the IPC stub | ✅ |
+| 2.2 Synthetic curve | −9.01 @ 125 Hz, +4.84 @ 2 kHz, preamp −4.07 | ✅ every band to the decimal |
+
+Environment: Python 3.14 venv, .NET SDK 10.0.302, Equalizer APO 1.4.2,
+`soundcard` and `sounddevice` 0.5.6 (PortAudio V19.7.0-devel).
+
+### L2.1 — loopback harness on the DUT
+
+`loopback.py --device DC04U --amp 0.01`, at the endpoint's 44.1 kHz mix rate:
+
+| | max \|error\| | offset | pre-roll floor | peak |
+|---|---|---|---|---|
+| L | 0.000 dB | −0.000 dB | −300 dBFS | −40.0 dBFS (= input) |
+| R | 0.000 dB | −0.000 dB | | |
+
+The path is bit-transparent, at unity gain. That also proves Equalizer APO is
+**not** running on this endpoint: `config.txt` includes `1060C.txt`
+(preamp −11 dB plus thirteen filters), which would be unmistakable here.
+
+### L2.1b — default output (Realtek), informational
+
+Same command, `--device Realtek`, 48 kHz, run twice:
+
+| | 31 Hz | 125 Hz | 250 Hz | 500 Hz | 1 kHz | 4 kHz | 16 kHz |
+|---|---|---|---|---|---|---|---|
+| L | −92.8 | −73.5 | −72.3 | −70.2 | −69.0 | −61.7 | −60.0 |
+| R | +2.65 | +2.19 | +5.67 | +5.20 | −3.25 | −1.77 | −0.60 |
+
+Peak −30.3 dBFS from a −40.0 dBFS sweep. R repeats to 0.01 dB across both
+runs, so this is deterministic OEM processing, not noise; `soundcard` also
+reported loopback data discontinuities on this endpoint (none on the DC04U).
+Two consequences: this endpoint cannot serve as a test target, and loopback
+demonstrably taps the signal *after* the endpoint's APOs — which is what makes
+the flat L2.1 result meaningful.
+
+### Not run
+
+L2.2–L2.4 and L3 (blocked on F3), L4 (needs admin), L5 (needs `sudo apt
+install` in WSL), L6.
+
+---
+
 ## Appendix — capture tooling
 
 Written for this run and **now part of the repo**, at
