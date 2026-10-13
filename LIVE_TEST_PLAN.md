@@ -23,6 +23,17 @@ its Preamp. Only once a stage is digitally proven does an acoustic measurement
 right curve in the audio path?" from "does that curve fix the room?", which
 Run 1 could not separate.
 
+WASAPI loopback is **not** a hardware loopback or a "Stereo Mix" input, and
+the device doesn't need one. The Windows audio engine offers it on every render
+endpoint, USB DACs included: a client opens the *render* endpoint with
+`AUDCLNT_STREAMFLAGS_LOOPBACK` and gets a copy of the samples the engine is
+about to hand to the driver. That fixes what it can and cannot see. It sees
+everything inside the engine, which is where Equalizer APO and this repo's APO
+both run. It sees nothing past the driver: the device's own DSP, its DAC, the
+analogue stage, the speakers, the room. Those belong to L3. That the tap sits
+after the APOs is shown on this machine by L2.1b; L2.2 is the direct check for
+Equalizer APO.
+
 Tool: [`CurveGen/tools/loopback.py`](CurveGen/tools/loopback.py).
 
 **Who runs what.** Each step is tagged:
