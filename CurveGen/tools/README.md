@@ -100,8 +100,8 @@ so the engine never resamples. Both choices fix live failures: see
 `LIVE_TEST_PLAN.md` findings F1 and F2.
 
 It divides spectra directly instead of using `deconvolve()`. Over a digital
-path division is exact, and `deconvolve()` is not: its 256-sample pre-peak
-window clips low-frequency pre-ringing (`LIVE_TEST_PLAN.md` F4). Validated
+path division is exact, and windowing an IR is not — `deconvolve()` still
+leaves ~0.1 dB at 31–62 Hz (see "What has been verified"). Validated
 offline against a simulated engine, at 44.1 and 48 kHz, with a latency offset
 and with different curves on L and R: max error 0.0001 dB. A deliberately
 wrong expectation (L and R swapped) fails by 9.2 dB. On real hardware, a
@@ -144,9 +144,24 @@ error, referenced to 1 kHz:
 |---|---|---|---|
 | Error | −1.5 dB | −1.3 dB | ≤ 0.35 dB |
 
-Unchanged down to −20 dB SNR. The low-frequency error is expected rather than a
-defect: a 16384-sample IR at 48 kHz is 341 ms, which limits resolution at 31 Hz.
-Treat the bottom two bands as ±1.5 dB.
+Unchanged down to −20 dB SNR. That low-frequency error was put down to IR
+length (a 16384-sample IR at 48 kHz is 341 ms). **It was mostly the window
+instead:** `deconvolve()` kept only 256 samples ahead of the IR peak, which
+cuts off the band-limited impulse's low-frequency pre-ringing. Re-measured
+through `load_impulse_response` + 1/3-octave smoothing against a known room
+(62.5 Hz Q 4 +6 dB, 125 Hz +8 dB, 2 kHz −6 dB), with the truth smoothed
+identically so only the deconvolution's own error remains:
+
+| Pre-peak window | 31 Hz | 62 Hz | 125 Hz | ≥ 250 Hz |
+|---|---|---|---|---|
+| 256 (before) | 0.79 dB | 0.52 dB | 0.14 dB | ≤ 0.07 dB |
+| **4096 (now)** | **0.10 dB** | **0.13 dB** | **0.01 dB** | ≤ 0.02 dB |
+
+Same at 20 dB SNR (Run 1's level). 4096 samples stay far ahead of the
+harmonic-distortion products, which land ~0.6 s before the peak; a heavily
+soft-clipped input measures the same with either window. See
+`LIVE_TEST_PLAN.md` F4. Measurements captured before this change — all of
+Run 1 — carry the larger low-frequency error.
 
 `capture.py` cannot be validated without hardware; it is the sweep/record/write
 wrapper around the part that can be.

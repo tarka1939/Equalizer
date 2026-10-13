@@ -24,6 +24,16 @@ def inverse_filter(x, f1=20.0, f2=20000.0, dur=6.0, sr=48000):
     return (x[::-1] * np.exp(-t * L)).astype(np.float64)
 
 
+# Samples kept ahead of the IR peak. The deconvolved impulse is band-limited to
+# the sweep's 20 Hz floor, so it rings for tens of milliseconds on *both* sides
+# of its peak; cutting that pre-ringing off removes low-frequency energy. At
+# 256 this cost 0.79 / 0.52 dB at 31 / 62 Hz (offline, through
+# load_impulse_response); at 4096 (85 ms at 48 kHz) 0.10 / 0.13 dB, with or
+# without noise. Harmonic distortion products land ~0.6 s ahead of the peak for
+# a 6 s 20 Hz-20 kHz sweep, so this stays well clear of them.
+PRE_PEAK = 4096
+
+
 def deconvolve(recorded, inv, sr=48000, ir_len=16384):
     """Recover the impulse response, keeping ir_len samples around the peak."""
     n = 1
@@ -31,7 +41,7 @@ def deconvolve(recorded, inv, sr=48000, ir_len=16384):
         n *= 2
     full = np.fft.irfft(np.fft.rfft(recorded, n) * np.fft.rfft(inv, n), n)
     peak = int(np.argmax(np.abs(full)))
-    pre = min(peak, 256)
+    pre = min(peak, PRE_PEAK)
     ir = full[peak - pre: peak - pre + ir_len]
     if len(ir) < ir_len:
         ir = np.pad(ir, (0, ir_len - len(ir)))

@@ -97,6 +97,12 @@ Max 0.87 dB, mean 0.26 dB, unchanged at −60 and −40 dB SNR; degrading only t
 1.05 dB max at −20 dB SNR. The low-frequency error is expected: a
 16384-sample IR at 48 kHz is 341 ms, which limits resolution at 31 Hz.
 
+> **Later correction (Run 2):** the low-frequency error was mostly
+> `deconvolve()` keeping only 256 samples ahead of the IR peak, not IR length.
+> Widening that window to 4096 brings 31 / 62 Hz from 0.79 / 0.52 dB to
+> 0.10 / 0.13 dB offline. Every Run 1 measurement predates the fix, so its
+> 31 and 62 Hz values carry that bias — `LIVE_TEST_PLAN.md` F4.
+
 > A first version of the validation script reported a spurious constant
 > ~1.85 dB error. The script was wrong, not the deconvolution — it compared a
 > *single* filter's response against the *cascade's*. Recorded here because the

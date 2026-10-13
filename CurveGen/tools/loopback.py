@@ -112,11 +112,12 @@ def transfer_db(rec, played, sr, freqs):
     """|H(f)| in dB of one loopback channel, at `freqs`: |Rec(f)| / |Played(f)|.
 
     Plain spectral division, not sweep.deconvolve(). Over a noise-free digital
-    path division is exact, and deconvolve() is not: it keeps only 256 samples
-    ahead of the IR peak, which clips the band-limited impulse's low-frequency
-    pre-ringing. On a simulated path that cost 0.73 dB at 30 Hz and 0.62 dB at
-    125 Hz, against 0.000 dB here. The FFT is long enough that the linear
-    convolution never wraps, and magnitude ignores the engine's latency.
+    path division is exact, and windowing an IR never is: deconvolve() truncates
+    the band-limited impulse's low-frequency ringing, which cost ~0.1 dB at
+    31-62 Hz even after its pre-peak window was widened (0.7 dB before). That
+    is fine for a room and too much for a 0.25 dB pass threshold. The FFT is
+    long enough that the linear convolution never wraps, and magnitude ignores
+    the engine's latency.
     """
     n = 1 << int(np.ceil(np.log2(len(rec) + len(played))))
     h = np.abs(np.fft.rfft(rec, n)) / np.maximum(np.abs(np.fft.rfft(played, n)), 1e-20)
