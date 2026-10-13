@@ -25,15 +25,24 @@ pip install sounddevice
 
 ## Use
 
-Find your device indices, set `OUT_DEV` / `IN_DEV` at the top of `capture.py`,
-then measure:
+List the WASAPI devices, then measure, naming the playback device and the
+microphone by any unique part of their names:
 
 ```bash
-python -c "import sounddevice; print(sounddevice.query_devices())"
-python capture.py room_before.wav 0.10
+python capture.py --list
+python capture.py room_before.wav 0.10 --out-dev DC04U --in-dev "Zestaw mikrofonów"
 ```
 
-The second argument is playback amplitude.
+The second argument is playback amplitude. `--out-dev` / `--in-dev` default to
+the `OUT_DEV` / `IN_DEV` names at the top of `capture.py`. Devices are matched
+by name, not index, because indices are reassigned whenever any endpoint
+appears or disappears — a stale one silently measures the wrong speaker.
+
+The sweep plays at the playback device's own mix rate (shown by `--list`), and
+the IR is written at that rate. That keeps the chain under test free of
+resampling, and since CurveGen models a curve at its input file's rate, the
+solved curve matches what Equalizer APO actually runs. If the mic's rate
+differs, Windows converts the capture side.
 
 ### Measuring one speaker at a time
 

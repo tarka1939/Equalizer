@@ -384,15 +384,16 @@ installed on that machine.
 
 ```cmd
 pip install sounddevice
-python -c "import sounddevice; print(sounddevice.query_devices())"
+python capture.py --list
 ```
 
-Set `OUT_DEV` / `IN_DEV` at the top of `CurveGen/tools/capture.py` from that
-listing, then, **from that directory** (`capture.py` imports `sweep` as a
-sibling):
+Run both **from `CurveGen/tools`** (`capture.py` imports `sweep` as a
+sibling). Pick the playback device and microphone from that listing by any
+unique part of their names (defaults: `OUT_DEV` / `IN_DEV` at the top of
+`capture.py`):
 
 ```cmd
-python capture.py room_before.wav 0.10
+python capture.py room_before.wav 0.10 --out-dev DC04U --in-dev "Zestaw mikrofonów"
 ```
 
 The second argument is playback amplitude. `capture.py` prints input peak and

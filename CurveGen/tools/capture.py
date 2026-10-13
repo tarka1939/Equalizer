@@ -6,10 +6,12 @@ measures their sum at the microphone, which is a different (and much less
 useful) thing: the two arrivals comb-filter against each other at the mic and
 the result describes neither speaker.
 
+  python capture.py --list                        # WASAPI devices and mix rates
   python capture.py room.wav                      # all output channels (as before)
   python capture.py room.wav --amp 0.13           # pick the level
   python capture.py room.wav --channel L          # left speaker only
   python capture.py --channels L,R --prefix room  # both, in sequence
+  python capture.py room.wav --out-dev Realtek --in-dev DC04U   # other devices
 
 The last form writes room_L.wav and room_R.wav, which is exactly what
 `eq-curvegen eqapo --channel-input L=room_L.wav --channel-input R=room_R.wav`
@@ -28,8 +30,11 @@ import sounddevice as sd
 
 from sweep import make_sweep, inverse_filter, deconvolve
 
-SR, DUR, F1, F2 = 48000, 6.0, 20.0, 20000.0
-OUT_DEV, IN_DEV = 13, 15          # set from sounddevice.query_devices()
+DUR, F1, F2 = 6.0, 20.0, 20000.0
+# WASAPI endpoints, matched by name substring (see --list). Not indices: those
+# are reassigned whenever any endpoint appears or disappears, and a stale one
+# silently measures a different speaker (LIVE_TEST_PLAN.md F1).
+OUT_DEV, IN_DEV = "DC04U", "Zestaw mikrofonów"
 OUT_CHANNELS = 2                  # output channels the device expects
 
 # Position acronym -> 0-based output channel, matching Equalizer APO's layout
@@ -52,10 +57,44 @@ def resolve_channel(name, out_channels=OUT_CHANNELS):
     return idx
 
 
-def measure(out_wav, amp=0.10, pre=0.5, post=1.0, channel=None, out_channels=OUT_CHANNELS):
+def find_device(substr, kind):
+    """WASAPI device index whose name contains `substr`; kind is 'input' or 'output'."""
+    wasapi = next(i for i, a in enumerate(sd.query_hostapis()) if "WASAPI" in a["name"])
+    hits = [d for d in sd.query_hostapis(wasapi)["devices"]
+            if sd.query_devices(d)[f"max_{kind}_channels"] > 0
+            and substr.lower() in sd.query_devices(d)["name"].lower()]
+    if len(hits) != 1:
+        names = [sd.query_devices(d)["name"] for d in sd.query_hostapis(wasapi)["devices"]
+                 if sd.query_devices(d)[f"max_{kind}_channels"] > 0]
+        raise SystemExit(f"{kind} device {substr!r} matched {len(hits)} WASAPI devices; have {names}")
+    return hits[0]
+
+
+def open_devices(out_name=OUT_DEV, in_name=IN_DEV, out_channels=OUT_CHANNELS):
+    """Resolve both devices and pick the rate; fail before anything plays.
+
+    The rate is the *output's* shared-mode mix rate, so the chain under test
+    is never resampled -- and since CurveGen models the curve at the IR file's
+    rate, the solved curve then matches what Equalizer APO runs at. If the mic
+    runs at a different rate, Windows converts the capture side only
+    (LIVE_TEST_PLAN.md F2).
+    """
+    out_dev, in_dev = find_device(out_name, "output"), find_device(in_name, "input")
+    sr = int(sd.query_devices(out_dev)["default_samplerate"])
+    extra = (sd.WasapiSettings(auto_convert=True), sd.WasapiSettings())
+    sd.check_input_settings(device=in_dev, channels=1, dtype="float32",
+                            extra_settings=extra[0], samplerate=sr)
+    sd.check_output_settings(device=out_dev, channels=out_channels, dtype="float32",
+                             extra_settings=extra[1], samplerate=sr)
+    return out_dev, in_dev, sr, extra
+
+
+def measure(out_wav, amp=0.10, pre=0.5, post=1.0, channel=None, out_channels=OUT_CHANNELS,
+            devices=None):
     """Sweep, record, deconvolve, write an IR. `channel` = None means all."""
-    x = make_sweep(F1, F2, DUR, SR)
-    sig = np.concatenate([np.zeros(int(pre * SR)), x * amp, np.zeros(int(post * SR))])
+    out_dev, in_dev, sr, extra = devices or open_devices()
+    x = make_sweep(F1, F2, DUR, sr)
+    sig = np.concatenate([np.zeros(int(pre * sr)), x * amp, np.zeros(int(post * sr))])
 
     idx = resolve_channel(channel, out_channels)
     play = np.zeros((len(sig), out_channels), dtype=np.float32)
@@ -64,18 +103,18 @@ def measure(out_wav, amp=0.10, pre=0.5, post=1.0, channel=None, out_channels=OUT
     else:
         play[:, idx] = sig
 
-    rec = sd.playrec(play, samplerate=SR, channels=1,
-                     device=(IN_DEV, OUT_DEV), dtype='float32', blocking=True)
+    rec = sd.playrec(play, samplerate=sr, channels=1, device=(in_dev, out_dev),
+                     dtype='float32', extra_settings=extra, blocking=True)
     r = rec[:, 0].astype(np.float64)
 
     peak = float(np.max(np.abs(r)))
-    noise = float(np.sqrt(np.mean(r[:int(pre * SR * 0.8)] ** 2))) + 1e-12
-    rms = float(np.sqrt(np.mean(r[int(pre * SR):int((pre + DUR) * SR)] ** 2)))
+    noise = float(np.sqrt(np.mean(r[:int(pre * sr * 0.8)] ** 2))) + 1e-12
+    rms = float(np.sqrt(np.mean(r[int(pre * sr):int((pre + DUR) * sr)] ** 2)))
 
-    ir, _ = deconvolve(r, inverse_filter(x, F1, F2, DUR, SR), SR)
-    wav.write(out_wav, SR, ir.astype(np.float32))
+    ir, _ = deconvolve(r, inverse_filter(x, F1, F2, DUR, sr), sr)
+    wav.write(out_wav, sr, ir.astype(np.float32))
     where = "all channels" if idx is None else f"channel {channel}"
-    print(f"{out_wav} [{where}]: peak {20 * np.log10(peak + 1e-12):+.1f} dBFS, "
+    print(f"{out_wav} [{where}, {sr} Hz]: peak {20 * np.log10(peak + 1e-12):+.1f} dBFS, "
           f"SNR {20 * np.log10(rms / noise):.1f} dB"
           + ("   *** CLIPPING ***" if peak >= 0.999 else ""))
     return ir
@@ -95,7 +134,23 @@ def main(argv=None):
                    help="Filename prefix for --channels; writes <prefix>_<CH>.wav")
     p.add_argument("--out-channels", type=int, default=OUT_CHANNELS,
                    help=f"Output channels the device expects (default {OUT_CHANNELS})")
+    p.add_argument("--out-dev", default=OUT_DEV,
+                   help=f"Playback device, WASAPI name substring (default {OUT_DEV!r})")
+    p.add_argument("--in-dev", default=IN_DEV,
+                   help=f"Microphone, WASAPI name substring (default {IN_DEV!r})")
+    p.add_argument("--list", action="store_true", help="List WASAPI devices and exit")
     args = p.parse_args(argv)
+
+    if args.list:
+        wasapi = next(i for i, a in enumerate(sd.query_hostapis()) if "WASAPI" in a["name"])
+        for d in sd.query_hostapis(wasapi)["devices"]:
+            info = sd.query_devices(d)
+            kind = "out" if info["max_output_channels"] else "in "
+            print(f"  {kind}  {info['name']!r:45} {int(info['default_samplerate'])} Hz")
+        return 0
+    devices = open_devices(args.out_dev, args.in_dev, args.out_channels)
+    print(f"playing on {sd.query_devices(devices[0])['name']!r}, recording from "
+          f"{sd.query_devices(devices[1])['name']!r}, {devices[2]} Hz")
 
     amp = args.amp if args.amp is not None else (
         args.amp_positional if args.amp_positional is not None else 0.10)
@@ -109,12 +164,13 @@ def main(argv=None):
         for name in names:
             out = f"{args.prefix}_{name.upper()}.wav"
             input(f"\nAbout to measure {name.upper()} -> {out}. Press Enter when ready…")
-            measure(out, amp=amp, channel=name, out_channels=args.out_channels)
+            measure(out, amp=amp, channel=name, out_channels=args.out_channels, devices=devices)
         return 0
 
     if not args.output:
         p.error("an output file is required (or use --channels with --prefix)")
-    measure(args.output, amp=amp, channel=args.channel, out_channels=args.out_channels)
+    measure(args.output, amp=amp, channel=args.channel, out_channels=args.out_channels,
+            devices=devices)
     return 0
 
 

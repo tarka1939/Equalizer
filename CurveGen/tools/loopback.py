@@ -56,7 +56,8 @@ def find_speaker(substr):
     """Match a render endpoint by name substring -- never by index.
 
     Device indices are reassigned whenever an endpoint appears or disappears;
-    capture.py's hardcoded OUT_DEV drifted onto the wrong speaker that way.
+    capture.py's once-hardcoded OUT_DEV drifted onto the wrong speaker that way
+    (LIVE_TEST_PLAN.md F1).
     """
     import soundcard as sc
     hits = [s for s in sc.all_speakers() if substr.lower() in s.name.lower()]

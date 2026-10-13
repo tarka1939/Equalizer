@@ -80,7 +80,7 @@ this snapshot without anything in the repo changing.
 | L2.2 | Equalizer APO applies a CurveGen curve exactly | you → agent | ⛔ blocked on F3 |
 | L2.3 | Parametric and per-channel configs, in the live engine | agent | ⛔ after L2.2 |
 | L2.4 | Auto-preamp prevents clipping in the live engine | agent + you | ⛔ after L2.2 |
-| L3 | Acoustic loop with the current solvers | you + agent | ⛔ after L2.2, F1, F2 |
+| L3 | Acoustic loop with the current solvers | you + agent | ⛔ after L2.2 (F1, F2, F4 fixed) |
 | L4 | **In-repo `Equalizer.dll` processes live audio** | you (admin) → agent | ⏳ ready to run |
 | L5 | Linux daemon: first compile, then a live PipeWire graph | you (sudo) → agent | ⏳ needs packages |
 | L6 | GUI smoke on Windows | agent | ⏳ |
@@ -247,7 +247,10 @@ on the loopback — this is the cleanest place to see it.
 (cascade, parametric, per-channel) — **none of which has run on hardware.**
 
 Preconditions: L2.2 green, so the curve in the audio path is known to be
-exactly the one generated; F1 and F2 fixed in `capture.py`.
+exactly the one generated. Capture with
+`capture.py --out-dev DC04U --in-dev "Zestaw mikrofonów"` (F1, F2, F4 are
+fixed, so this is the first acoustic run without a stale device index, a
+resampled path, or the low-frequency window error).
 
 | Step | Pass criterion |
 |---|---|
@@ -357,8 +360,8 @@ change or listed as an open blocker above.
 
 | # | Finding | Impact | Status |
 |---|---|---|---|
-| F1 | `capture.py` hardcodes `OUT_DEV, IN_DEV = 13, 15`. Device 13 is now the **Realtek** speakers; the DC04U moved to 12. | Run as-is, L3 would measure the wrong output and nothing would say so. | Open — select devices by name, as `loopback.py` does |
-| F2 | The DC04U's mix rate is now **44.1 kHz**; `capture.py` and CurveGen's model assume 48 kHz. | WASAPI shared mode rejects or resamples; the model drifts up to 0.54 dB near 13 kHz. | Open |
+| F1 | `capture.py` hardcodes `OUT_DEV, IN_DEV = 13, 15`. Device 13 is now the **Realtek** speakers; the DC04U moved to 12. | Run as-is, L3 would measure the wrong output and nothing would say so. | **Fixed** — `--out-dev` / `--in-dev` by name, resolved and checked before anything plays |
+| F2 | The DC04U's mix rate is now **44.1 kHz**; `capture.py` assumed 48 kHz. | WASAPI shared mode rejects or resamples; a 48 kHz model drifts up to 0.54 dB near 13 kHz. | **Fixed** — `capture.py` plays and writes the IR at the output's mix rate, and CurveGen models at the IR's rate. Smoke-tested live: DC04U @ 44.1 kHz + 48 kHz mic |
 | F3 | Equalizer APO is attached only to an unplugged endpoint. `config.txt`'s `# Device:` header names two endpoints that no longer exist; the DC04U re-enumerated under a new GUID. L2.1 confirms it functionally: `1060C.txt` would be visible in the loopback, and the path is flat. | Blocks L2.2–L3. Also means `1060C.txt` is **not currently applied** to anything you listen on. | Needs you (Configurator + reboot) |
 | F4 | `sweep.deconvolve()` keeps only 256 samples before the IR peak, clipping the band-limited impulse's low-frequency pre-ringing. Offline, through the real loader: **−0.79 / −0.52 dB** error at 31 / 62 Hz; with 4096 samples, **+0.10 / −0.13 dB**. `tools/README.md` attributes the LF error to IR length instead. | Every acoustic IR so far, including Run 1's 62 Hz room mode, carries this error. | **Fixed** — `PRE_PEAK = 4096`; same result at 20 dB SNR, and no distortion leakage |
 | F5 | Every endpoint carries Windows 11 `PKEY_CompositeFX_*` keys (`{d3993a3f…},5/6`); `LOCAL_TEST_GUIDE.md` writes only the legacy `PKEY_FX_*` keys. | Possible contributor to the old APO install failures. **Hypothesis, not established** — L2.2 and L4 A/B test it. | Open |
