@@ -49,8 +49,8 @@ static constexpr uint32_t kFirMaxImpulseLength = EqState::kMaxFirTaps;
 // was called with the channel count parsed out of the negotiated format while
 // Process() was hardcoded to 2: whenever those disagreed,
 // OverlapAdd::Process()'s `channels != m_channels` guard fired and the FIR
-// stage silently did nothing at all. One constant now drives both, and
-// OnParamChanged only takes the sample rate from the negotiated format.
+// stage silently did nothing at all. One constant now drives both. The sample
+// rate comes from the graph clock in OnProcess(); see the note there.
 static constexpr uint32_t kFilterChannels = 2;
 
 // Upper bound on frames per callback that the interleave buffer is sized for.
@@ -79,11 +79,15 @@ struct PipeWireBackend::EqCore {
 };
 
 // ── Port descriptors ──────────────────────────────────────────────────────────
-static const struct spa_audio_info_raw s_audioInfo = {
-    .format   = SPA_AUDIO_FORMAT_F32P,   // planar float
-    .rate     = 48000,
-    .channels = kFilterChannels,
-};
+// Zero-initialised, then filled: designated initializers are not C++17, and
+// GCC's extension still wants every member named (flags, position).
+static const struct spa_audio_info_raw s_audioInfo = [] {
+    struct spa_audio_info_raw i{};
+    i.format   = SPA_AUDIO_FORMAT_F32P;   // planar float
+    i.rate     = 48000;
+    i.channels = kFilterChannels;
+    return i;
+}();
 
 // ── Constructor / Destructor ──────────────────────────────────────────────────
 PipeWireBackend::PipeWireBackend(EqState* state)
@@ -142,6 +146,13 @@ void PipeWireBackend::StopControlThread() {
     if (m_controlThread.joinable()) m_controlThread.join();
 }
 
+static std::array<float, kBandCount> CentreFrequencies() {
+    std::array<float, kBandCount> centres{};
+    for (int i = 0; i < kBandCount; ++i)
+        centres[i] = kDefaultCentreHz[i];
+    return centres;
+}
+
 void PipeWireBackend::ControlLoop() {
     // Everything in this loop is non-RT: it may allocate, lock, and run FFTs.
     std::array<float, EqState::kMaxFirTaps> irBuf{};
@@ -160,6 +171,12 @@ void PipeWireBackend::ControlLoop() {
             if (ok) {
                 m_eq->interleaved.assign(
                     static_cast<size_t>(kMaxFramesPerCallback) * kFilterChannels, 0.0f);
+
+                // Prepare() keeps the biquads' coefficients, and those were
+                // designed for the *old* rate: run unchanged at 44.1 kHz, a
+                // 48 kHz design lands every band 8.8% low (up to ~0.9 dB of
+                // error on the test curve). Redesign at the new rate.
+                m_eq->eq.SetBandsPeaking(CentreFrequencies(), m_eq->gains, 1.0f);
 
                 // Prepare() preserves the IIR curve but drops the FIR (see
                 // EqPipeline::Prepare's contract), so replay the taps. Done
@@ -181,8 +198,10 @@ void PipeWireBackend::ControlLoop() {
             } else {
                 m_eq->sample_rate = sr;
                 m_eq->channels    = kFilterChannels;
-                std::cout << "[PipeWire] Format applied: " << sr << " Hz, "
-                          << kFilterChannels << "ch\n";
+                m_state->sample_rate.store(sr);
+                m_state->channels.store(kFilterChannels);
+                std::cout << "[PipeWire] Rate applied: " << sr << " Hz, "
+                          << kFilterChannels << "ch" << std::endl;
             }
         }
 
@@ -191,10 +210,7 @@ void PipeWireBackend::ControlLoop() {
         //    mid-block -- no handshake needed, unlike Prepare() above.
         std::array<float, kBandCount> newGains{};
         if (m_state->ConsumePending(newGains)) {
-            std::array<float, kBandCount> centres{};
-            for (int i = 0; i < kBandCount; ++i)
-                centres[i] = kDefaultCentreHz[i];
-            m_eq->eq.SetBandsPeaking(centres, newGains, 1.0f);
+            m_eq->eq.SetBandsPeaking(CentreFrequencies(), newGains, 1.0f);
             m_eq->gains = newGains;
         }
 
@@ -226,19 +242,27 @@ void PipeWireBackend::ControlLoop() {
 bool PipeWireBackend::Open() {
     pw_init(nullptr, nullptr);
 
-    m_loop = pw_main_loop_new(nullptr);
+    {
+        pw_main_loop* loop = pw_main_loop_new(nullptr);
+        std::lock_guard<std::mutex> lock(m_lifecycleMutex);
+        m_loop = loop;
+    }
     if (!m_loop) {
         std::cerr << "[PipeWire] pw_main_loop_new failed\n";
-        pw_deinit();
+        TearDown();
         return false;
     }
 
-    // Filter events
-    static const pw_filter_events filter_events = {
-        .version    = PW_VERSION_FILTER_EVENTS,
-        .process    = OnProcess,
-        .param_changed = OnParamChanged,
-    };
+    // Filter events. Assigned field by field rather than with designated
+    // initializers: C++ requires those in declaration order (param_changed
+    // comes before process in pw_filter_events), and C++17 doesn't have them.
+    static const pw_filter_events filter_events = [] {
+        pw_filter_events e{};
+        e.version       = PW_VERSION_FILTER_EVENTS;
+        e.param_changed = OnParamChanged;
+        e.process       = OnProcess;
+        return e;
+    }();
 
     m_filter = pw_filter_new_simple(
         pw_main_loop_get_loop(m_loop),
@@ -253,9 +277,7 @@ bool PipeWireBackend::Open() {
 
     if (!m_filter) {
         std::cerr << "[PipeWire] pw_filter_new_simple failed\n";
-        pw_main_loop_destroy(m_loop);
-        m_loop = nullptr;
-        pw_deinit();
+        TearDown();
         return false;
     }
 
@@ -281,11 +303,7 @@ bool PipeWireBackend::Open() {
 
     if (!m_in_L || !m_in_R || !m_out_L || !m_out_R) {
         std::cerr << "[PipeWire] Failed to add audio ports\n";
-        pw_filter_destroy(m_filter);
-        m_filter = nullptr;
-        pw_main_loop_destroy(m_loop);
-        m_loop = nullptr;
-        pw_deinit();
+        TearDown();
         return false;
     }
 
@@ -294,11 +312,7 @@ bool PipeWireBackend::Open() {
     // reconfiguration handshake isn't needed yet.
     if (!m_eq->eq.Prepare(48000.f, kFilterChannels, kFirBlockSize, kFirMaxImpulseLength)) {
         std::cerr << "[PipeWire] EqPipeline::Prepare failed\n";
-        pw_filter_destroy(m_filter);
-        m_filter = nullptr;
-        pw_main_loop_destroy(m_loop);
-        m_loop = nullptr;
-        pw_deinit();
+        TearDown();
         return false;
     }
     m_eq->interleaved.assign(
@@ -313,16 +327,14 @@ bool PipeWireBackend::Open() {
     uint8_t          buffer[1024];
     struct spa_pod_builder b = SPA_POD_BUILDER_INIT(buffer, sizeof(buffer));
     const struct spa_pod* params[1];
-    params[0] = spa_format_audio_raw_build(&b, SPA_PARAM_EnumFormat, &s_audioInfo);
+    // PipeWire 1.0's spa_format_audio_raw_build() takes a non-const info
+    // (later releases made it const), so hand it a copy.
+    struct spa_audio_info_raw info = s_audioInfo;
+    params[0] = spa_format_audio_raw_build(&b, SPA_PARAM_EnumFormat, &info);
 
     if (pw_filter_connect(m_filter, PW_FILTER_FLAG_RT_PROCESS, params, 1) < 0) {
         std::cerr << "[PipeWire] pw_filter_connect failed\n";
-        StopControlThread();
-        pw_filter_destroy(m_filter);
-        m_filter = nullptr;
-        pw_main_loop_destroy(m_loop);
-        m_loop = nullptr;
-        pw_deinit();
+        TearDown();
         return false;
     }
 
@@ -332,13 +344,21 @@ bool PipeWireBackend::Open() {
     // Teardown happens *here*, on the thread that ran the loop, only after
     // run() has returned. Close() used to destroy the filter and loop
     // directly from the caller's thread while this call was still executing.
-    StopControlThread();
-    pw_filter_destroy(m_filter);
-    m_filter = nullptr;
-    pw_main_loop_destroy(m_loop);
-    m_loop = nullptr;
-    pw_deinit();
+    TearDown();
     return true;
+}
+
+// Everything Open() created, in reverse, ending in pw_deinit(). Every exit
+// path of Open() after pw_init() comes through here. The filter and loop are
+// destroyed under the lifecycle lock, so a concurrent Close() has either
+// finished with the loop before it is destroyed, or sees m_loop == nullptr
+// and leaves it alone.
+void PipeWireBackend::TearDown() {
+    StopControlThread();
+    std::lock_guard<std::mutex> lock(m_lifecycleMutex);
+    if (m_filter) { pw_filter_destroy(m_filter); m_filter = nullptr; }
+    if (m_loop)   { pw_main_loop_destroy(m_loop); m_loop = nullptr; }
+    pw_deinit();
 }
 
 void PipeWireBackend::Close() {
@@ -348,6 +368,15 @@ void PipeWireBackend::Close() {
     // Close() from main). Destroying the filter/loop from here raced that.
     m_controlRunning.store(false);
     if (m_state) m_state->WakeWaiters();
+
+    // Even asking is not free: pw_main_loop_quit() queues the quit through the
+    // SPA loop plugin and runs that plugin's code on *this* thread. Without
+    // the lock, the loop thread could wake on this very quit, tear down and
+    // pw_deinit() -- unloading the plugin -- while this thread was still
+    // returning through it. That was a SIGSEGV at shutdown in about half the
+    // runs in the eq-linux VM (core: main thread in unmapped code, loop
+    // thread already gone). TearDown() takes the same lock.
+    std::lock_guard<std::mutex> lock(m_lifecycleMutex);
     if (m_loop) pw_main_loop_quit(m_loop);
 }
 
@@ -375,6 +404,20 @@ void PipeWireBackend::OnProcess(void* userdata, struct spa_io_position* position
     // Clamp to the capacity the control thread allocated for the interleave
     // buffer. The old code took an unchecked frame count and indexed a fixed
     // `static float interleaved[8192*2]` with it.
+    // The graph rate. A pw_filter's DSP ports negotiate PipeWire's DSP format,
+    // which carries no rate at all -- they simply run at whatever rate the
+    // graph's driver runs -- so OnParamChanged() never learns it, and the
+    // daemon used to stay designed for 48 kHz whatever the graph did. The
+    // clock is the authoritative source. Publishing is two atomic stores; the
+    // control thread does the re-Prepare. Checked before the bypass branch so
+    // a change made while bypassed is not missed.
+    const uint32_t graphRate = position->clock.rate.denom;   // clock.rate = 1/rate
+    if (graphRate != 0 &&
+        graphRate != self->m_pendingRate.load(std::memory_order_relaxed)) {
+        self->m_pendingRate.store(graphRate);
+        self->m_formatChanged.store(true);
+    }
+
     uint64_t requested = position->clock.duration;
     if (requested == 0) return;
     const uint32_t frames = static_cast<uint32_t>(
@@ -467,18 +510,14 @@ void PipeWireBackend::OnParamChanged(void* userdata, void* /*port_data*/, uint32
     const uint32_t rate = info.info.raw.rate;
     if (rate == 0) return;
 
-    // Record the change and let the control thread do the actual re-Prepare().
-    // Doing it inline here reallocated OverlapAdd's buffers from the PipeWire
-    // main-loop thread with nothing stopping the RT callback from being inside
-    // Process() at the same time.
+    // Only reached for a raw-audio format. This filter's ports are DSP ports,
+    // whose format has no rate, so in practice OnProcess()'s graph-clock check
+    // is what tracks the rate; this stays for a raw negotiation, should one
+    // ever happen. Either way the control thread does the actual re-Prepare()
+    // (never inline here: that would reallocate OverlapAdd's buffers under a
+    // running RT callback) and publishes the applied rate to EqState.
     self->m_pendingRate.store(rate);
     self->m_formatChanged.store(true);
-
-    // The channel count is deliberately not taken from the negotiated format:
-    // this filter always exposes exactly two mono DSP ports (see
-    // kFilterChannels), so 2 is the only value the RT path can ever produce.
-    self->m_state->sample_rate.store(static_cast<float>(rate));
-    self->m_state->channels.store(kFilterChannels);
     self->m_state->NotifyUpdate();
 
     std::cout << "[PipeWire] Format negotiated: " << rate << " Hz, "

@@ -67,33 +67,47 @@ this snapshot without anything in the repo changing.
 
 | Endpoint | GUID | Mix rate | APO chain | Role |
 |---|---|---|---|---|
-| Głośniki (DC04U) — iBasso USB DAC | `{4c1a4f76-…-5c3bf75337a3}` | **44.1 kHz** | Windows default only (`{C18E2F7E…}`) | **Device under test** |
-| Głośniki (Realtek(R) Audio) — default output | `{60fc3e98-…-c15c4bf559e1}` | 48 kHz | Realtek + Nahimic (3 composite SFX) | Excluded — see F6 |
+| Głośniki (DC04U) — iBasso USB DAC | `{4c1a4f76-…-5c3bf75337a3}` | **44.1 kHz** | none | **Device under test** |
+| Głośniki (Realtek(R) Audio) — default output | `{60fc3e98-…-c15c4bf559e1}` | 48 kHz | composite: Nahimic SFX; Nahimic + `{0EAC8EA6…}` MFX; Nahimic + Realtek EFX | Excluded — see F6 |
 | Zestaw mikrofonów (Realtek) | `{fb972bb4-…}` | 48 kHz | Realtek capture chain | Measurement mic (L3) |
+
+The APO column was corrected on 2026-11-11. The first version read
+`{d3993a3f…},5/6/7`, which hold *processing modes* (`{C18E2F7E…}` is
+`AUDIO_SIGNALPROCESSINGMODE_DEFAULT`), not APOs, so it showed a "Windows
+default" APO on the DC04U that was never there.
+
+**Re-read 2026-11-11 (read-only), before the VM runs.** The DC04U enumerated
+under a new GUID again, `{e65277d7-80ae-4c58-9cf9-143fa4f98ca6}`, and now
+carries Equalizer APO: `{d04e05a6…},5` = EqualizerAPO Pre-Mix, `,7` =
+EqualizerAPO Post-Mix. It is in `EqualizerAPO\Child APOs`, and
+`DisableProtectedAudioDG` = 1. So F3's *attachment* half looks resolved on
+the host. `config.txt`'s `# Device:` comment still names two other endpoints
+(Equalizer APO itself does not read it). L2.2 on the host has not been
+re-run, so it is not yet shown that the APO runs there.
 
 | Component | State |
 |---|---|
 | Equalizer APO | 1.4.2 installed. Attached **only** to `{ef214aba}` (Realtek headphones, *unplugged*). **Not on any active endpoint** — see F3. |
 | In-repo APO (`{8E259F55…}`) | Not registered; old placeholder CLSID not registered either. Clean. |
-| WSL | Ubuntu 24.04, PipeWire 1.0.5 runtime. No compiler, cmake, pkg-config or `libpipewire-0.3-dev`. `sudo` needs a password. |
+| WSL | Ubuntu 24.04, PipeWire 1.0.5 runtime. No compiler, cmake, pkg-config or `libpipewire-0.3-dev`. `sudo` needs a password. **Not used:** L5 runs in the disposable `eq-linux` VM instead (`vm/README.md`). |
 | Python | 3.14 (`py -3.14`); `python` on `PATH` is the Store stub. |
 
 ---
 
 ## 2. Phases
 
-| Phase | Proves | Runs as | Status (2026-10-13) |
+| Phase | Proves | Runs as | Status (2026-11-11) |
 |---|---|---|---|
 | L0 | Inventory: what is actually installed and active | agent | ✅ done |
 | L1 | Offline gate — `TEST_PLAN.md` phases 0–2 | agent | ✅ pass |
 | L2.1 | Loopback harness is transparent on the DUT | agent | ✅ pass, 0.000 dB |
 | L2.1b | Characterise the default (Realtek) output | agent | ✅ done — F6 |
-| L2.2 | Equalizer APO applies a CurveGen curve exactly | you → agent | ⛔ blocked on F3 |
+| L2.2 | Equalizer APO applies a CurveGen curve exactly | you → agent | ⏳ unblocked — F3 resolved on the host (§1 re-read); not re-run yet |
 | L2.3 | Parametric and per-channel configs, in the live engine | agent | ⛔ after L2.2 |
 | L2.4 | Auto-preamp prevents clipping in the live engine | agent + you | ⛔ after L2.2 |
 | L3 | Acoustic loop with the current solvers | you + agent | ⛔ after L2.2 (F1, F2, F4 fixed) |
-| L4 | **In-repo `Equalizer.dll` processes live audio** | you (admin) → agent | ⏳ ready to run |
-| L5 | Linux daemon: first compile, then a live PipeWire graph | you (sudo) → agent | ⏳ needs packages |
+| L4 | **In-repo `Equalizer.dll` processes live audio** | agent, in the `eq-win` VM | ⏳ VM scripted, not built — needs ~45 GB free on D: (`vm/README.md`) |
+| L5 | Linux daemon: first compile, then a live PipeWire graph | agent, in the `eq-linux` VM | ✅ pass — after fixing F8–F10 (`TEST_RESULTS.md` Run 3) |
 | L6 | GUI smoke on Windows | agent | ⏳ |
 
 ---
@@ -104,8 +118,9 @@ Read-only. Answers: which endpoints are active, at what rate, with which APOs,
 and where Equalizer APO is attached.
 
 ```powershell
-$fx5 = "{d3993a3f-99c2-4402-b5ec-a92a0367664b},5"   # PKEY_CompositeFX_StreamEffectClsid (Win11)
+$fx5 = "{d04e05a6-594b-4fb6-a80d-01af5eed7d1d},13"  # PKEY_CompositeFX_StreamEffectClsid (REG_MULTI_SZ)
 $sfx = "{d04e05a6-594b-4fb6-a80d-01af5eed7d1d},5"   # PKEY_FX_StreamEffectClsid (legacy)
+# Not {d3993a3f…},5/6/7: those list processing modes, not APOs.
 $fn  = "{a45c254e-df1c-4efd-8020-67d146a850e0},2"; $if = "{b3f8fa53-0004-438e-9003-51a46e139bfc},6"
 $eq  = (Get-ChildItem "HKLM:\SOFTWARE\EqualizerAPO\Child APOs" -ErrorAction SilentlyContinue).PSChildName
 Get-ChildItem "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\MMDevices\Audio\Render" | ForEach-Object {
@@ -298,10 +313,22 @@ Procedure **[you]**, elevated: [`LOCAL_TEST_GUIDE.md`](LOCAL_TEST_GUIDE.md) §0
 Run it as an A/B experiment on the registry key, since which one Windows 11
 honours is exactly what is unknown (F5):
 
-- **A** — as the guide says: legacy `PKEY_FX_StreamEffectClsid`
-  (`{d04e05a6…},5`) = our CLSID.
+- **A** — legacy `PKEY_FX_StreamEffectClsid` (`{d04e05a6…},5`) = our CLSID,
+  *and nothing in `,6`*. The guide (§2.3) sets `,6`
+  (`PKEY_FX_ModeEffectClsid`) to the same CLSID too, which asks the engine
+  for two instances of an APO that declares `u32MaxInstances = 1`, and would
+  apply the curve twice if it got them. Measure that layout separately, as
+  its own variant, not as the default.
 - **B** — only if A measures flat: put our CLSID first in the composite list
-  `{d3993a3f…},5` (a `REG_MULTI_SZ`, currently `{C18E2F7E-933D-4965-B7D1-1EEF228D2AF3}`).
+  `PKEY_CompositeFX_StreamEffectClsid`, `{d04e05a6…},13` (a `REG_MULTI_SZ`).
+  *Not* `{d3993a3f…},5`: that is `PKEY_SFX_ProcessingModes_Supported_For_Streaming`,
+  and the `{C18E2F7E-933D-4965-B7D1-1EEF228D2AF3}` it holds is
+  `AUDIO_SIGNALPROCESSINGMODE_DEFAULT`, a processing mode, not an APO. An
+  earlier version of this plan had B write our CLSID there.
+
+All three layouts are scripted in `vm/windows/set_fx.ps1` (`sfx`, `csfx`,
+`sfx_mfx`) and run in the Windows test VM (`vm/README.md`), each measured
+against bypass, the curve once and the curve twice.
 
 Verification **[agent]** — save the APO's compiled-in curve
 (`Equalizer/BandEqualizer.cpp`, Q 1, no preamp) as `inrepo_default.txt`:
@@ -334,26 +361,25 @@ first end-to-end proof that `Equalizer.dll` runs in `audiodg.exe`.
 Rollback **[you]**: `LOCAL_TEST_GUIDE.md` §4–§5, then L0 + L2.1 to confirm the
 endpoint is back to a flat, unprocessed path.
 
-### L5 — Linux daemon in WSL [you (sudo) → agent]
+### L5 — Linux daemon in a VM [agent]
 
-`daemon/pipewire_backend.cpp` has never been compiled anywhere. WSL Ubuntu is
-the first machine on this project that can.
-
-Precondition **[you]**:
+`daemon/pipewire_backend.cpp` had never been compiled anywhere. It now runs in
+the `eq-linux` VM (Ubuntu 24.04, PipeWire, no audio hardware), from a clean
+snapshot every time — see [`vm/README.md`](vm/README.md):
 
 ```bash
-sudo apt install -y build-essential cmake pkg-config libpipewire-0.3-dev pipewire pipewire-bin wireplumber
+python vm/linux/run_tests.py --worktree
 ```
 
 | Step | Pass criterion |
 |---|---|
-| L5.1 First compile | `cmake -B ~/eq-build -S <repo> && cmake --build ~/eq-build` succeeds. Any error here is a real defect in code that was "corrected by reading the API" (`CLAUDE.md`). |
-| L5.2 Tests | ctest **8/8**, including `ipc_server_tests` (POSIX-only) |
-| L5.3 Live graph | headless `pipewire` + `wireplumber` with a null sink; `eq-daemon` creates its filter node; `pw-link` routes a sweep through it via `pw-cat`; the recorded output matches the daemon's default curve (same analysis as L2) |
-| L5.4 IPC in a live graph | `set_bands` over the Unix socket changes the measured response to the new curve, with no dropout |
+| L5.1 First compile | `cmake -G Ninja` + build succeeds. Any error here is a real defect in code that was "corrected by reading the API" (`CLAUDE.md`). |
+| L5.2 Tests | ctest all green, including `ipc_server_tests` (POSIX-only); CurveGen pytest; `dotnet build` of the GUI |
+| L5.3 Live graph | `eq-daemon` creates its filter node with 2 in + 2 out ports; two JACK clients (`pipewire-jack`) wire a player → the daemon → a recorder, clocked by PipeWire's dummy driver; bypass is bit-exact; a flat curve measures flat |
+| L5.4 IPC in a live graph | `set_bands`, `set_preamp`, `set_fir`, `clear_fir` each change the measured response to exactly the modelled one (≤ 0.05 dB); L and R stay isolated; CurveGen `measure` → `send` corrects a synthetic room; 28 live `set_bands` flips under a tone cause no NaN, dropout or xrun; a forced graph-rate change (48 → 44.1 kHz) is followed: `get_state` reports the new rate and the response matches the curve designed at it |
 
-L5.3/L5.4 are outlined, not scripted: the port names and wiring depend on
-what the node actually exposes once it builds.
+The scenarios are in `vm/linux/pw_live_test.py`; every verdict and number
+goes to `pw_live_test.json` in the run's results folder.
 
 ### L6 — GUI smoke on Windows [agent]
 
@@ -375,6 +401,10 @@ change or listed as an open blocker above.
 | F2 | The DC04U's mix rate is now **44.1 kHz**; `capture.py` assumed 48 kHz. | WASAPI shared mode rejects or resamples; a 48 kHz model drifts up to 0.54 dB near 13 kHz. | **Fixed** — `capture.py` plays and writes the IR at the output's mix rate, and CurveGen models at the IR's rate. Smoke-tested live: DC04U @ 44.1 kHz + 48 kHz mic |
 | F3 | Equalizer APO is attached only to an unplugged endpoint. `config.txt`'s `# Device:` header names two endpoints that no longer exist; the DC04U re-enumerated under a new GUID. L2.1 confirms it functionally: `1060C.txt` would be visible in the loopback, and the path is flat. | Blocks L2.2–L3. Also means `1060C.txt` is **not currently applied** to anything you listen on. | Needs you (Configurator + reboot) |
 | F4 | `sweep.deconvolve()` keeps only 256 samples before the IR peak, clipping the band-limited impulse's low-frequency pre-ringing. Offline, through the real loader: **−0.79 / −0.52 dB** error at 31 / 62 Hz; with 4096 samples, **+0.10 / −0.13 dB**. `tools/README.md` attributes the LF error to IR length instead. | Every acoustic IR so far, including Run 1's 62 Hz room mode, carries this error. | **Fixed** — `PRE_PEAK = 4096`; same result at 20 dB SNR, and no distortion leakage |
-| F5 | Every endpoint carries Windows 11 `PKEY_CompositeFX_*` keys (`{d3993a3f…},5/6`); `LOCAL_TEST_GUIDE.md` writes only the legacy `PKEY_FX_*` keys. | Possible contributor to the old APO install failures. **Hypothesis, not established** — L2.2 and L4 A/B test it. | Open |
+| F5 | ~~Every endpoint carries Windows 11 `PKEY_CompositeFX_*` keys (`{d3993a3f…},5/6`)~~ — **wrong key**: `{d3993a3f…},5/6/7` are the processing modes each stage supports. The composite APO lists are `{d04e05a6…},13/14/15`, and only the Realtek endpoint has them; the DC04U uses the legacy `,5`/`,7` (Equalizer APO). Separately, `LOCAL_TEST_GUIDE.md` never sets `DisableProtectedAudioDG`, which unsigned APOs need, and its `,5`+`,6` layout asks for two instances of a `u32MaxInstances = 1` APO. | Either could explain the old in-repo APO load failures. The L4 VM A/B (`sfx`, `csfx`, `sfx_mfx`) tests the layout. | Corrected; tested in the VM |
 | F6 | The default output (Realtek) is heavily processed by its OEM chain: in loopback the left channel arrives **~70 dB down**, the right is reshaped by up to ±5 dB, and the peak is 10 dB above the input. Reproduced twice to 0.01 dB. | Unusable as a test endpoint; and anything played on the default device is altered before it reaches the speakers. | Recorded; DUT is the DC04U |
 | F7 | `TEST_PLAN.md`'s expected numbers are stale: pytest is 188 passed / 2 warnings (plan: 88 / 1), and its sign-off list still quotes the pre-cascade Phase 2 values. | A correct run looks like a failure. | Fixed in this change |
+| F8 | `pipewire_backend.cpp` had never been compiled; its first compile (PipeWire 1.0.5, GCC 13) failed on a `spa_pod` forward declaration inside `namespace eq`, out-of-order designated initializers, and a non-const `spa_format_audio_raw_build()` argument. | The Linux daemon could not be built at all. | **Fixed** — builds warning-free (L5.1) |
+| F9 | The daemon never learned the graph rate: a `pw_filter`'s DSP ports negotiate a format with no rate, so `param_changed` never delivered one, and the curve stayed designed for 48 kHz. | 0.92 dB of error at 44.1 kHz (L5.4h), matching 48 kHz coefficients run at 44.1 kHz to 0.06 dB. | **Fixed** — rate read from `position->clock.rate`; bands redesigned after re-`Prepare()`. L5.4h: 0.011 dB |
+| F10 | Intermittent SIGSEGV at daemon shutdown: `Close()`'s `pw_main_loop_quit()` ran SPA plugin code on the main thread while the loop thread's `pw_deinit()` unloaded it (core dump). | About every second clean shutdown crashed (exit −11). | **Fixed** — `m_lifecycleMutex` around `Close()` and `TearDown()`; 6/6 clean exits |
+| F11 | Test rig, not the daemon: in the VM a graph cycle is now and then skipped without an xrun. When both JACK test clients skip it, nothing is lost. When only the *recorder* does, one 1024-sample block is dropped and everything after it arrives one quantum early — up to 17 dB "error" at high frequencies, though realigned by 1024 samples the daemon's output matched the model to 1e-4. In a 90-take probe: 6 shared skips (one mid-sweep, harmless), 2 recorder-only skips, 1 failed take — the recorder-only skip mid-sweep. | Random false failures in any L5 scenario (seen in L5.4a and L5.4h). | **Fixed in the rig** — `pw_live_test.py` compares the clients' skipped cycles, retakes when they differ (up to 3×) and reports `rig_retakes`; a failed scenario keeps its samples (`*-fail.npz`) |

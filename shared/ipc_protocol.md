@@ -91,6 +91,11 @@ Query full current state.
 ```
 `fir_length` is the number of taps currently applied by `set_fir` (`0` if
 no FIR is configured, i.e. `clear_fir` was called or it was never set).
+`sample_rate` is the rate the DSP is currently *designed for*. On PipeWire it
+follows the graph clock: after the graph changes rate, the daemon re-prepares
+and redesigns the curve on its control thread, normally within 200 ms, and
+only then reports the new value. A client that needs the change to have taken
+effect should poll `get_state` until `sample_rate` matches.
 
 ### Acknowledgement (to mutating commands)
 ```json

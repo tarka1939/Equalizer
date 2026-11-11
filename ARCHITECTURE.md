@@ -348,7 +348,7 @@ compile time via `BACKEND_PIPEWIRE` / `BACKEND_WASAPI` / `BACKEND_COREAUDIO`
 (set by `daemon/CMakeLists.txt` based on `PLATFORM_LINUX` /
 `PLATFORM_WINDOWS` / `PLATFORM_MAC`).
 
-- **PipeWire (Linux) — written, never compiled.** `pipewire_backend.cpp`
+- **PipeWire (Linux) — built and run against PipeWire 1.0.5.** `pipewire_backend.cpp`
   registers a PipeWire *filter* node with 2 input + 2 output ports,
   interleaves the planar buffers PipeWire hands it, runs them through the
   `EqPipeline` (FIR then IIR), applies preamp + a NaN-folding `[-1,1]` clamp,
@@ -357,23 +357,38 @@ compile time via `BACKEND_PIPEWIRE` / `BACKEND_WASAPI` / `BACKEND_COREAUDIO`
   Threading is a three-way split: the RT callback (`OnProcess`) does audio and
   nothing else; a **control thread** (`ControlLoop`) owns every non-RT DSP
   call — `Prepare`, `SetBandsPeaking`, `SetImpulseResponse` — and is what
-  consumes `EqState`'s pending gains/IR; and `OnParamChanged` only records the
-  new sample rate, handing the re-`Prepare()` to the control thread so all
-  reconfiguration happens on one thread. Because `Prepare()` reallocates the
+  consumes `EqState`'s pending gains/IR. The sample rate comes from the
+  graph clock (`position->clock.rate`), which `OnProcess` checks every cycle
+  and publishes with two atomic stores when it changes; the control thread
+  then re-`Prepare()`s *and re-designs the bands* (Prepare keeps the old
+  rate's coefficients), so all reconfiguration happens on one thread. Not
+  `OnParamChanged`: the filter's DSP ports negotiate a format with no rate in
+  it, so for a long time the daemon stayed designed for 48 kHz whatever the
+  graph ran at — 0.9 dB of error on a 44.1 kHz graph, caught by the live
+  test. Because `Prepare()` reallocates the
   buffers `Process()` reads, it runs behind a `BeginReconfigure()` /
   `EndReconfigure()` handshake (a Dekker pair of seq_cst flags) during which
   the RT thread falls back to passthrough. Nothing else needs the handshake:
   the other setters publish through the existing atomic slot swaps.
 
-  **Caveat — this file has never been built.** No development machine used on
-  this project has had `libpipewire-0.3-dev`. Reviewing it against the
-  PipeWire API found that both event callbacks had the wrong signatures
-  (`process` takes `(void*, struct spa_io_position*)`; `param_changed` takes
-  `(void*, void*, uint32_t, const struct spa_pod*)`) and that the RT path
-  mixed `pw_filter_get_dsp_buffer()` with the `pw_filter_dequeue_buffer()`
-  data layout. Those are corrected, but corrected by reading the API rather
-  than by compiling against it. Treat the PipeWire-facing code as unproven
-  until it is built and run on a Linux host.
+  **History.** For a long time no development machine had
+  `libpipewire-0.3-dev`, so this file was only ever reviewed against the API
+  (which fixed both callback signatures and a `pw_filter_get_dsp_buffer()` /
+  `pw_filter_dequeue_buffer()` mix-up). Its first real compile, in the
+  `eq-linux` VM (`vm/README.md`), still failed on three more things a reading
+  missed: a `struct spa_pod` forward declaration inside `namespace eq`,
+  out-of-order designated initializers, and a const-ness difference in
+  PipeWire 1.0's `spa_format_audio_raw_build()`. Its first *run* then found
+  the rate defect above, and an intermittent SIGSEGV at shutdown:
+  `Close()` (main thread) calls `pw_main_loop_quit()`, which executes SPA
+  loop-plugin code on the caller's thread, while the loop thread could
+  already be tearing down and `pw_deinit()`-ing — unloading that plugin.
+  `Close()` and the one teardown path (`TearDown()`) now hold
+  `m_lifecycleMutex`; a core dump pinned it, and six consecutive runs after
+  the fix exited cleanly where about half had crashed before.
+  `LIVE_TEST_PLAN.md` L5 is now the regression test:
+  bypass is bit-exact, and every IPC command's effect measures within
+  0.05 dB of CurveGen's model inside a live PipeWire graph.
 - **WASAPI (Windows) — declared but not implemented.** `wasapi_backend.h`
   exists as a header with no corresponding `.cpp`. `daemon/CMakeLists.txt`'s
   Windows branch used to list that non-existent `wasapi_backend.cpp` as a
@@ -855,7 +870,7 @@ fixed** (see §4.3 for the mechanics, including why listing the header in
 
 | Platform | Configure | Build/link | Run |
 |---|---|---|---|
-| Linux | ✅ (needs `libpipewire-0.3-dev`) | unproven — never compiled, see §4.3 | unproven |
+| Linux | ✅ (needs `libpipewire-0.3-dev`) | ✅ (Ubuntu 24.04, GCC 13, PipeWire 1.0.5) | ✅ in a live PipeWire graph — `LIVE_TEST_PLAN.md` L5 |
 | Windows | ✅ | ✅ | starts, then exits 1 on the IPC stub |
 | macOS / other | ✅ — target skipped with a message | n/a | n/a |
 

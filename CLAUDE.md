@@ -54,7 +54,10 @@ Equalizer/
 ├── shared/
 │   ├── preset_schema.json  # JSON Schema for preset files
 │   └── ipc_protocol.md     # IPC command reference
-└── Tools/WavEqTest.cpp     # Standalone WAV processor
+├── Tools/WavEqTest.cpp     # Standalone WAV processor
+└── vm/                      # Disposable VirtualBox test VMs (see vm/README.md)
+    ├── linux/              # eq-linux: build + ctest + pytest + daemon in a live PipeWire graph (L5)
+    └── windows/            # eq-win: Equalizer APO + in-repo APO in audiodg, measured by WASAPI loopback (L2, L4)
 ```
 
 ## Build & test commands
@@ -126,6 +129,9 @@ This repo should be kept clean and current:
   trusting either.
 - [`TEST_RESULTS.md`](TEST_RESULTS.md) — what happened when it was run, with
   the numbers. Read this before claiming any part of the system works.
+- [`vm/README.md`](vm/README.md) — the disposable test VMs: what each one
+  runs, the images and their checksums, disk/memory needs, how to build and
+  run them.
 - [`REPORT_APO_INSTALL_ATTEMPTS.md`](REPORT_APO_INSTALL_ATTEMPTS.md) — Description of past problems with installation of APO on Windows machine
 - [`shared/ipc_protocol.md`](shared/ipc_protocol.md) — IPC command reference
 
@@ -215,16 +221,29 @@ This repo should be kept clean and current:
   Once it grows a real implementation, that test target needs to move behind
   `if(PLATFORM_WINDOWS)` in `daemon/CMakeLists.txt` like `eq-daemon` itself —
   it will stop building on Linux/macOS at that point.
-- **`daemon/pipewire_backend.cpp` has never been compiled.** No machine used
-  on this project has had `libpipewire-0.3-dev`. Reviewing it against the
-  actual PipeWire API turned up wrong signatures for both event callbacks and
-  a mix-up between the `pw_filter_get_dsp_buffer()` and
-  `pw_filter_dequeue_buffer()` APIs — i.e. it could not have built as written.
-  Those are corrected *by reading the API*, not by building. Anything
-  PipeWire-facing in that file is unproven until someone compiles and runs it
-  on Linux. The threading structure around it (RT callback / control thread /
-  reconfiguration handshake) is independent of the PipeWire API and is the
-  part worth trusting.
+- **`daemon/pipewire_backend.cpp` is only proven against PipeWire 1.0.5.**
+  It went years uncompiled (no machine here had `libpipewire-0.3-dev`), was
+  "fixed by reading the API", and then *still* failed its first real compile
+  in the `eq-linux` VM on three things the reading missed: a `struct spa_pod`
+  forward declaration inside `namespace eq` (that declares a *new* type,
+  `eq::spa_pod`, so `OnParamChanged` matched nothing PipeWire declares);
+  `pw_filter_events` designated initializers out of declaration order; and
+  `spa_format_audio_raw_build()` taking a non-const info in 1.0.x. Keep
+  PipeWire forward declarations at global scope, and don't use designated
+  initializers (C++17 has none; GCC only accepts them as an extension, in
+  order). Its first *run* then found it never tracked the graph's sample
+  rate — a `pw_filter`'s DSP ports negotiate a format with **no rate in it**,
+  so `param_changed` is useless for that; the rate comes from
+  `position->clock.rate` in `OnProcess`, and after a re-`Prepare()` the bands
+  must be redesigned (`Prepare()` keeps the old rate's coefficients). And it
+  segfaulted at shutdown about every second run: **`pw_main_loop_quit()` is
+  not a harmless flag-set** — it runs SPA loop-plugin code on the calling
+  thread, and the loop thread's teardown ends in `pw_deinit()`, which unloads
+  that plugin. `Close()` and `TearDown()` share `m_lifecycleMutex` for that;
+  don't call into a `pw_*` object from another thread without it. It now
+  builds warning-free and passes the live-graph tests
+  (`LIVE_TEST_PLAN.md` L5); re-run `python vm/linux/run_tests.py --worktree`
+  after touching it instead of trusting a read-through.
 
 - **Nothing that allocates or runs an FFT may be called from an audio
   callback**, and this is easy to get wrong indirectly: `EqPipeline::
@@ -246,9 +265,9 @@ This repo should be kept clean and current:
   broken and nobody could see it. Verified working: the full CMake build and
   `ctest` (7 tests), `Equalizer.vcxproj` → `Equalizer.dll`, and both
   Windows-only test projects (`EqualizerRegistryUtilTests` 28 checks,
-  `EqualizerComExportsTests` 34 checks, 0 failures). **PipeWire dev headers
-  are still absent**, so `pipewire_backend.cpp` remains uncompiled — see the
-  entry above.
+  `EqualizerComExportsTests` 34 checks, 0 failures). PipeWire dev headers
+  are absent on *this* host; `pipewire_backend.cpp` is built and run in the
+  `eq-linux` VM instead — see the entry above and `vm/README.md`.
 - **Both Windows `.vcxproj` files need `<LanguageStandard>stdcpp17</LanguageStandard>`
   and `runtimeobject.lib`.** MSVC defaults to C++14, so without the first the
   build dies on `Diagnostics.h`'s `inline` variables (`error C7525`); without
@@ -264,6 +283,20 @@ This repo should be kept clean and current:
   `unresolved external symbol CLSID_Equalizer` (plus the constructor and
   `GetRegistrationProperties`). A full `/t:Rebuild` could succeed while the
   next incremental build failed — easy to misdiagnose as a stale-object fluke.
+- **Endpoint APO registry keys: `{d04e05a6…}` lists APOs, `{d3993a3f…}`
+  lists processing modes.** Under an endpoint's `FxProperties`,
+  `{d04e05a6-594b-4fb6-a80d-01af5eed7d1d},5/6/7` are the legacy SFX/MFX/EFX
+  APO CLSIDs and `,13/14/15` the Windows 11 composite (`REG_MULTI_SZ`)
+  lists. `{d3993a3f-99c2-4402-b5ec-a92a0367664b},5/6/7` look similar but hold
+  the *processing modes* each stage supports — `{C18E2F7E…}` there is
+  `AUDIO_SIGNALPROCESSINGMODE_DEFAULT`, not an APO. `LIVE_TEST_PLAN.md`'s L0
+  inventory and L4 "variant B" both read or wrote the wrong one for a while.
+  Also: `LOCAL_TEST_GUIDE.md` §2.3 sets `,5` *and* `,6` to our CLSID, which
+  asks for two instances of an APO with `u32MaxInstances = 1`, and never sets
+  `HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Audio\DisableProtectedAudioDG`
+  (Equalizer APO's installer does; unsigned APOs need it). Either may explain
+  the failures in `REPORT_APO_INSTALL_ATTEMPTS.md` — the `eq-win` VM's
+  `inrepo` suite tests the layouts (`vm/windows/set_fx.ps1`).
 - **`daemon/tests/test_ipc_server.cpp` is POSIX-only** — it drives a real Unix
   domain socket, matching `ipc_server.cpp`'s own `#ifndef _WIN32` body. Its
   target is guarded by `if(NOT PLATFORM_WINDOWS)` in `daemon/CMakeLists.txt`;
