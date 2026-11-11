@@ -361,6 +361,129 @@ install` in WSL), L6.
 
 ---
 
+## Run 3 — 2026-11-11/12, test VMs: L1 and L5 in `eq-linux`
+
+**Procedure:** [`LIVE_TEST_PLAN.md`](LIVE_TEST_PLAN.md) L1 and L5, run by
+[`vm/linux/run_tests.py`](vm/linux/run_tests.py) in a disposable VirtualBox VM
+restored from a clean snapshot every time ([`vm/README.md`](vm/README.md)).
+**Commit:** `b76b15e` (results in `D:/VMs/results/linux-20261112-001431/`).
+**Outcome:** the Linux daemon builds, passes every unit test and processes
+audio correctly inside a live PipeWire graph: **12/12 scenarios pass, and
+every measured response is within 0.05 dB of CurveGen's model**. That holds only **after three daemon
+defects found here were fixed** (F8–F10), plus one test-rig artefact (F11).
+The Windows VM (L2, L4) is scripted but was **not built**. It needs about
+45 GB free on `D:`, and there were 15–25 GB.
+
+### Environment
+
+| Component | Version |
+|---|---|
+| Host | Windows 11 Home 26200, VirtualBox 7.2.8 running through Hyper-V (NEM) |
+| Guest | Ubuntu 24.04.5 LTS, kernel 6.8.0-147, 1 vCPU, 4 GB |
+| Toolchain | GCC 13.3.0, CMake 3.28.3, .NET SDK 8.0.134, Python 3.12.3 |
+| Audio | PipeWire 1.0.5, WirePlumber 0.4.17, dummy driver, no audio hardware |
+
+### L1 in the VM
+
+| Step | Result |
+|---|---|
+| configure + build (Release) | ✅ 2 s + 25 s, **0 warnings** (after F8) |
+| ctest | ✅ 8/8 in 4.1 s, including `ipc_server_tests` |
+| CurveGen pytest | ✅ 188 passed, 2 warnings |
+| GUI `dotnet build` | ✅ 0 warnings, 0 errors |
+| `eq-daemon --no-audio` IPC | ✅ `get_state` answers; malformed `set_bands` rejected |
+| daemon in a live PipeWire graph | ✅ 12/12 scenarios, 0 xruns, 0 rig retakes |
+
+`ipc_server_tests` is POSIX-only and is not built on the Windows host, so the
+VM is the only place it runs here.
+
+### L5: the daemon in a live PipeWire graph
+
+Two JACK clients wire `eq-test-play → eq-daemon → eq-test-rec`. Each scenario
+sets the daemon over IPC, plays a 20 Hz–20 kHz log sweep and compares the
+deconvolved response with `curvegen.response` for the same curve. The path is
+digital end to end, so the bar is 0.05 dB from 20 Hz to 20 kHz.
+
+| Scenario | | Max \|error\| / result |
+|---|---|---|
+| L5.3a node appears, 2 in + 2 out, links | ✅ | 48 kHz graph |
+| L5.3b bypass | ✅ | bit-exact (max sample diff 0), latency 4096 samples (5120 in other runs: one quantum more or less, as the graph schedules) |
+| L5.3c enabled, flat curve | ✅ | 9.6e-15 dB |
+| L5.4a `set_bands`, 10-band curve | ✅ | 0.0203 dB |
+| L5.4b `set_preamp` −6 dB | ✅ | 0.0226 dB |
+| L5.4c `set_fir` 3-tap, then the IIR | ✅ | 0.0185 dB |
+| L5.4d `clear_fir` | ✅ | 0.0203 dB |
+| L5.4e L/R separation | ✅ | crosstalk −600 dBFS (digital silence) |
+| L5.4f CurveGen `measure` → `send` → daemon | ✅ | 0.0130 dB vs the preset; room RMS deviation 3.29 → 0.63 dB |
+| L5.4g live curve changes under a 1 kHz tone | ✅ | 28 changes, longest zero run 0, 0 xruns |
+| L5.4h graph forced 48 → 44.1 kHz | ✅ | 0.0105 dB (0.915 dB before F9); vs the 48 kHz design 0.241 dB |
+| daemon exits on SIGINT | ✅ | exit 0 |
+
+L5.4f is the whole room-correction loop: a synthetic room (a +8 dB mode at
+62 Hz, +5 dB at 125 Hz, −6 dB at 2 kHz, +3 dB at 8 kHz) is rendered to a WAV,
+then `eq-curvegen measure` makes a preset and `eq-curvegen send` pushes it to
+the daemon. The daemon delivers the preset to within the figure shown, and
+the room's RMS deviation falls from 3.29 to 0.63 dB. What remains is mostly the
+62 Hz mode, a Q 4 resonance that a Q 1 graphic band cannot cut that narrowly.
+That is the case for parametric mode (Equalizer APO only,
+[#4](https://github.com/tarka1939/Equalizer/issues/4)), not a
+delivery error.
+
+Stability: since the F10 fix, every daemon run has exited 0: 13 of 13,
+with no new core files. Before the fix, about every second run exited −11.
+Neither the final run nor the three full live runs just before it needed a
+rig retake.
+
+### Defects found and fixed
+
+The PipeWire backend had never been compiled on any machine used for this
+repo, because none had `libpipewire-0.3-dev`. The VM gave it its first
+compile and its first real graph.
+
+- **F8: it did not compile.** It failed on three things a read-through had
+  missed. A `struct spa_pod` forward declaration inside `namespace eq` (a new
+  type, so `OnParamChanged` matched nothing PipeWire declares).
+  `pw_filter_events` designated initializers out of declaration order. And a
+  non-const `spa_format_audio_raw_build()` argument in PipeWire 1.0. It now
+  builds with 0 warnings.
+- **F9: the curve stayed designed for 48 kHz.** A `pw_filter`'s DSP ports
+  negotiate a format with no rate in it, so `param_changed` never reported
+  one. The rate now comes from `position->clock.rate` in `OnProcess`, and the
+  bands are redesigned on the control thread after the re-`Prepare()`. At
+  44.1 kHz the error was 0.915 dB, which matches 48 kHz coefficients run at
+  44.1 kHz to within 0.06 dB. After the fix it is 0.0105 dB, and `get_state`
+  reports 44100.
+- **F10: SIGSEGV at shutdown, about every second run.** The core dump showed
+  the main thread executing unmapped code. `Close()`'s `pw_main_loop_quit()`
+  runs SPA loop-plugin code, while the loop thread's teardown could reach
+  `pw_deinit()` and unload that plugin. `Close()` and the single `TearDown()`
+  path now share `m_lifecycleMutex`.
+- **F11 (test rig, not the daemon): occasional false failures of up to 17 dB.**
+  In the VM a graph cycle is now and then skipped without an xrun. When both
+  JACK test clients skip it, nothing is lost. When only the recorder skips
+  it, one 1024-sample block goes missing. Realigned by that block, the
+  daemon's output matched the model to 1e-4. A 90-take probe found 6 shared
+  skips (one mid-sweep, and that take passed), 2 recorder-only skips and 1
+  failed take, which was the recorder-only skip mid-sweep. The rig now
+  compares the two clients' skipped cycles and retakes when they differ, up
+  to 3×. It reports `rig_retakes` and keeps a failed scenario's samples
+  (`live/<id>-fail.npz`).
+
+### Incident: the host disk filled
+
+During the first full run, `D:` reached 88 KB free while the host pagefile
+grew to 30.9 GB. VirtualBox paused the VM (`VERR_DISK_FULL`), which looked
+like a hang. The scripts now refuse to start below a free-space floor (6 GB
+for Linux, 10 GB per Windows run) and name the reason when a VM is paused.
+
+### Not run
+
+L2.2–L2.4, L3, L4 and L6. L4 has a VM now (`eq-win`), not yet built for lack
+of disk space. L2.2 is unblocked on the host: Equalizer APO is attached to
+the DC04U again.
+
+---
+
 ## Appendix — capture tooling
 
 Written for this run and **now part of the repo**, at

@@ -384,7 +384,7 @@ compile time via `BACKEND_PIPEWIRE` / `BACKEND_WASAPI` / `BACKEND_COREAUDIO`
   loop-plugin code on the caller's thread, while the loop thread could
   already be tearing down and `pw_deinit()`-ing — unloading that plugin.
   `Close()` and the one teardown path (`TearDown()`) now hold
-  `m_lifecycleMutex`; a core dump pinned it, and six consecutive runs after
+  `m_lifecycleMutex`; a core dump pinned it, and all 13 daemon runs since
   the fix exited cleanly where about half had crashed before.
   `LIVE_TEST_PLAN.md` L5 is now the regression test:
   bypass is bit-exact, and every IPC command's effect measures within
