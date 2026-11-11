@@ -1,0 +1,214 @@
+"""Small VirtualBox + SSH helpers shared by the VM scripts (stdlib only).
+
+Everything goes through VBoxManage and the OpenSSH client that ships with
+Windows 10/11, so the host needs nothing beyond VirtualBox itself.
+"""
+import os
+import shutil
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+
+def vboxmanage():
+    cand = [shutil.which("VBoxManage")]
+    if os.environ.get("VBOX_MSI_INSTALL_PATH"):
+        cand.append(os.path.join(os.environ["VBOX_MSI_INSTALL_PATH"], "VBoxManage.exe"))
+    cand.append(r"C:\Program Files\Oracle\VirtualBox\VBoxManage.exe")
+    for c in cand:
+        if c and os.path.exists(c):
+            return c
+    raise SystemExit("VBoxManage not found; install VirtualBox 7.x")
+
+
+def vbox(*args, check=True, capture=False, quiet=False):
+    cmd = [vboxmanage(), *map(str, args)]
+    if not quiet:
+        print("  $ VBoxManage " + " ".join(map(str, args)), flush=True)
+    r = subprocess.run(cmd, text=True, capture_output=capture or quiet,
+                       encoding="utf-8", errors="replace")
+    if check and r.returncode != 0:
+        if capture or quiet:
+            sys.stderr.write((r.stdout or "") + (r.stderr or ""))
+        raise SystemExit(f"VBoxManage {args[0]} failed ({r.returncode})")
+    return r
+
+
+def vm_exists(name):
+    out = vbox("list", "vms", capture=True, quiet=True).stdout
+    return f'"{name}"' in out
+
+
+def vm_state(name):
+    out = vbox("showvminfo", name, "--machinereadable", capture=True, quiet=True).stdout
+    for line in out.splitlines():
+        if line.startswith("VMState="):
+            return line.split("=", 1)[1].strip('"')
+    return "unknown"
+
+
+def wait_state(name, wanted, timeout=300):
+    t0 = time.time()
+    while time.time() - t0 < timeout:
+        if vm_state(name) in wanted:
+            return True
+        time.sleep(2)
+    return False
+
+
+def require_free(path, gb, what):
+    """Refuse to start when the disk holding `path` is short of space.
+
+    VirtualBox does not fail a guest write when the host disk fills up: it
+    *pauses* the VM, which from outside looks exactly like a hung guest (SSH
+    and guestcontrol just time out). Checking up front is far cheaper than
+    diagnosing that afterwards. The host pagefile can grow onto the same disk
+    while a VM runs, so leave headroom beyond the VM's own needs.
+    """
+    drive = Path(path).resolve().anchor
+    free = shutil.disk_usage(drive).free / 2**30
+    if free < gb:
+        raise SystemExit(f"{what} needs about {gb} GB free on {drive}; only {free:.1f} GB is")
+    return free
+
+
+def pause_reason(name, vmdir):
+    """Why VirtualBox paused the VM, or None if it is not paused."""
+    if vm_state(name) != "paused":
+        return None
+    log = Path(vmdir) / "Logs" / "VBox.log"
+    reason = f"see {log}"
+    try:
+        for line in log.read_text(encoding="utf-8", errors="replace").splitlines():
+            if "VM runtime error" in line:
+                reason = line.split("message=", 1)[-1].strip('"')
+    except OSError:
+        pass
+    return f"VirtualBox paused {name}: {reason}"
+
+
+def power_off(name, graceful_timeout=120):
+    """ACPI shutdown, then hard power-off if the guest ignores it."""
+    state = vm_state(name)
+    if state not in ("running", "paused"):
+        return
+    if state == "paused":          # a paused VM cannot take the ACPI button
+        vbox("controlvm", name, "poweroff", check=False)
+        wait_state(name, ("poweroff", "aborted"), 60)
+        return
+    vbox("controlvm", name, "acpipowerbutton", check=False)
+    if not wait_state(name, ("poweroff", "aborted", "saved"), graceful_timeout):
+        vbox("controlvm", name, "poweroff", check=False)
+        wait_state(name, ("poweroff", "aborted"), 60)
+
+
+class Ssh:
+    """Key-based SSH to a guest behind a NAT port forward on 127.0.0.1."""
+
+    def __init__(self, key, port, user, known_hosts):
+        self.base = ["-i", str(key), "-p", str(port),
+                     "-o", "StrictHostKeyChecking=accept-new",
+                     "-o", f"UserKnownHostsFile={known_hosts}",
+                     "-o", "ConnectTimeout=5", "-o", "BatchMode=yes",
+                     "-o", "ServerAliveInterval=15"]
+        self.port, self.user = port, user
+        self.dest = f"{user}@127.0.0.1"
+
+    def run(self, command, check=True, capture=False, timeout=None):
+        r = subprocess.run(["ssh", *self.base, self.dest, command], text=True,
+                           capture_output=capture, timeout=timeout,
+                           encoding="utf-8", errors="replace")
+        if check and r.returncode != 0:
+            raise SystemExit(f"guest command failed ({r.returncode}): {command}")
+        return r
+
+    def put(self, local, remote):
+        scp = ["scp", *[a if a != "-p" else "-P" for a in self.base]]
+        subprocess.run([*scp, "-r", str(local), f"{self.dest}:{remote}"], check=True)
+
+    def get(self, remote, local):
+        scp = ["scp", *[a if a != "-p" else "-P" for a in self.base]]
+        subprocess.run([*scp, "-r", f"{self.dest}:{remote}", str(local)], check=True)
+
+    def wait(self, timeout=600):
+        t0 = time.time()
+        while time.time() - t0 < timeout:
+            try:
+                if self.run("true", check=False, capture=True, timeout=20).returncode == 0:
+                    return True
+            except subprocess.TimeoutExpired:
+                pass
+            time.sleep(5)
+        return False
+
+
+def ssh_keygen(path: Path, comment):
+    if not path.exists():
+        subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C", comment,
+                        "-f", str(path)], check=True)
+    return path.with_suffix(".pub").read_text().strip()
+
+
+def guest_property(name, prop):
+    out = vbox("guestproperty", "get", name, prop, check=False, quiet=True).stdout or ""
+    return out.split("Value:", 1)[1].strip() if "Value:" in out else None
+
+
+class Guest:
+    """Commands and file copies into a Windows guest through Guest Additions.
+
+    Windows guests have no SSH server; VBoxService runs the process as the
+    given local user instead. The password comes from a file and is never put
+    on a command line or printed.
+
+    A process started this way runs in session 0, not on the user's desktop.
+    Anything that needs the desktop (UI automation) or should run as SYSTEM
+    goes through vm/windows/as_task.ps1, which wraps it in a scheduled task.
+    """
+
+    def __init__(self, vm, user, password_file):
+        self.vm, self.user, self.pw = vm, user, str(password_file)
+
+    def _gc(self, sub, *args, check=True, capture=False, quiet=False):
+        return vbox("guestcontrol", self.vm, sub, f"--username={self.user}",
+                    f"--passwordfile={self.pw}", *args,
+                    check=check, capture=capture, quiet=quiet)
+
+    def run(self, exe, *args, timeout=None, check=True, capture=False, quiet=False):
+        opts = [f"--exe={exe}", "--wait-stdout", "--wait-stderr"]
+        if timeout:
+            opts.append(f"--timeout={int(timeout * 1000)}")
+        return self._gc("run", *opts, "--", *args, check=check, capture=capture, quiet=quiet)
+
+    def ps(self, command, **kw):
+        exe = r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe"
+        return self.run(exe, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
+                        "-Command", command, **kw)
+
+    def copyto(self, sources, target_dir, recursive=False):
+        self.mkdir(target_dir)
+        flags = ["--recursive"] if recursive else []
+        return self._gc("copyto", *flags, f"--target-directory={target_dir}", *map(str, sources))
+
+    def copyfrom(self, sources, target_dir, recursive=False):
+        Path(target_dir).mkdir(parents=True, exist_ok=True)
+        flags = ["--recursive"] if recursive else []
+        return self._gc("copyfrom", *flags, f"--target-directory={target_dir}", *map(str, sources))
+
+    def mkdir(self, path):
+        return self._gc("mkdir", "--parents", path, quiet=True)
+
+    def wait_ready(self, timeout=1800):
+        """Guest Additions up, the user logged on, and guestcontrol working."""
+        t0 = time.time()
+        while time.time() - t0 < timeout:
+            users = guest_property(self.vm, "/VirtualBox/GuestInfo/OS/LoggedInUsers")
+            if users and users != "0":
+                try:
+                    if self.ps("exit 0", check=False, quiet=True, timeout=60).returncode == 0:
+                        return True
+                except subprocess.TimeoutExpired:
+                    pass
+            time.sleep(10)
+        return False

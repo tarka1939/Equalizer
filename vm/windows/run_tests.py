@@ -1,0 +1,144 @@
+"""Run the Windows audio-engine tests in the eq-win VM, from a clean snapshot.
+
+  python vm/windows/run_tests.py                       # both suites, committed HEAD
+  python vm/windows/run_tests.py --worktree --suite inrepo
+
+Each suite restores snapshot "provisioned" first, so the two never see each
+other's registry changes:
+
+  eqapo   Equalizer APO applying CurveGen output in the live engine
+          (LIVE_TEST_PLAN.md L2.1-L2.4): attach through Device Selector,
+          reboot, then measure each config by WASAPI loopback.
+  inrepo  This repo's Equalizer.dll in the live engine (L4), one FxProperties
+          layout per variant, each measured against "bypass", "the curve
+          once" and "the curve twice".
+
+The source goes in as a `git archive` of one commit; Equalizer.dll is built on
+the host (MSVC, Release|x64) and copied in -- the guest has no compiler.
+Every step's output is saved to <results>/windows-<stamp>/<suite>/<step>.log
+and its verdict to summary.tsv.
+"""
+import argparse
+import sys
+import time
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from source import REPO, archive, commit_under_test  # noqa: E402
+from vbox import Guest, pause_reason, power_off, require_free, vbox, wait_state  # noqa: E402
+
+TASK = r"C:\eq\src\vm\windows\as_task.ps1"
+TESTS = r"C:\eq\src\vm\windows\guest_tests.ps1"
+
+# (step, variant, informational) -- informational steps are logged, never FAIL.
+# "reboot" is handled on the host.
+SUITES = {
+    "eqapo": [
+        ("setup", "", False), ("pytest", "", False), ("inventory", "", True),
+        ("baseline", "", False), ("eqapo_attach", "", False), ("reboot", "", False),
+        ("inventory", "", True), ("eqapo_check", "", False),
+        ("eqapo", "synthetic", False), ("eqapo", "param", False), ("eqapo", "perch", False),
+        ("eqapo", "leak", False), ("eqapo", "fullscale", False),
+    ],
+    "inrepo": [
+        ("setup", "", False), ("inventory", "", True), ("baseline", "", False),
+        ("inrepo_register", "", False),
+        ("inrepo", "sfx", False), ("inrepo", "csfx", True), ("inrepo", "sfx_mfx", True),
+    ],
+}
+
+
+def reboot(guest):
+    guest.run(r"C:\Windows\System32\shutdown.exe", "/r", "/t", "3", "/f", check=False, quiet=True)
+    time.sleep(45)
+    if not guest.wait_ready(1800):
+        raise SystemExit("guest did not come back after the reboot")
+
+
+def run_suite(a, suite, guest, srczip, dll, out: Path):
+    out.mkdir(parents=True, exist_ok=True)
+    power_off(a.name)
+    vbox("snapshot", a.name, "restore", "provisioned")
+    vbox("startvm", a.name, "--type", "headless")
+    rows = []
+    try:
+        if not guest.wait_ready(1800):
+            raise SystemExit("guest did not come up")
+        guest.copyto([srczip, dll], r"C:\eq")
+        r = guest.ps(r"Expand-Archive C:\eq\src.zip C:\eq\src -Force", check=False)
+        if r.returncode:
+            raise SystemExit("could not unpack the source in the guest")
+        failed = set()
+        for step, variant, informational in SUITES[suite]:
+            label = step + (f"-{variant}" if variant else "")
+            t0 = time.time()
+            if step == "reboot":
+                reboot(guest)
+                verdict, log = "PASS", "rebooted\n"
+            elif failed and step != "inventory":
+                # Later steps build on earlier ones; one failure skips the rest.
+                verdict, log = "SKIP", f"skipped after {sorted(failed)}\n"
+            else:
+                cmd = f"& {TESTS} -Step {step}" + (f" -Variant {variant}" if variant else "")
+                r = guest.ps(f"& {TASK} -As User -TimeoutSec 1800 -Command '{cmd}'",
+                             check=False, capture=True, quiet=True, timeout=2400)
+                log = (r.stdout or "") + (r.stderr or "")
+                ok = r.returncode == 0
+                verdict = "PASS" if ok else ("INFO" if informational else "FAIL")
+                if not ok and not informational:
+                    failed.add(label)
+            (out / f"{len(rows):02d}-{label}.log").write_text(log, encoding="utf-8")
+            row = f"{label}\t{verdict}\t{time.time() - t0:.0f}s"
+            rows.append(row)
+            print(f"  {suite}: {row}", flush=True)
+    except SystemExit:
+        why = pause_reason(a.name, Path(a.base) / a.name)
+        if why:
+            raise SystemExit(why)
+        raise
+    finally:
+        (out / "summary.tsv").write_text("".join(r + "\n" for r in rows))
+        if not a.keep_running:
+            power_off(a.name, graceful_timeout=300)
+            wait_state(a.name, ("poweroff", "aborted"))
+    return rows
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    p.add_argument("--suite", choices=["eqapo", "inrepo", "all"], default="all")
+    p.add_argument("--name", default="eq-win")
+    p.add_argument("--base", default="D:/VMs")
+    p.add_argument("--results", default="D:/VMs/results")
+    p.add_argument("--dll", default=str(REPO / "Equalizer" / "x64" / "Release" / "Equalizer.dll"),
+                   help="Equalizer.dll built from the commit under test")
+    p.add_argument("--worktree", action="store_true", help="Test uncommitted changes too")
+    p.add_argument("--keep-running", action="store_true")
+    a = p.parse_args()
+
+    require_free(a.base, 10, "a Windows test run")
+    dll = Path(a.dll)
+    if not dll.exists():
+        raise SystemExit(f"{dll} not found; build Equalizer.vcxproj Release|x64 first")
+    sha = commit_under_test(a.worktree)
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    res = Path(a.results) / f"windows-{stamp}"
+    res.mkdir(parents=True)
+    srczip = res / "src.zip"
+    archive(sha, srczip)
+    (res / "commit.txt").write_text(sha + ("  (working tree)\n" if a.worktree else "\n"))
+    print(f"Testing {sha[:12]}{' (working tree)' if a.worktree else ''} -> {res}")
+    print(f"  Equalizer.dll: {dll} ({time.ctime(dll.stat().st_mtime)})")
+
+    guest = Guest(a.name, "eq", Path(a.base) / a.name / "guest-password.txt")
+    suites = ["eqapo", "inrepo"] if a.suite == "all" else [a.suite]
+    rows = []
+    for s in suites:
+        rows += [f"{s}\t{r}" for r in run_suite(a, s, guest, srczip, dll, res / s)]
+    (res / "summary.tsv").write_text("".join(r + "\n" for r in rows))
+    print(f"\nResults: {res}\n" + "\n".join(rows))
+    return 0 if all("\tFAIL\t" not in r and "\tSKIP\t" not in r for r in rows) else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

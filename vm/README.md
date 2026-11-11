@@ -1,0 +1,97 @@
+# Test VMs
+
+Two disposable VirtualBox VMs that run the parts of [`LIVE_TEST_PLAN.md`](../LIVE_TEST_PLAN.md)
+which should not touch the development machine's own audio setup. Every run
+starts from the same snapshot, so a result never depends on what an earlier run
+(or a person) left behind.
+
+| VM | Guest | Runs | Plan phases |
+|---|---|---|---|
+| `eq-linux` | Ubuntu 24.04 cloud image, PipeWire 1.0, no audio hardware | first compile of `pipewire_backend.cpp`, ctest, CurveGen pytest, GUI build, the daemon inside a live PipeWire graph | L1, L5 |
+| `eq-win` | Windows 11 (unactivated), VirtualBox HDA on the *null* host driver | CurveGen pytest, Equalizer APO applying CurveGen curves, the in-repo `Equalizer.dll` in `audiodg.exe` | L2.1–L2.4, L4 |
+
+Neither VM plays anything through the host's speakers. Both measure digitally:
+the Linux test records the daemon's output ports inside PipeWire's graph; the
+Windows test records the endpoint's WASAPI loopback (the engine's mix *after*
+the APOs). No microphone, room or noise floor is involved, so the pass bars are
+tight (0.05 dB on Linux, 0.25 dB on Windows).
+
+## Host requirements
+
+- VirtualBox 7.x (tested with 7.2.8). Nothing else: the scripts use only the
+  Python standard library, VBoxManage, and the OpenSSH client that ships with
+  Windows.
+- Free space under `--base` (default `D:/VMs`): about 12 GB to build
+  `eq-linux` and 6 GB per run; about 45 GB to build `eq-win` and 10 GB per
+  run. The scripts check before starting. **A full host disk does not fail
+  the guest — VirtualBox *pauses* the VM**, so SSH and guestcontrol simply
+  time out; the scripts now recognise that state and print VBox.log's reason.
+  Watch the host pagefile too: on the development machine it lives on `D:`
+  with an 8–32 GB range, and grew to 30.9 GB while a VM ran.
+- **Hyper-V hosts are slow.** If Hyper-V is active (WSL2, VBS, Memory
+  Integrity), VirtualBox runs through the Windows Hypervisor Platform
+  (`NEM` in `VBox.log`). It works, but a 4-vCPU Linux guest logged RCU stalls,
+  so `eq-linux` defaults to one vCPU. The Windows install takes over an hour.
+  Turning Hyper-V off would make both faster, but that is a host security
+  setting and these scripts never change it.
+
+## Images (not in git)
+
+| File | From | Check |
+|---|---|---|
+| `ubuntu-24.04-server-cloudimg-amd64.vmdk` | cloud-images.ubuntu.com/releases/24.04/release/ | `SHA256SUMS` from the same folder |
+| `Win11_*_English_x64.iso` | microsoft.com/software-download/windows11 | SHA-256 listed on the download page |
+| `win-setup/python-3.12.10-amd64.exe` | python.org | Authenticode: Python Software Foundation |
+| `win-setup/vc_redist.x64.exe` | aka.ms/vs/17/release/vc_redist.x64.exe | Authenticode: Microsoft |
+| `win-setup/EqualizerAPO-x64-1.4.2.exe` | sourceforge.net/projects/equalizerapo | unsigned upstream; MD5 `410aab9749ae4673b950bc29a4eb226f` per SourceForge's file listing |
+
+## Build once
+
+```bash
+python vm/linux/create_vm.py --image D:/VMs/images/ubuntu-24.04-server-cloudimg-amd64.vmdk
+```
+
+```bash
+python vm/windows/create_vm.py --iso D:/VMs/images/Win11_26H2_English_x64.iso --setup D:/VMs/images/win-setup
+```
+
+Each ends by taking a snapshot named `provisioned`. Rebuild with `--recreate`.
+
+## Run
+
+```bash
+python vm/linux/run_tests.py --worktree
+```
+
+```bash
+python vm/windows/run_tests.py --worktree
+```
+
+`--worktree` tests uncommitted changes too (a throwaway commit object; no
+branch, index or stash is touched); without it, `HEAD` is tested. The Windows
+run ships `Equalizer/x64/Release/Equalizer.dll`, so build it from the same
+tree first (`Equalizer.vcxproj`, Release|x64). Results land in
+`D:/VMs/results/{linux,windows}-<timestamp>/` with a `summary.tsv`, one log
+per step and `commit.txt`.
+
+## How it works
+
+- **Linux:** cloud-init's NoCloud datasource is served from a one-shot HTTP
+  server on the host's `127.0.0.1`, reached from the guest as `10.0.2.2`.
+  VirtualBox 7 blocks that by default; `--nat-localhostreachable1 on`
+  re-enables it, and without it the guest silently boots with
+  `DataSourceNone` (no user, no SSH). Login is key-only over a NAT forward to
+  `127.0.0.1:2222`. Code goes in as a git bundle of one commit.
+  `pw_live_test.py` drives the daemon through two JACK clients
+  (`pipewire-jack`) clocked by PipeWire's dummy driver. Those clients are
+  Python on one vCPU and occasionally miss a graph cycle; a take that lost
+  one is detected from their frame times and retaken, and the count is
+  reported as `rig_retakes` (`LIVE_TEST_PLAN.md` F11). A scenario that still
+  fails keeps what it played and recorded in `live/<id>-fail.npz`.
+- **Windows:** `VBoxManage unattended install` with a generated password kept
+  in `<vm folder>/guest-password.txt` (passed to VBoxManage only as a file).
+  Commands go through Guest Additions (`guestcontrol`), which starts them in
+  session 0; `as_task.ps1` re-launches anything that needs the desktop or
+  LocalSystem as a scheduled task. Equalizer APO's Device Selector has no
+  command line, so `eqapo_attach.ps1` ticks the device through UI Automation,
+  exactly as a user would.

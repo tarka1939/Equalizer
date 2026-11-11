@@ -1,0 +1,233 @@
+<#
+.SYNOPSIS
+  One test step inside eq-win. run_tests.py calls this once per step, through
+  as_task.ps1 -As User (the logged-on desktop and audio session), and records
+  the exit code: 0 = PASS.
+
+  Layout in the guest:
+    C:\eq\src      the commit under test (git archive), CurveGen installed -e
+    C:\eq\venv     Python 3.12 + numpy/scipy/soundcard/sounddevice
+    C:\eq\work     generated rooms, curves and configs
+    C:\driver      the in-repo Equalizer.dll, built on the host
+
+  Steps (LIVE_TEST_PLAN.md ids in brackets):
+    setup             install CurveGen from C:\eq\src, make rooms and curves
+    pytest            CurveGen's unit tests on a clean Windows install
+    inventory         endpoints, FxProperties, audiodg modules -- informational
+    baseline          [L2.1]  loopback of the bare endpoint is flat
+    eqapo_attach      [L2.2 precondition]  Device Selector, through UIA
+    eqapo_check       Equalizer APO's registration landed on the endpoint
+    eqapo -Variant synthetic|param|perch|leak|fullscale   [L2.2-L2.4]
+    inrepo_register   [L4 section 1]  regsvr32, COM + APO catalog entries
+    inrepo -Variant sfx|sfx_mfx|csfx   [L4]  see set_fx.ps1
+#>
+param(
+    [Parameter(Mandatory)] [string] $Step,
+    [string] $Variant = ''
+)
+$ErrorActionPreference = 'Stop'
+$src = 'C:\eq\src'
+$py = 'C:\eq\venv\Scripts\python.exe'
+$curvegen = 'C:\eq\venv\Scripts\eq-curvegen.exe'
+$tools = "$src\CurveGen\tools"
+$work = 'C:\eq\work'
+$here = "$src\vm\windows"
+$clsid = '{8E259F55-B32B-4FB8-8995-5965798B2C08}'
+New-Item -ItemType Directory -Force $work | Out-Null
+
+# Native programs: under 'Stop', PowerShell 5.1 turns any stderr line (a pip
+# notice, a soundcard warning) into a terminating error once it is redirected.
+# Functions get their own scope, so 'Continue' here does not leak out.
+function Native([string] $exe, [string[]] $argv) {
+    $ErrorActionPreference = 'Continue'
+    & $exe @argv 2>&1 | ForEach-Object { "$_" }
+    if ($LASTEXITCODE) { throw "$exe $argv -> exit $LASTEXITCODE" }
+}
+function Speaker {
+    $ErrorActionPreference = 'Continue'
+    $deadline = (Get-Date).AddSeconds(60)
+    while ($true) {   # endpoints vanish for a few seconds after an audiosrv restart
+        $n = (& $py -c "import soundcard as sc; s = sc.default_speaker(); print(s.name if s else '')" 2>$null)
+        if ($n) { return "$n".Trim() }
+        if ((Get-Date) -gt $deadline) { throw 'no default render endpoint' }
+        Start-Sleep 2
+    }
+}
+function Endpoint {
+    $base = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\MMDevices\Audio\Render'
+    $act = @(Get-ChildItem $base | Where-Object { (Get-ItemProperty $_.PSPath).DeviceState -eq 1 })
+    if ($act.Count -ne 1) { throw "expected one active render endpoint, found $($act.Count)" }
+    $act[0].PSChildName
+}
+function Loopback([string] $expect, [double] $amp = 0.05) {
+    $ErrorActionPreference = 'Continue'
+    $argv = @('loopback.py', '--device', (Speaker), '--amp', $amp)
+    if ($expect) { $argv += @('--expect', $expect) }
+    Push-Location $tools
+    try { $out = & $py @argv 2>&1 | ForEach-Object { "$_" }; $rc = $LASTEXITCODE } finally { Pop-Location }
+    $out | Write-Host
+    return [pscustomobject]@{ rc = $rc; text = ($out -join "`n") }
+}
+function Restart-Audio {
+    Restart-Service AudioEndpointBuilder -Force
+    Start-Service audiosrv
+    Start-Sleep 3
+    [void](Speaker)
+    # Prime the engine so audiodg exists (it starts on first stream).
+    $ErrorActionPreference = 'Continue'
+    & $py -c "import soundcard as sc, numpy as np; sc.default_speaker().play(np.zeros((4800, 2), 'float32'), samplerate=48000)"
+}
+function AudiodgModules {
+    $p = Get-Process audiodg -ErrorAction SilentlyContinue
+    if (-not $p) { return @('(audiodg not running)') }
+    @($p.Modules | Where-Object { $_.FileName -notlike "$env:windir\*" } | ForEach-Object { $_.FileName })
+}
+function As-System([string] $command) {
+    & "$here\as_task.ps1" -As System -Command $command
+    if ($LASTEXITCODE) { throw "SYSTEM task failed ($LASTEXITCODE): $command" }
+}
+
+switch ($Step) {
+
+'setup' {
+    Native $py @('-m', 'pip', 'install', '-q', '--no-deps', '-e', "$src\CurveGen")
+    Push-Location $work
+    try {
+        Native $py @("$here\make_rooms.py", $work)
+        Native $curvegen @('eqapo', '--input', 'synthetic_ir.wav', '--ir', '--output', 'synthetic_config.txt')
+        Native $curvegen @('eqapo', '--input', 'room_L.wav', '--ir', '--mode', 'parametric', '--output', 'param.txt')
+        Native $curvegen @('eqapo', '--channel-input', 'L=room_L.wav', '--channel-input', 'R=room_R.wav',
+            '--ir', '--mode', 'parametric', '--match-channels', '--output', 'perch.txt')
+        # L2.3 negative control: drop the trailing "Channel: all" and append a
+        # filter; Equalizer APO should apply it to the last channel block only.
+        $perch = Get-Content perch.txt
+        $last = ($perch | Select-String -Pattern '^\s*Channel:\s*all\s*$' | Select-Object -Last 1).LineNumber
+        if (-not $last) { throw 'perch.txt has no trailing Channel: all' }
+        ($perch[0..($last - 2)] + 'Filter: ON PK Fc 1000 Hz Gain 6 dB Q 1') | Set-Content leak.txt
+        # L4: the APO's compiled-in curve (Equalizer/BandEqualizer.cpp, Q 1, no preamp),
+        # once and twice (an APO instantiated in two slots applies it twice).
+        $curve = @('Filter: ON PK Fc 31.25 Hz Gain 5 dB Q 1', 'Filter: ON PK Fc 62.5 Hz Gain 3 dB Q 1',
+            'Filter: ON PK Fc 125 Hz Gain 2 dB Q 1', 'Filter: ON PK Fc 4000 Hz Gain 2 dB Q 1',
+            'Filter: ON PK Fc 8000 Hz Gain 3 dB Q 1', 'Filter: ON PK Fc 16000 Hz Gain 5 dB Q 1')
+        (@('Preamp: 0 dB') + $curve) | Set-Content inrepo_default.txt
+        (@('Preamp: 0 dB') + $curve + $curve) | Set-Content inrepo_twice.txt
+        Get-ChildItem *.txt | ForEach-Object { "--- $($_.Name)"; Get-Content $_ }
+    } finally { Pop-Location }
+}
+
+'pytest' {
+    Push-Location "$src\CurveGen"
+    $ErrorActionPreference = 'Continue'
+    try { & $py -m pytest tests -q -p no:cacheprovider 2>&1 | ForEach-Object { "$_" }; exit $LASTEXITCODE }
+    finally { Pop-Location }
+}
+
+'inventory' {
+    $os = Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion'
+    "Windows: $($os.ProductName) $($os.DisplayVersion) build $($os.CurrentBuild).$($os.UBR)"
+    "audiosrv: $((Get-Service audiosrv).Status)   AudioEndpointBuilder: $((Get-Service AudioEndpointBuilder).Status)"
+    $a = Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Audio' -ErrorAction SilentlyContinue
+    "DisableProtectedAudioDG: $($a.DisableProtectedAudioDG)"
+    $base = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\MMDevices\Audio\Render'
+    foreach ($e in Get-ChildItem $base) {
+        $props = Get-ItemProperty "$($e.PSPath)\Properties" -ErrorAction SilentlyContinue
+        "endpoint $($e.PSChildName) state=$((Get-ItemProperty $e.PSPath).DeviceState) " +
+        "name='$($props.'{a45c254e-df1c-4efd-8020-67d146a850e0},2"' ($($props.'{b3f8fa53-0004-438e-9003-51a46e139bfc},6"'))'"
+        $fx = Get-Item "$($e.PSPath)\FxProperties" -ErrorAction SilentlyContinue
+        if ($fx) {
+            foreach ($n in $fx.GetValueNames()) {
+                "    FX {0} [{1}] = {2}" -f $n, $fx.GetValueKind($n), ((@($fx.GetValue($n)) | ForEach-Object { "$_" }) -join ' | ')
+            }
+        } else { '    (no FxProperties key)' }
+    }
+    "Equalizer APO child APOs: " + ((Get-ChildItem 'HKLM:\SOFTWARE\EqualizerAPO\Child APOs' -ErrorAction SilentlyContinue | ForEach-Object PSChildName) -join ', ')
+    "default speaker: $(Speaker)"
+    Push-Location $tools
+    try { Native $py @('loopback.py', '--list') } finally { Pop-Location }
+    "audiodg non-Windows modules: $((AudiodgModules) -join ', ')"
+}
+
+'baseline' {
+    $r = Loopback '' 0.01
+    exit $r.rc
+}
+
+'eqapo_attach' {
+    # The device row shows the endpoint name ("Speakers") and the adapter.
+    $name = (Speaker) -replace '\s*\(.*$', ''
+    & "$here\eqapo_attach.ps1" -Match $name
+    exit $LASTEXITCODE
+}
+
+'eqapo_check' {
+    $ep = Endpoint
+    $child = Get-Item "HKLM:\SOFTWARE\EqualizerAPO\Child APOs\$ep" -ErrorAction SilentlyContinue
+    if (-not $child) { throw "no Equalizer APO child-APO entry for $ep" }
+    "child APO entry: $($child.Name)"
+    $cfg = Join-Path (Get-ItemProperty 'HKLM:\SOFTWARE\EqualizerAPO').ConfigPath 'config.txt'
+    Copy-Item $cfg "$work\config.txt.as-installed" -Force
+    "--- config.txt as installed"; Get-Content $cfg
+    # Test session: every eqapo step writes the config under test to live_test.txt.
+    Set-Content $cfg @('# VM TEST SESSION', 'Include: live_test.txt')
+    Set-Content (Join-Path (Split-Path $cfg) 'live_test.txt') '# empty'
+    Start-Sleep 2
+    Restart-Audio   # a fresh audiodg, so the module list reflects the new chain
+    "audiodg non-Windows modules: $((AudiodgModules) -join ', ')"
+    if (-not ((AudiodgModules) -match 'EqualizerAPO')) { throw 'EqualizerAPO.dll is not loaded in audiodg' }
+}
+
+'eqapo' {
+    $cfgDir = (Get-ItemProperty 'HKLM:\SOFTWARE\EqualizerAPO').ConfigPath
+    $file = @{ synthetic = 'synthetic_config.txt'; param = 'param.txt'; perch = 'perch.txt'
+               leak = 'leak.txt'; fullscale = 'synthetic_config.txt' }[$Variant]
+    if (-not $file) { throw "unknown eqapo variant '$Variant'" }
+    Copy-Item "$work\$file" "$cfgDir\live_test.txt" -Force
+    Start-Sleep 3   # Equalizer APO reloads on change
+    $amp = if ($Variant -eq 'fullscale') { 1.0 } else { 0.05 }
+    $r = Loopback "$work\$file" $amp
+    if ($Variant -eq 'fullscale' -and $r.text -match 'CLIPPED') { Write-Host 'FAIL: output reached 0 dBFS'; exit 1 }
+    exit $r.rc
+}
+
+'inrepo_register' {
+    New-Item -ItemType Directory -Force C:\driver | Out-Null
+    Copy-Item "$src\..\Equalizer.dll" C:\driver\Equalizer.dll -Force
+    $p = Start-Process C:\Windows\System32\regsvr32.exe -ArgumentList '/s', 'C:\driver\Equalizer.dll' -Wait -PassThru
+    "regsvr32 exit $($p.ExitCode)"
+    if ($p.ExitCode) { exit $p.ExitCode }
+    $com = (Get-ItemProperty "Registry::HKEY_CLASSES_ROOT\CLSID\$clsid\InprocServer32" -ErrorAction SilentlyContinue).'(default)'
+    $apo = Get-ItemProperty "HKLM:\SOFTWARE\Classes\AudioEngine\AudioProcessingObjects\$clsid" -ErrorAction SilentlyContinue
+    "COM InprocServer32: $com"
+    "APO catalog: " + ($(if ($apo) { $apo | Format-List | Out-String } else { 'MISSING' }))
+    if (-not $com -or -not $apo) { exit 1 }
+}
+
+'inrepo' {
+    # Exit 0 when the measured response is the compiled-in curve applied
+    # exactly once. For sfx_mfx that is not the expected outcome (see
+    # set_fx.ps1); the log says which expectation matched instead.
+    $ep = Endpoint
+    try {
+        As-System "& '$here\set_fx.ps1' -Endpoint '$ep' -Variant $Variant"
+        Restart-Audio
+        $mods = AudiodgModules
+        "audiodg non-Windows modules: $($mods -join ', ')"
+        $loaded = [bool]($mods -match 'Equalizer\.dll')
+        "Equalizer.dll loaded in audiodg: $loaded"
+        $res = [ordered]@{}
+        foreach ($e in @(@('flat', ''), @('once', "$work\inrepo_default.txt"), @('twice', "$work\inrepo_twice.txt"))) {
+            "=== expect $($e[0])"
+            $res[$e[0]] = ((Loopback $e[1]).rc -eq 0)
+        }
+        $matched = @($res.Keys | Where-Object { $res[$_] })
+        "RESULT variant=$Variant loaded=$loaded matched=$(if ($matched) { $matched -join ',' } else { 'none' })"
+        $code = if ($res['once']) { 0 } else { 1 }
+    } finally {
+        As-System "& '$here\set_fx.ps1' -Endpoint '$ep' -Variant restore"
+        Restart-Audio
+    }
+    exit $code
+}
+
+default { throw "unknown step '$Step'" }
+}
