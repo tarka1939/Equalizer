@@ -45,6 +45,19 @@ tight (0.05 dB on Linux, 0.25 dB on Windows).
   While Setup runs, and inside `Guest.wait_ready()`,
   `vbox.recover_hung_reset()` spots the hang in `VBox.log` and power-cycles
   the VM.
+- **The host can freeze the whole VM for minutes.** On the development
+  machine `eq-win` stopped dead three times in one evening: for 10 s, 553 s
+  and 863 s. The host was short of memory at the time (31 GB, WSL2's VM
+  holding 5.7 GB, under 2 GB free, 3 GB of commit left) and did not sleep,
+  so memory pressure is the likely cause, though not a proven one. Nothing in the guest runs meanwhile, so a step simply takes that
+  much longer, and a measurement in progress is corrupted. `VBox.log` shows
+  it as `TM: Giving up catch-up attempt at a … ns lag` followed by
+  `vmmDevHeartbeatFlatlinedTimer: Guest seems to be unresponsive. Last
+  heartbeat received N seconds ago`, and the guest then resets its AHCI port.
+  `loopback.py` discards a take whose capture stalled, and its two-take
+  agreement catches the rest, so a freeze costs time rather than a wrong
+  verdict. Closing other VMs (WSL included) before a run avoids it; these
+  scripts never do that for you.
 
 ## Images (not in git)
 
@@ -111,3 +124,11 @@ per step and `commit.txt`.
   LocalSystem as a scheduled task. Equalizer APO's Device Selector has no
   command line, so `eqapo_attach.ps1` ticks the device through UI Automation,
   exactly as a user would.
+  Measurements are `CurveGen/tools/loopback.py`, as on a real machine. With
+  soundcard's default 10 ms buffers its takes came back with silence spliced
+  into the sweep in this VM, so it now uses whole-take buffers, checks every
+  take and retakes a bad one; a step whose log says `RIG FAILURE` (exit 2)
+  measured nothing (`LIVE_TEST_PLAN.md` F13). The guest is slow in general:
+  PowerShell can take over a minute to start. `as_task.ps1` restarts a
+  scheduled task that has no process after two minutes and says so in the
+  step's log.

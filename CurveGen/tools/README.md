@@ -97,7 +97,18 @@ python loopback.py --device DC04U --expect curve.txt      # expect exactly this 
 ```
 
 It exits non-zero unless every point from 30 Hz to 16 kHz is within
-`--tolerance` (0.25 dB). It is the digital half of
+`--tolerance` (0.25 dB). Both streams get a WASAPI buffer as long as the
+whole take, so a late Python thread can neither starve the player nor
+overflow the recorder, and loopback packets are read as they come rather than
+through soundcard's `record()`, which pads any wait with zeros. Before judging
+anything it checks each take, and retakes it if digital silence interrupts
+the sweep, if the capture stalled for over 2 s, or if the recording stopped
+early. WASAPI's "data discontinuity" flags are only reported: takes carrying
+them came back bit-exact. Two clean takes must also agree to 0.02 dB
+(`--takes 1` skips that). If no trustworthy take arrives within
+`--max-takes` (8), it prints `RIG FAILURE` and exits **2**, which says
+nothing about the engine; exit 1 is a real mismatch. On an idle desktop the
+first two takes pass; a loaded VM needed this (`LIVE_TEST_PLAN.md` F13). It is the digital half of
 [`LIVE_TEST_PLAN.md`](../../LIVE_TEST_PLAN.md): it proves the right curve is in
 the audio path before an acoustic measurement judges what that curve does to
 the room.

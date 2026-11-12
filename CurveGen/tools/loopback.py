@@ -19,12 +19,11 @@ Anything else playing on the endpoint is mixed into the loopback. Keep it quiet
 during a measurement; the pre-roll check below flags it if not.
 
 Every take is checked before it is used, and retaken if it is not clean: a
-capture buffer WASAPI reports as dropped ("data discontinuity"), a stretch of
-digital silence inside the sweep (a render underrun, or soundcard padding a
-late read with zeros), or a recording that stops before the sweep does. By
-default two clean takes must also agree, which catches whatever those checks
-miss. On a busy machine or a VM that is the difference between a measurement
-and noise (LIVE_TEST_PLAN.md F13); on an idle desktop the first two takes pass.
+stretch of digital silence inside the sweep (a render underrun), a capture
+that stalled, or a recording that stops before the sweep does. By default two
+clean takes must also agree, which catches whatever those checks miss. On a
+busy machine or a VM that is the difference between a measurement and noise
+(LIVE_TEST_PLAN.md F13); on an idle desktop the first two takes pass.
 Exit codes: 0 pass, 1 fail, 2 no trustworthy take (the rig, not the engine).
 
 Needs `soundcard` (WASAPI loopback) and `sounddevice` (to read the endpoint's
@@ -36,7 +35,7 @@ import os
 import re
 import sys
 import threading
-import warnings
+import time
 
 import numpy as np
 
@@ -48,9 +47,8 @@ from curvegen.response import evaluate_eq_response_db  # noqa: E402
 DUR, F1, F2 = 6.0, 20.0, 20000.0
 F_LO, F_HI = 30.0, 16000.0          # comparison range, clear of the sweep's fades
 REPORT_HZ = [31.25, 62.5, 125, 250, 500, 1000, 2000, 4000, 8000, 16000]
-BUFFER_SEC = 0.2      # WASAPI buffer for both streams; soundcard's default is one
-                      # 10 ms device period, which a stalled Python thread overruns
 GAP_SAMPLES = 32      # exact-zero run inside the sweep that marks lost samples
+STALL_SEC = 2.0       # longest wait for a loopback packet a take may contain
 AGREE_DB = 0.02       # two clean takes of a digital path agree far closer than this
 
 
@@ -105,50 +103,107 @@ def mix_rate(name, sd=None):
 # Measurement
 # --------------------------------------------------------------------------
 
+def read_packets(rec, numframes, channels, give_up_sec=10.0):
+    """Read `numframes` from a soundcard recorder, packet by packet.
+
+    Not rec.record(): whenever no packet has arrived for four device periods,
+    soundcard returns zeros for the wait and the real packets queue up behind
+    them, so an engine that only paused looks like one that lost audio. Here a
+    wait is just a wait, reported as `longest_wait`. Uses soundcard's private
+    capture calls (0.4.x); without them it falls back to rec.record() and
+    says so.
+    """
+    info = {"discontinuities": 0, "silent_packets": 0, "longest_wait": 0.0}
+    try:
+        from soundcard import mediafoundation as mf
+        avail, get, release = (rec._capture_available_frames, rec._capture_buffer,
+                               rec._capture_release)
+        disc_flag = mf._ole32.AUDCLNT_BUFFERFLAGS_DATA_DISCONTINUITY
+        silent_flag = mf._ole32.AUDCLNT_BUFFERFLAGS_SILENT
+    except (ImportError, AttributeError):
+        info["padded"] = True
+        return np.asarray(rec.record(numframes=numframes)), info
+    out, got, first = [], 0, True
+    last = time.perf_counter()
+    while got < numframes:
+        if avail() == 0:
+            if time.perf_counter() - last > give_up_sec:
+                raise RuntimeError(f"no loopback packets for {give_up_sec:g} s")
+            time.sleep(0.002)
+            continue
+        now = time.perf_counter()
+        info["longest_wait"] = max(info["longest_wait"], now - last)
+        last = now
+        ptr, n, flags = get()
+        chunk = np.frombuffer(mf._ffi.buffer(ptr, n * 4 * channels), dtype=np.float32).copy()
+        release(n)
+        if flags & silent_flag:          # the engine mixed nothing: render underrun
+            chunk[:] = 0
+            info["silent_packets"] += 1
+        if flags & disc_flag and not first:
+            info["discontinuities"] += 1
+        first = False
+        out.append(chunk.reshape(-1, channels))
+        got += n
+    return np.concatenate(out)[:numframes], info
+
+
 def record_loopback(spk, loop, sig, sr, channels=2):
     """Play `sig` (frames x channels) on `spk` while recording its loopback.
 
-    The player gets a second of extra silence beyond what is recorded: WASAPI
-    delivers loopback packets only while something is rendering, so the
-    recorder must finish before the player stops or it can wait forever.
+    Returns (recording, info); see read_packets for `info`. The player gets a
+    second of extra silence beyond what is recorded: WASAPI delivers loopback
+    packets only while something is rendering, so the recorder must finish
+    before the player stops or it can wait forever.
+
+    Both streams get a WASAPI buffer as long as the whole take. The player
+    then hands everything over at once and cannot underrun however late its
+    thread runs (an underrun mixes silence into the sweep), and the recorder
+    cannot overflow unless it stalls for the whole take. soundcard's default,
+    one 10 ms device period, did both in the eq-win VM (LIVE_TEST_PLAN.md F13).
     """
     tail = np.zeros((sr, channels), dtype=np.float32)
     playback = np.vstack([sig, tail])
-    block = int(BUFFER_SEC * sr)
-    with loop.recorder(samplerate=sr, channels=channels, blocksize=block) as rec, \
-            spk.player(samplerate=sr, channels=channels, blocksize=block) as ply:
+    want = len(sig) + sr // 2
+    with loop.recorder(samplerate=sr, channels=channels, blocksize=len(playback)) as rec, \
+            spk.player(samplerate=sr, channels=channels, blocksize=len(playback)) as ply:
         t = threading.Thread(target=ply.play, args=(playback,), daemon=True)
         t.start()
-        data = rec.record(numframes=len(sig) + sr // 2)
+        data, info = read_packets(rec, want, channels)
         t.join()
-    return np.asarray(data, dtype=np.float64)
+    return np.asarray(data, dtype=np.float64), info
 
 
 def take(spk, loop, sig, sr):
-    """One recording, plus how many capture discontinuities WASAPI reported.
-
-    soundcard turns AUDCLNT_BUFFERFLAGS_DATA_DISCONTINUITY into a warning and
-    carries on: the samples that overflowed the buffer are simply missing.
-    """
-    with warnings.catch_warnings(record=True) as caught:
-        warnings.simplefilter("always")
-        rec = record_loopback(spk, loop, sig, sr)
-    return rec, sum("discontinuity" in str(w.message) for w in caught)
+    """One recording and its info; (None, info) if it could not be made."""
+    try:
+        return record_loopback(spk, loop, sig, sr)
+    except RuntimeError as e:
+        return None, {"error": str(e)}
 
 
-def take_defects(rec, sr, discontinuities=0):
+def take_defects(rec, sr, info=None):
     """Why this take cannot be trusted; empty if it can.
 
     A digital path cannot produce a run of exact zeros in the middle of a
     sweep, so one means samples were lost on the way: the player missed its
-    buffer (the engine renders silence), or soundcard's recorder waited longer
-    than four device periods and padded the wait with zeros while the real
-    data queued behind them. Either stretches the timeline, which no filter
-    does.
+    buffer and the engine mixed silence, or a recorder padded a wait with
+    zeros. Either stretches the timeline, which no filter does. A long wait
+    for a packet means the capture side stalled (the eq-win VM was once frozen
+    by its host for 553 s mid-take), and a stall that outlasts the buffer
+    loses samples without leaving zeros, so it disqualifies the take too.
+
+    WASAPI's data-discontinuity flags do not: in the eq-win VM, takes carrying
+    4-17 of them came back bit-exact. They mark a glitch in the engine's
+    timing, not lost content. They are reported, and the agreement check in
+    pick_take covers the rest.
     """
+    info = info or {}
+    if info.get("error"):
+        return [info["error"]]
     why = []
-    if discontinuities:
-        why.append(f"{discontinuities} capture discontinuities")
+    if info.get("longest_wait", 0.0) > STALL_SEC:
+        why.append(f"the capture stalled for {info['longest_wait']:.1f} s")
     loud = np.flatnonzero(np.max(np.abs(rec), axis=1) > 1e-5)
     if len(loud):
         silent = np.all(rec[loud[0]:loud[-1] + 1] == 0, axis=1).astype(np.int8)
@@ -163,10 +218,19 @@ def take_defects(rec, sr, discontinuities=0):
     return why
 
 
+def _take_note(info):
+    notes = []
+    if info.get("discontinuities"):
+        notes.append(f"{info['discontinuities']} WASAPI timing discontinuities")
+    if info.get("padded"):
+        notes.append("soundcard internals not found: read with zero padding")
+    return f" ({'; '.join(notes)})" if notes else ""
+
+
 def pick_take(record, response, sr, takes=2, max_takes=8, log=print):
     """Record until a take can be trusted; return it, or None.
 
-    `record()` returns (recording, discontinuities); `response(recording)`
+    `record()` returns (recording, info) as take() does; `response(recording)`
     the transfer function it measures. A take with defects is discarded.
     With takes=2, a clean take is used only once its response matches an
     earlier clean take's to AGREE_DB, so a corruption the defect checks
@@ -174,19 +238,19 @@ def pick_take(record, response, sr, takes=2, max_takes=8, log=print):
     """
     clean = []
     for n in range(1, max_takes + 1):
-        rec, disc = record()
-        why = take_defects(rec, sr, disc)
+        rec, info = record()
+        why = take_defects(rec, sr, info)
         if why:
-            log(f"  take {n}: discarded, {'; '.join(why)}")
+            log(f"  take {n}: discarded, {'; '.join(why)}{_take_note(info)}")
             continue
         h = response(rec)
         diff = min((float(np.max(np.abs(h - h0))) for h0 in clean), default=None)
         clean.append(h)
         if takes == 1 or (diff is not None and diff <= AGREE_DB):
-            log(f"  take {n}: clean" +
+            log(f"  take {n}: clean{_take_note(info)}" +
                 ("" if diff is None else f", agrees with an earlier take to {diff:.3f} dB"))
             return rec
-        log(f"  take {n}: clean" +
+        log(f"  take {n}: clean{_take_note(info)}" +
             ("" if diff is None else f", but {diff:.2f} dB from the closest earlier take"))
     return None
 

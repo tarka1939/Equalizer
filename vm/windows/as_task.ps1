@@ -64,11 +64,13 @@ Register-ScheduledTask -TaskName $name -Action $action -Principal $principal -Se
 try {
     Start-ScheduledTask -TaskName $name
     $t0 = Get-Date
-    # In the eq-win VM a started task once sat 14.5 minutes before Task
-    # Scheduler created its process, right after a cold boot from the
-    # snapshot; another guest logon then released it. So: if no wrapper
-    # process exists after a while, say so and start the task again. (Not the
-    # marker alone: in that VM PowerShell itself took over a minute to start.)
+    # A guard against a task that never gets a process: if no wrapper process
+    # exists after a while, say so and start the task again. It was added for
+    # a task that seemed to wait 14.5 minutes to start in the eq-win VM; that
+    # turned out to be the whole VM frozen by its host (vm/README.md, "Host
+    # requirements"), which no restart helps, and the guard has not fired
+    # since. (Not the marker alone: in that VM PowerShell itself took over a
+    # minute to start.)
     $kicks = 0
     $kickAt = $t0.AddSeconds(120)
     $deadline = $t0.AddSeconds($TimeoutSec + 30)

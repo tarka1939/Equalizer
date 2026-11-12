@@ -2,10 +2,11 @@
 tests/test_loopback_takes.py -- tools/loopback.py must not judge the audio
 engine on a recording the rig itself corrupted.
 
-In the eq-win VM, WASAPI loopback dropped capture buffers ("data
-discontinuity") and the baseline sweep came back with a 27 dB error, failing
-an endpoint that had nothing installed (LIVE_TEST_PLAN.md F13). These tests
-drive the take checks with synthetic recordings, so they need no audio device.
+In the eq-win VM the baseline sweep came back with a 27 dB error, failing an
+endpoint that had nothing installed: render underruns and soundcard's zero
+padding had spliced silence into it, and a VM frozen by its host corrupted
+another take without leaving any (LIVE_TEST_PLAN.md F13). These tests drive
+the take checks with synthetic recordings, so they need no audio device.
 """
 from __future__ import annotations
 
@@ -34,9 +35,20 @@ def test_a_clean_take_has_no_defects():
     assert loopback.take_defects(_recording(), SR) == []
 
 
-def test_reported_discontinuities_discard_the_take():
-    why = loopback.take_defects(_recording(), SR, discontinuities=3)
-    assert why and "3 capture discontinuities" in why[0]
+def test_discontinuity_flags_alone_do_not_discard_a_take():
+    # In the VM, takes flagged 4-17 times came back bit-exact: the flag marks
+    # an engine timing glitch, not lost samples.
+    assert loopback.take_defects(_recording(), SR, {"discontinuities": 17}) == []
+
+
+def test_a_capture_stall_discards_the_take():
+    why = loopback.take_defects(_recording(), SR, {"longest_wait": 554.8})
+    assert why == ["the capture stalled for 554.8 s"]
+
+
+def test_a_take_that_could_not_be_made_is_discarded():
+    why = loopback.take_defects(None, SR, {"error": "no loopback packets for 10 s"})
+    assert why == ["no loopback packets for 10 s"]
 
 
 def test_digital_silence_inside_the_sweep_is_a_gap():
@@ -60,7 +72,7 @@ def test_a_recording_that_stops_mid_sweep_is_rejected():
 
 
 class _Takes:
-    """Feeds pick_take a scripted sequence of (recording, discontinuities)."""
+    """Feeds pick_take a scripted sequence of (recording, info)."""
 
     def __init__(self, *takes):
         self.takes, self.n = list(takes), 0
@@ -76,7 +88,7 @@ def _response(level):
 
 def test_two_agreeing_clean_takes_are_needed():
     good = _recording()
-    takes = _Takes((good, 0), (good, 0))
+    takes = _Takes((good, {}), (good, {"discontinuities": 5}))
     out = loopback.pick_take(takes, _response(lambda r: 0.0), SR, log=lambda s: None)
     assert out is good and takes.n == 2
 
@@ -84,7 +96,7 @@ def test_two_agreeing_clean_takes_are_needed():
 def test_defective_takes_are_retaken():
     good, bad = _recording(), _recording()
     bad[30000:31000] = 0.0
-    takes = _Takes((good, 2), (bad, 0), (good, 0), (good, 0))
+    takes = _Takes((good, {"longest_wait": 9.0}), (bad, {}), (good, {}), (good, {}))
     lines = []
     out = loopback.pick_take(takes, _response(lambda r: 0.0), SR, log=lines.append)
     assert out is good and takes.n == 4
@@ -97,14 +109,14 @@ def test_takes_that_disagree_are_not_used():
     # a measurement just because no single take looked broken.
     a, b, c = _recording(), _recording(), _recording()
     level = {id(a): 0.0, id(b): 0.5, id(c): 0.001}
-    takes = _Takes((a, 0), (b, 0), (c, 0))
+    takes = _Takes((a, {}), (b, {}), (c, {}))
     out = loopback.pick_take(takes, _response(lambda r: level[id(r)]), SR, log=lambda s: None)
     assert out is c and takes.n == 3          # c agrees with a, not b
 
 
 def test_giving_up_returns_none():
     bad = _recording()
-    takes = _Takes(*[(bad, 1)] * 3)
+    takes = _Takes(*[(bad, {"error": "no loopback packets for 10 s"})] * 3)
     assert loopback.pick_take(takes, _response(lambda r: 0.0), SR, max_takes=3,
                               log=lambda s: None) is None
 
@@ -112,7 +124,7 @@ def test_giving_up_returns_none():
 @pytest.mark.parametrize("takes, expected_n", [(1, 1), (2, 2)])
 def test_takes_1_uses_the_first_clean_take(takes, expected_n):
     good = _recording()
-    t = _Takes((good, 0), (good, 0))
+    t = _Takes((good, {}), (good, {}))
     assert loopback.pick_take(t, _response(lambda r: 0.0), SR, takes=takes,
                               log=lambda s: None) is good
     assert t.n == expected_n
