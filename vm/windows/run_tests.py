@@ -44,6 +44,9 @@ SUITES = {
         ("setup", "", False), ("inventory", "", True), ("baseline", "", False),
         ("inrepo_register", "", False),
         ("inrepo", "sfx", False), ("inrepo", "csfx", True), ("inrepo", "sfx_mfx", True),
+        # Whether an unsigned APO needs DisableProtectedAudioDG (F5): the same
+        # layout with the value forced each way, whatever the snapshot holds.
+        ("inrepo", "sfx_dpadg0", True), ("inrepo", "sfx_dpadg1", True),
     ],
 }
 

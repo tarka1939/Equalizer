@@ -19,7 +19,8 @@
     eqapo_check       Equalizer APO's registration landed on the endpoint
     eqapo -Variant synthetic|param|perch|leak|fullscale   [L2.2-L2.4]
     inrepo_register   [L4 section 1]  regsvr32, COM + APO catalog entries
-    inrepo -Variant sfx|sfx_mfx|csfx   [L4]  see set_fx.ps1
+    inrepo -Variant sfx|sfx_mfx|csfx   [L4]  see set_fx.ps1; append _dpadg0 or
+                      _dpadg1 to force DisableProtectedAudioDG for that run
 #>
 param(
     [Parameter(Mandatory)] [string] $Step,
@@ -80,7 +81,19 @@ function Restart-Audio {
 function AudiodgModules {
     $p = Get-Process audiodg -ErrorAction SilentlyContinue
     if (-not $p) { return @('(audiodg not running)') }
-    @($p.Modules | Where-Object { $_.FileName -notlike "$env:windir\*" } | ForEach-Object { $_.FileName })
+    # A protected audiodg (DisableProtectedAudioDG absent or 0) refuses to
+    # list its modules even to an administrator. That is a result, not an error.
+    try { $mods = @($p.Modules) } catch { return @("(audiodg modules unreadable: $($_.Exception.InnerException.Message))") }
+    @($mods | Where-Object { $_.FileName -notlike "$env:windir\*" } | ForEach-Object { $_.FileName })
+}
+function Get-Dpadg {
+    (Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Audio' -ErrorAction SilentlyContinue).DisableProtectedAudioDG
+}
+function Set-Dpadg($value) {   # $null removes the value
+    $k = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Audio'
+    if ($null -eq $value) { As-System "Remove-ItemProperty '$k' DisableProtectedAudioDG -ErrorAction SilentlyContinue" }
+    # Never New-Item -Force an existing registry key: it recreates it empty.
+    else { As-System "New-ItemProperty '$k' DisableProtectedAudioDG -Value $value -PropertyType DWord -Force | Out-Null" }
 }
 function As-System([string] $command) {
     & "$here\as_task.ps1" -As System -Command $command
@@ -131,8 +144,9 @@ switch ($Step) {
     $base = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\MMDevices\Audio\Render'
     foreach ($e in Get-ChildItem $base) {
         $props = Get-ItemProperty "$($e.PSPath)\Properties" -ErrorAction SilentlyContinue
-        "endpoint $($e.PSChildName) state=$((Get-ItemProperty $e.PSPath).DeviceState) " +
-        "name='$($props.'{a45c254e-df1c-4efd-8020-67d146a850e0},2"' ($($props.'{b3f8fa53-0004-438e-9003-51a46e139bfc},6"'))'"
+        $ename = $props.'{a45c254e-df1c-4efd-8020-67d146a850e0},2'    # PKEY_Device_DeviceDesc ("Speakers")
+        $iface = $props.'{b3f8fa53-0004-438e-9003-51a46e139bfc},6'    # PKEY_DeviceInterface_FriendlyName
+        "endpoint $($e.PSChildName) state=$((Get-ItemProperty $e.PSPath).DeviceState) name='$ename ($iface)'"
         $fx = Get-Item "$($e.PSPath)\FxProperties" -ErrorAction SilentlyContinue
         if ($fx) {
             foreach ($n in $fx.GetValueNames()) {
@@ -206,9 +220,16 @@ switch ($Step) {
     # Exit 0 when the measured response is the compiled-in curve applied
     # exactly once. For sfx_mfx that is not the expected outcome (see
     # set_fx.ps1); the log says which expectation matched instead.
+    # <layout>_dpadg0 / _dpadg1 run <layout> with DisableProtectedAudioDG
+    # forced to 0 / 1 (the unsigned-APO hypothesis, F5), then put it back.
+    $layout, $dpadg = $Variant, $null
+    if ($Variant -match '^(.+)_dpadg([01])$') { $layout, $dpadg = $Matches[1], [int]$Matches[2] }
+    $dpadgBefore = Get-Dpadg
     $ep = Endpoint
     try {
-        As-System "& '$here\set_fx.ps1' -Endpoint '$ep' -Variant $Variant"
+        if ($null -ne $dpadg) { Set-Dpadg $dpadg }
+        "DisableProtectedAudioDG: before=$(if ($null -eq $dpadgBefore) { 'absent' } else { $dpadgBefore }) now=$(Get-Dpadg)"
+        As-System "& '$here\set_fx.ps1' -Endpoint '$ep' -Variant $layout"
         Restart-Audio
         $mods = AudiodgModules
         "audiodg non-Windows modules: $($mods -join ', ')"
@@ -224,6 +245,7 @@ switch ($Step) {
         $code = if ($res['once']) { 0 } else { 1 }
     } finally {
         As-System "& '$here\set_fx.ps1' -Endpoint '$ep' -Variant restore"
+        if ($null -ne $dpadg) { Set-Dpadg $dpadgBefore }
         Restart-Audio
     }
     exit $code

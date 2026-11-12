@@ -42,8 +42,9 @@ foreach ($kv in @(
         @('HKLM:\SOFTWARE\Policies\Microsoft\Windows\Personalization', 'NoLockScreen', 1),
         @('HKLM:\SOFTWARE\Policies\Microsoft\Windows\CloudContent', 'DisableWindowsConsumerFeatures', 1),
         @('HKLM:\SOFTWARE\Policies\Microsoft\Windows\OOBE', 'DisablePrivacyExperience', 1))) {
-    New-Item -Force $kv[0] | Out-Null
-    Set-ItemProperty $kv[0] $kv[1] $kv[2] -Type DWord
+    # -Force on an existing registry key would recreate it empty.
+    if (-not (Test-Path $kv[0])) { New-Item -Force $kv[0] | Out-Null }
+    New-ItemProperty $kv[0] $kv[1] -Value $kv[2] -PropertyType DWord -Force | Out-Null
 }
 powercfg /change standby-timeout-ac 0
 powercfg /change monitor-timeout-ac 0

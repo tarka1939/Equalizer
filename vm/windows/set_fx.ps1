@@ -25,18 +25,27 @@ $regKey = "HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\MMDevices\Audio\Render
 $psKey = "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\MMDevices\Audio\Render\$Endpoint\FxProperties"
 $P = '{d04e05a6-594b-4fb6-a80d-01af5eed7d1d}'
 
+# reg.exe reports success on stderr for some verbs (import). Under 'Stop',
+# PowerShell 5.1 turns a redirected stderr line into a terminating error, so
+# judge reg.exe by its exit code only.
+function Reg([string[]] $argv) {
+    $ErrorActionPreference = 'Continue'
+    & reg.exe @argv 2>&1 | ForEach-Object { Write-Host "  reg: $_" }
+    if ($LASTEXITCODE) { throw "reg $($argv -join ' ') -> exit $LASTEXITCODE" }
+}
+
 Write-Host "whoami: $(whoami)"
 if ($Variant -eq 'restore') {
     if (-not (Test-Path $Backup) -and -not (Test-Path "$Backup.absent")) { Write-Host 'nothing to restore'; exit 0 }
-    if (Test-Path $psKey) { reg delete $regKey /f | Out-Null }
-    if (Test-Path $Backup) { reg import $Backup 2>&1 | Write-Host; if ($LASTEXITCODE) { exit $LASTEXITCODE } }
+    if (Test-Path $psKey) { Reg @('delete', $regKey, '/f') }
+    if (Test-Path $Backup) { Reg @('import', $Backup) }
     Write-Host "restored $regKey"
     exit 0
 }
 
 if (-not (Test-Path $Backup) -and -not (Test-Path "$Backup.absent")) {
     New-Item -ItemType Directory -Force (Split-Path $Backup) | Out-Null
-    if (Test-Path $psKey) { reg export $regKey $Backup /y | Out-Null } else { New-Item "$Backup.absent" | Out-Null }
+    if (Test-Path $psKey) { Reg @('export', $regKey, $Backup, '/y') } else { New-Item "$Backup.absent" | Out-Null }
 }
 if (-not (Test-Path $psKey)) { New-Item -Force $psKey | Out-Null }
 
