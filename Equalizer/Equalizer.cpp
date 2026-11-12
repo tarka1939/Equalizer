@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <array>
 #include <iostream>
+#include <wrl/module.h>
 
 // COM CLSID for this APO: {8E259F55-B32B-4FB8-8995-5965798B2C08}
 //
@@ -81,7 +82,95 @@ namespace
     }
 }
 
-Equalizer::Equalizer() {}
+Equalizer::Equalizer(IUnknown* outer) noexcept
+    : m_outer(outer ? outer : static_cast<IUnknown*>(&m_inner))
+{
+    // DllCanUnloadNow() asks WRL's module whether any objects are alive. This
+    // class is not a WRL RuntimeClass any more (see Equalizer.h), so it keeps
+    // that count itself.
+    Module<InProc>::GetModule().IncrementObjectCount();
+}
+
+Equalizer::~Equalizer()
+{
+    Module<InProc>::GetModule().DecrementObjectCount();
+}
+
+// --- IUnknown --------------------------------------------------------------
+// Every APO interface's IUnknown methods delegate to the controlling unknown.
+
+STDMETHODIMP Equalizer::QueryInterface(REFIID riid, void** ppvObject)
+{
+    return m_outer->QueryInterface(riid, ppvObject);
+}
+
+STDMETHODIMP_(ULONG) Equalizer::AddRef()
+{
+    return m_outer->AddRef();
+}
+
+STDMETHODIMP_(ULONG) Equalizer::Release()
+{
+    return m_outer->Release();
+}
+
+// The non-delegating IUnknown. Its QueryInterface is the object's real one:
+// IID_IUnknown answers with this inner unknown (so an aggregator gets the
+// pointer it must hold), every APO interface with the object itself, AddRef'd
+// through that interface -- i.e. on the controlling unknown, as COM's
+// aggregation rules require.
+STDMETHODIMP Equalizer::InnerUnknown::QueryInterface(REFIID riid, void** ppvObject)
+{
+    if (!ppvObject)
+        return E_POINTER;
+    *ppvObject = nullptr;
+
+    IUnknown* itf = nullptr;
+    if (IsEqualIID(riid, __uuidof(IUnknown)))
+        itf = this;
+    else if (IsEqualIID(riid, __uuidof(IAudioProcessingObject)))
+        itf = static_cast<IAudioProcessingObject*>(&m_owner);
+    else if (IsEqualIID(riid, __uuidof(IAudioProcessingObjectRT)))
+        itf = static_cast<IAudioProcessingObjectRT*>(&m_owner);
+    else if (IsEqualIID(riid, __uuidof(IAudioProcessingObjectConfiguration)))
+        itf = static_cast<IAudioProcessingObjectConfiguration*>(&m_owner);
+    else if (IsEqualIID(riid, __uuidof(IAudioSystemEffects)))
+        itf = static_cast<IAudioSystemEffects*>(&m_owner);
+
+    const HRESULT hr = itf ? S_OK : E_NOINTERFACE;
+    Diagnostics::TraceIid(L"QueryInterface", riid, hr);
+    if (!itf)
+        return hr;
+
+    itf->AddRef();
+    *ppvObject = itf;
+    return S_OK;
+}
+
+STDMETHODIMP_(ULONG) Equalizer::InnerUnknown::AddRef()
+{
+    return static_cast<ULONG>(InterlockedIncrement(&m_owner.m_refs));
+}
+
+STDMETHODIMP_(ULONG) Equalizer::InnerUnknown::Release()
+{
+    const long refs = InterlockedDecrement(&m_owner.m_refs);
+    if (refs == 0)
+        delete &m_owner;
+    return static_cast<ULONG>(refs);
+}
+
+STDMETHODIMP Equalizer::Initialize(UINT32 cbDataSize, BYTE* /*pbyData*/)
+{
+#ifdef EQUALIZER_ENABLE_FILE_LOG
+    wchar_t buf[96]{};
+    swprintf_s(buf, L"Initialize: cbDataSize=%u", cbDataSize);
+    Diagnostics::AppendFileLine(Diagnostics::kDefaultLogPath, buf);
+#else
+    (void)cbDataSize;
+#endif
+    return S_OK;
+}
 
 STDMETHODIMP Equalizer::GetRegistrationProperties(APO_REG_PROPERTIES** ppRegProps)
 {
@@ -103,6 +192,7 @@ STDMETHODIMP Equalizer::GetRegistrationProperties(APO_REG_PROPERTIES** ppRegProp
     props->Flags = APO_FLAG_NONE;
 
     *ppRegProps = props;
+    Diagnostics::TraceHr(L"GetRegistrationProperties", S_OK);
     return S_OK;
 }
 
@@ -131,6 +221,18 @@ void Equalizer::APOProcess(
     const float* in = reinterpret_cast<const float*>(inConn->pBuffer);
     float* out = reinterpret_cast<float*>(outConn->pBuffer);
 
+#ifdef EQUALIZER_ENABLE_FILE_LOG
+    // File I/O on the audio thread: tolerable once, in a diagnostic build only.
+    if (!m_tracedProcess)
+    {
+        m_tracedProcess = true;
+        wchar_t buf[160]{};
+        swprintf_s(buf, L"APOProcess: first call frames=%u locked=%d in=%p out=%p flags=%d",
+            frameCount, m_formatLocked ? 1 : 0, in, out, static_cast<int>(inConn->u32BufferFlags));
+        Diagnostics::AppendFileLine(Diagnostics::kDefaultLogPath, buf);
+    }
+#endif
+
     if (frameCount == 0 || !in || !out)
     {
         outConn->u32ValidFrameCount = 0;
@@ -147,24 +249,62 @@ void Equalizer::APOProcess(
 
     const UINT32 channels = (m_channels != 0) ? m_channels : 2;
 
+    // A BUFFER_SILENT input carries no samples to read: its contents are
+    // undefined. Run silence through the EQ instead, so the filters' tail still
+    // rings out rather than stopping dead.
+    const bool silentIn = inConn->u32BufferFlags == BUFFER_SILENT;
+    if (silentIn)
+    {
+        std::fill(out, out + static_cast<size_t>(frameCount) * channels, 0.0f);
+        in = out;
+    }
+
     // m_eq is the same instance LockForProcess() prepared and configured --
     // see the note on its declaration in Equalizer.h for why this used to be
     // a function-local static and what that broke.
     const UINT32 written = ApoDsp::ProcessBlock(in, out, frameCount, channels, m_gain, m_eq);
 
     outConn->u32ValidFrameCount = written;
+    // This APO does not process in place (Flags = APO_FLAG_NONE), so the output
+    // connection's flags are ours to set, and the engine reads them: they were
+    // never set before. BUFFER_VALID because even silent input leaves the
+    // filters' tail in the output.
+    outConn->u32BufferFlags = BUFFER_VALID;
+}
+
+namespace
+{
+    void TraceFormat([[maybe_unused]] const wchar_t* what, [[maybe_unused]] IAudioMediaType* type,
+                     [[maybe_unused]] HRESULT hr) noexcept
+    {
+#ifdef EQUALIZER_ENABLE_FILE_LOG
+        const WAVEFORMATEX* wf = type ? type->GetAudioFormat() : nullptr;
+        wchar_t buf[192]{};
+        if (wf)
+            swprintf_s(buf, L"%s: tag=0x%04X sr=%lu ch=%hu bits=%hu cb=%hu -> 0x%08lX", what,
+                wf->wFormatTag, wf->nSamplesPerSec, wf->nChannels, wf->wBitsPerSample, wf->cbSize,
+                static_cast<unsigned long>(hr));
+        else
+            swprintf_s(buf, L"%s: (no format) -> 0x%08lX", what, static_cast<unsigned long>(hr));
+        Diagnostics::AppendFileLine(Diagnostics::kDefaultLogPath, buf);
+#endif
+    }
 }
 
 HRESULT Equalizer::IsInputFormatSupported(IAudioMediaType* /*pOppositeFormat*/, IAudioMediaType* pRequestedInputFormat,
 	IAudioMediaType** ppSupportedInputFormat)
 {
-	return CheckFormatSupported(pRequestedInputFormat, ppSupportedInputFormat);
+	const HRESULT hr = CheckFormatSupported(pRequestedInputFormat, ppSupportedInputFormat);
+	TraceFormat(L"IsInputFormatSupported", pRequestedInputFormat, hr);
+	return hr;
 }
 
 HRESULT Equalizer::IsOutputFormatSupported(IAudioMediaType* /*pOppositeFormat*/, IAudioMediaType* pRequestedOutputFormat,
 	IAudioMediaType** ppSupportedOutputFormat)
 {
-	return CheckFormatSupported(pRequestedOutputFormat, ppSupportedOutputFormat);
+	const HRESULT hr = CheckFormatSupported(pRequestedOutputFormat, ppSupportedOutputFormat);
+	TraceFormat(L"IsOutputFormatSupported", pRequestedOutputFormat, hr);
+	return hr;
 }
 
 HRESULT Equalizer::GetInputChannelCount(UINT32* pu32ChannelCount)
@@ -180,6 +320,15 @@ HRESULT Equalizer::LockForProcess(UINT32 u32NumInputConnections, APO_CONNECTION_
 {
     Diagnostics::DebugLog(L"LockForProcess: entered");
     Diagnostics::AppendFileLine(Diagnostics::kDefaultLogPath, L"LockForProcess: entered");
+    const HRESULT hr = LockForProcessChecked(u32NumInputConnections, ppInputConnections,
+        u32NumOutputConnections, ppOutputConnections);
+    Diagnostics::TraceHr(L"LockForProcess", hr);
+    return hr;
+}
+
+HRESULT Equalizer::LockForProcessChecked(UINT32 u32NumInputConnections, APO_CONNECTION_DESCRIPTOR** ppInputConnections,
+	UINT32 u32NumOutputConnections, APO_CONNECTION_DESCRIPTOR** ppOutputConnections)
+{
 
     if (u32NumInputConnections != 1 || u32NumOutputConnections != 1)
         return APOERR_NUM_CONNECTIONS_INVALID;
@@ -245,6 +394,7 @@ HRESULT Equalizer::LockForProcess(UINT32 u32NumInputConnections, APO_CONNECTION_
 
 HRESULT Equalizer::UnlockForProcess()
 {
+	Diagnostics::TraceHr(L"UnlockForProcess", S_OK);
 	m_formatLocked = false;
 	m_maxFrameCount = 0;
 	m_channels = 0;

@@ -3,6 +3,7 @@
 #include "RegistryUtil.h"
 
 #include <windows.h>
+#include <new>
 #include <combaseapi.h>
 #include <objbase.h>
 #include <strsafe.h>
@@ -95,14 +96,28 @@ namespace
                 return E_POINTER;
             *ppvObject = nullptr;
 
-            if (pUnkOuter)
+            // The audio engine always aggregates its APOs (see Equalizer.h),
+            // and refusing that is what kept this APO out of audiodg's chain
+            // (LIVE_TEST_PLAN.md F17). COM's one rule here: an aggregating
+            // caller must ask for IUnknown, since it needs the inner unknown.
+            if (pUnkOuter && !IsEqualIID(riid, __uuidof(IUnknown)))
+            {
+                Diagnostics::TraceIid(L"CreateInstance (aggregated)", riid, CLASS_E_NOAGGREGATION);
                 return CLASS_E_NOAGGREGATION;
+            }
 
-            auto instance = Make<Equalizer>();
+            auto* instance = new (std::nothrow) Equalizer(pUnkOuter);
             if (!instance)
                 return E_OUTOFMEMORY;
 
-            return instance.CopyTo(riid, ppvObject);
+            // Hold a reference across the query so a failed one (or a caller
+            // asking for an interface we lack) deletes the object again.
+            IUnknown* inner = instance->GetInnerUnknown();
+            inner->AddRef();
+            const HRESULT hr = inner->QueryInterface(riid, ppvObject);
+            inner->Release();
+            Diagnostics::TraceIid(pUnkOuter ? L"CreateInstance (aggregated)" : L"CreateInstance", riid, hr);
+            return hr;
         }
 
         STDMETHODIMP LockServer(BOOL fLock) override
@@ -149,7 +164,8 @@ STDAPI DllCanUnloadNow(void)
     // objects handed out by CreateInstance() never touched it. So the DLL
     // reported "safe to unload" while the audio engine still held live
     // Equalizer instances, and unloading under them is a crash in audiodg.
-    // Module<>::GetObjectCount() is what tracks the RuntimeClass instances.
+    // Module<>::GetObjectCount() counts the class factory (a RuntimeClass) and
+    // every Equalizer (which counts itself, see Equalizer.h).
     if (InterlockedCompareExchange(&g_serverLocks, 0, 0) != 0)
         return S_FALSE;
 

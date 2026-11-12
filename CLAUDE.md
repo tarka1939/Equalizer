@@ -155,6 +155,21 @@ This repo should be kept clean and current:
   `Equalizer/tests/test_com_exports.cpp`, which drives the real
   `LockForProcess()` → `APOProcess()` path and asserts the default curve's
   +3 dB at 62 Hz is audible. `ARCHITECTURE.md` §7.1/§7.6 record the history.
+- **The audio engine aggregates every APO — don't make `Equalizer` a WRL
+  `RuntimeClass` again, and don't refuse aggregation.** audiodg calls
+  `CreateInstance(pUnkOuter = its own object, IID_IUnknown)`. The class used
+  to be a `RuntimeClass` (not aggregatable) and the factory returned
+  `CLASS_E_NOAGGREGATION`, with a unit test pinning that as correct. So
+  audiodg *loaded* `Equalizer.dll` and then ran the endpoint without it:
+  bit-exact unprocessed audio, and every stream failing (`0x80040110`) with the
+  APO in two slots (F17, `ARCHITECTURE.md` §7.7). `Equalizer` now implements
+  `IUnknown` by hand (delegating outer face, non-delegating `InnerUnknown`) and
+  counts itself in WRL's module for `DllCanUnloadNow()`. "audiodg loaded the
+  DLL" proves nothing about processing; to see what the engine actually calls,
+  build with `CL=/DEQUALIZER_ENABLE_FILE_LOG` — it logs every
+  `QueryInterface` and APO call to `C:\driver\eq_apo.txt`, which must exist
+  and be writable by audiodg (LocalService, write-restricted token: grant
+  Everyone and `S-1-5-33`).
 - **CurveGen band gains are solved against the cascade, not band by band —
   so a single gain value means nothing on its own.** `flatten.compute_correction`
   used to do `gain[i] = -measured(band_hz[i])`, which is wrong because the ten

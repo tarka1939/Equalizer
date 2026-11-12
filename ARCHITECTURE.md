@@ -248,7 +248,19 @@ by root `HKEY` and key path so they can be tested against a
 registration. See §9 for what's actually exercised where.
 
 See §7.1 for a specific, high-severity finding about whether the configured
-EQ curve is actually applied by the shipped code.
+EQ curve is actually applied by the shipped code, and §7.7 for why audiodg
+never instantiated the APO at all.
+
+**COM object model.** The audio engine creates every APO *aggregated*
+(`CoCreateInstance` with its own controlling `IUnknown` and `IID_IUnknown`),
+so `Equalizer` is not a WRL `RuntimeClass` (those cannot be aggregated). It
+implements `IUnknown` by hand: its interfaces' `IUnknown` methods delegate to
+the controlling unknown, and a nested non-delegating `InnerUnknown` owns the
+reference count and answers `QueryInterface` for `IAudioProcessingObject`,
+`IAudioProcessingObjectRT`, `IAudioProcessingObjectConfiguration` and
+`IAudioSystemEffects`. Each `Equalizer` adds itself to WRL's module object
+count, which `DllCanUnloadNow()` reads; the class factory is still a
+`RuntimeClass`.
 
 ---
 
@@ -932,6 +944,45 @@ still exists and still passes — it passes `0.0f` to `ApoDsp::ProcessBlock()`
 explicitly, so it tests that function's gain math rather than the
 now-changed default.
 
+### 7.7 audiodg loaded the APO but never instantiated it: no COM aggregation (FIXED)
+
+Found in the `eq-win` VM (`LIVE_TEST_PLAN.md` F17). Once the APO was in the
+real catalog (F15) and the endpoint's stream-effect slot pointed at it (F16),
+audiodg loaded `Equalizer.dll` -- and the output stayed bit-exact unprocessed
+(0.000 dB from bypass, 6.14 dB short of the compiled-in curve). With the APO
+in both the stream and mode slots, every stream failed to open with
+`0x80040110`.
+
+A diagnostic build (`EQUALIZER_ENABLE_FILE_LOG`; it logs every
+`QueryInterface` and APO call) showed why: audiodg calls
+`IClassFactory::CreateInstance` with a non-null `pUnkOuter` and
+`IID_IUnknown`, i.e. it aggregates the APO, and the class factory answered
+`CLASS_E_NOAGGREGATION` (`0x80040110`). `Equalizer` was a WRL `RuntimeClass`,
+which cannot be aggregated, and a unit test pinned the refusal as correct. The
+engine then dropped the APO from the chain, or, with it in two slots, failed
+the stream.
+
+**Fixed:** `Equalizer` implements `IUnknown` itself, with a delegating outer
+face and a non-delegating `InnerUnknown` (§3, "COM object model"); the factory
+accepts aggregation when asked for `IID_IUnknown`, as COM requires; the class
+also answers `IAudioSystemEffects`, the marker interface system-effect APOs
+implement. With that, the same diagnostic build logs the engine's whole
+sequence: aggregated `CreateInstance`, `QueryInterface` for the four APO
+interfaces (all `S_OK`), `Initialize` (56 bytes), `IsInputFormatSupported`
+(44.1 kHz float, accepted), `LockForProcess`, `APOProcess`,
+`UnlockForProcess`. Two smaller faults in `APOProcess()` went with it: the APO
+is not in-place (`APO_FLAG_NONE`), so the output connection's
+`u32BufferFlags` are its to set, and it never set them; and it read a
+`BUFFER_SILENT` input's undefined contents as samples. It now runs silence
+through the EQ for such a block and marks the output `BUFFER_VALID`.
+
+Pinned by `ClassFactory_CreateInstance_SupportsAggregation` and
+`ClassFactory_CreateInstance_AggregationMustAskForIUnknown`
+(`Equalizer/tests/test_com_exports.cpp`), which replace the test that pinned
+the refusal: they check delegation of `AddRef`/`QueryInterface` to the outer
+object, COM identity, that the inner unknown owns the lifetime, and
+`DllCanUnloadNow()`.
+
 ---
 
 ## 8. Build system
@@ -1010,7 +1061,7 @@ of the `WavEqTest` target.
 | `BandEqualizer` default curve | `Equalizer/tests/test_band_equalizer.cpp` | Default 10-band count/centers/ordering, gain get/set round-trip, out-of-range index is a no-op (not a crash), band mutation doesn't leak into neighboring bands' center frequency. Cross-platform. |
 | WASAPI daemon backend (stub) | `daemon/tests/test_wasapi_backend.cpp` | `Open()` currently returns `false`, `Name()` self-identifies as a stub, `Close()`/destructor are safe with or without a prior `Open()`, the `CreateAudioBackend()` factory returns a working `WasapiBackend`. Cross-platform *only because the backend is still a stub* (§7.3) — must move behind `if(PLATFORM_WINDOWS)` once it grows real WASAPI calls; see the comment at the top of the test file. |
 | Registry helpers behind APO registration | `Equalizer/tests/test_registry_util.cpp` (Windows-only, `EqualizerRegistryUtilTests.vcxproj`) | `GuidToString` format, string/DWORD value round-trip, idempotent tree deletion, APO catalog entry register/unregister round-trip with all twelve values an entry carries (`APOInterface<i>` included) — all writes against a `HKEY_CURRENT_USER` scratch key, never the real `HKEY_LOCAL_MACHINE` paths. One read-only check against the real HKLM: that `RegistryUtil::kApoCatalogKey` is where the machine running the test lists its APOs. It was not, for a long time (`LIVE_TEST_PLAN.md` F15), and the scratch-key tests could not see it because they take the location as an argument. |
-| COM entry points + direct `APOProcess()` calls | `Equalizer/tests/test_com_exports.cpp` (Windows-only, `EqualizerComExportsTests.vcxproj`) | `DllGetClassObject` CLSID matching, `IClassFactory::CreateInstance` (aggregation rejection, produces a working `IAudioProcessingObjectRT`), `DllCanUnloadNow` tracks `LockServer` ref-counting, and `APOProcess()` called directly with real `APO_CONNECTION_PROPERTY` structs (gain+clamp behavior including the §7.6 silence case, zero-input-connections no-op, zero-frame-count no-op). Deliberately excludes `DllRegisterServer`/`DllUnregisterServer` themselves (real `HKLM` writes, need admin — see `LOCAL_TEST_GUIDE.md`). Not run in the environment that wrote it; needs Visual Studio to confirm. |
+| COM entry points + direct `APOProcess()` calls | `Equalizer/tests/test_com_exports.cpp` (Windows-only, `EqualizerComExportsTests.vcxproj`) | `DllGetClassObject` CLSID matching, `IClassFactory::CreateInstance` (COM aggregation as audiodg does it, §7.7; produces a working `IAudioProcessingObjectRT`), `DllCanUnloadNow` tracks `LockServer` ref-counting, and `APOProcess()` called directly with real `APO_CONNECTION_PROPERTY` structs (gain+clamp behavior including the §7.6 silence case, zero-input-connections no-op, zero-frame-count no-op). Deliberately excludes `DllRegisterServer`/`DllUnregisterServer` themselves (real `HKLM` writes, need admin — see `LOCAL_TEST_GUIDE.md`). Not run in the environment that wrote it; needs Visual Studio to confirm. |
 
 Run everything:
 

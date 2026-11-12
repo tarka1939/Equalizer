@@ -1,5 +1,6 @@
 ﻿#pragma once
 #include "../DSP/Equalizer10Band.h"
+#include "Diagnostics.h"
 #include <audioenginebaseapo.h>
 #include <audiopolicy.h>
 #include <cmath>
@@ -18,11 +19,44 @@ extern "C" const CLSID CLSID_Equalizer;
 
 using namespace Microsoft::WRL;
 
-class Equalizer :
-    public RuntimeClass<RuntimeClassFlags<ClassicCom>, IAudioProcessingObject, IAudioProcessingObjectRT, IAudioProcessingObjectConfiguration>
+// COM aggregation is not optional for an APO. The audio engine creates every
+// APO *aggregated*: CoCreateInstance with its own controlling IUnknown as
+// pUnkOuter and riid = IID_IUnknown, then queries the inner unknown for the
+// APO interfaces (seen in the eq-win VM's audiodg, LIVE_TEST_PLAN.md F17).
+// This class used to be a WRL RuntimeClass, which cannot be aggregated, so the
+// class factory answered CLASS_E_NOAGGREGATION: audiodg loaded the DLL, never
+// got an instance, and ran the endpoint without it -- bit-exact unprocessed
+// audio as a stream effect, and every stream failing to open (0x80040110) with
+// the APO in two slots. Hence the hand-written IUnknown below: the
+// interfaces' IUnknown methods delegate to the controlling unknown (the
+// engine's, or our own inner one when not aggregated), and InnerUnknown is the
+// non-delegating IUnknown that owns the reference count.
+class Equalizer final :
+    public IAudioProcessingObject,
+    public IAudioProcessingObjectRT,
+    public IAudioProcessingObjectConfiguration,
+    public IAudioSystemEffects
 {
 public:
-    Equalizer();
+    // outer: the aggregating object's controlling IUnknown, or nullptr for a
+    // standalone object. Reference counting starts at 0; whoever creates one on
+    // the heap takes the first reference through GetInnerUnknown()->AddRef(),
+    // and the last Release() deletes it. A stack instance (tests, the
+    // registration code) is never AddRef'd and so never deleted that way.
+    explicit Equalizer(IUnknown* outer = nullptr) noexcept;
+    ~Equalizer();
+    Equalizer(const Equalizer&) = delete;
+    Equalizer& operator=(const Equalizer&) = delete;
+
+    // The non-delegating IUnknown: what the class factory hands an
+    // aggregating caller, and what owns this object's lifetime.
+    IUnknown* GetInnerUnknown() noexcept { return &m_inner; }
+
+    // IUnknown, shared by every interface below: delegates to the controlling
+    // unknown, as COM requires of an aggregated object's interfaces.
+    STDMETHODIMP QueryInterface(REFIID riid, void** ppvObject) override;
+    STDMETHODIMP_(ULONG) AddRef() override;
+    STDMETHODIMP_(ULONG) Release() override;
 
     // IAudioProcessingObject
     STDMETHODIMP GetLatency(HNSTIME* pTime) override
@@ -33,7 +67,7 @@ public:
     }
     STDMETHODIMP Reset() override { return S_OK; }
     STDMETHODIMP GetRegistrationProperties(APO_REG_PROPERTIES** ppRegProps) override;
-    STDMETHODIMP Initialize(UINT32 cbDataSize, BYTE* pbyData) override { return S_OK; }
+    STDMETHODIMP Initialize(UINT32 cbDataSize, BYTE* pbyData) override;
 
     // IAudioProcessingObjectRT
     STDMETHOD_(void) APOProcess(
@@ -68,6 +102,21 @@ public:
     STDMETHODIMP UnlockForProcess() override;
 
 private:
+    class InnerUnknown final : public IUnknown
+    {
+    public:
+        explicit InnerUnknown(Equalizer& owner) noexcept : m_owner(owner) {}
+        STDMETHODIMP QueryInterface(REFIID riid, void** ppvObject) override;
+        STDMETHODIMP_(ULONG) AddRef() override;
+        STDMETHODIMP_(ULONG) Release() override;
+    private:
+        Equalizer& m_owner;
+    };
+
+    InnerUnknown m_inner{ *this };
+    IUnknown* m_outer;          // controlling unknown: the aggregator, or &m_inner
+    volatile long m_refs = 0;   // owned by m_inner
+
     // Unity. This was 0.0f behind a "// 80% volume" comment, so the shipped
     // APO multiplied every sample by zero and output silence -- there is no
     // code path in this repo that ever assigned it. Unity is the right
@@ -118,4 +167,15 @@ private:
     // verified as 32-bit float. APOProcess() reinterpret_casts the connection
     // buffers as float*, so it must not run at all when this is false.
     bool m_formatLocked = false;
+
+#ifdef EQUALIZER_ENABLE_FILE_LOG
+    // Diagnostic builds only: APOProcess() logs its first call, once.
+    bool m_tracedProcess = false;
+#endif
+
+    HRESULT LockForProcessChecked(
+        UINT32 u32NumInputConnections,
+        APO_CONNECTION_DESCRIPTOR** ppInputConnections,
+        UINT32 u32NumOutputConnections,
+        APO_CONNECTION_DESCRIPTOR** ppOutputConnections);
 };

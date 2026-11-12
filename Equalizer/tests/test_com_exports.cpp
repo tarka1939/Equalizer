@@ -76,21 +76,99 @@ void DllGetClassObject_KnownClsidSucceeds() {
     if (factory) factory->Release();
 }
 
-void ClassFactory_CreateInstance_RejectsAggregation() {
+void ClassFactory_CreateInstance_AggregationMustAskForIUnknown() {
     IClassFactory* factory = nullptr;
     HRESULT hr = DllGetClassObject(CLSID_Equalizer, __uuidof(IClassFactory), reinterpret_cast<void**>(&factory));
     CHECK(SUCCEEDED(hr) && factory != nullptr);
     if (!factory) return;
 
-    // EqualizerClassFactory::CreateInstance only null-checks pUnkOuter before
-    // rejecting aggregation -- it's never dereferenced, so a non-null
-    // sentinel value is safe here without a real IUnknown behind it.
+    // COM's aggregation rule: an aggregating caller must ask for IUnknown (it
+    // needs the inner, non-delegating unknown). Anything else is refused before
+    // pUnkOuter is touched, so a non-null sentinel is safe here.
     IUnknown* fakeOuter = reinterpret_cast<IUnknown*>(1);
-    IUnknown* instance = nullptr;
-    HRESULT hr2 = factory->CreateInstance(fakeOuter, __uuidof(IUnknown), reinterpret_cast<void**>(&instance));
+    IAudioProcessingObject* apo = nullptr;
+    HRESULT hr2 = factory->CreateInstance(fakeOuter, __uuidof(IAudioProcessingObject), reinterpret_cast<void**>(&apo));
     CHECK(hr2 == CLASS_E_NOAGGREGATION);
-    CHECK(instance == nullptr);
+    CHECK(apo == nullptr);
     factory->Release();
+}
+
+// A controlling unknown, standing in for the audio engine's own object. It
+// counts its references and answers QueryInterface for IUnknown itself, so a
+// test can see which calls an aggregated Equalizer delegates to it.
+class FakeOuter final : public IUnknown {
+public:
+    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void** ppv) override {
+        if (!ppv) return E_POINTER;
+        ++queries;
+        if (IsEqualIID(riid, __uuidof(IUnknown))) { *ppv = this; AddRef(); return S_OK; }
+        *ppv = nullptr;
+        return E_NOINTERFACE;
+    }
+    ULONG STDMETHODCALLTYPE AddRef() override  { return static_cast<ULONG>(++refs); }
+    ULONG STDMETHODCALLTYPE Release() override { return static_cast<ULONG>(--refs); }
+    long refs = 1;
+    int queries = 0;
+};
+
+void ClassFactory_CreateInstance_SupportsAggregation() {
+    // The regression guard for LIVE_TEST_PLAN.md F17. audiodg creates every
+    // APO aggregated -- pUnkOuter set, riid = IID_IUnknown -- and this factory
+    // used to answer CLASS_E_NOAGGREGATION, so the engine loaded the DLL and
+    // then ran the endpoint without the APO (bit-exact unprocessed audio).
+    CHECK(DllCanUnloadNow() == S_OK);
+
+    IClassFactory* factory = nullptr;
+    HRESULT hr = DllGetClassObject(CLSID_Equalizer, __uuidof(IClassFactory), reinterpret_cast<void**>(&factory));
+    CHECK(SUCCEEDED(hr) && factory != nullptr);
+    if (!factory) return;
+
+    FakeOuter outer;
+    IUnknown* inner = nullptr;
+    hr = factory->CreateInstance(&outer, __uuidof(IUnknown), reinterpret_cast<void**>(&inner));
+    CHECK(hr == S_OK);
+    CHECK(inner != nullptr);
+    if (!inner) { factory->Release(); return; }
+    CHECK(outer.refs == 1);  // creating the inner object must not AddRef the outer
+
+    // The engine queries the inner unknown for the APO interfaces. Each one it
+    // gets back is AddRef'd on the *outer* -- that is what COM requires of an
+    // aggregated object's interfaces.
+    IAudioProcessingObjectRT* rt = nullptr;
+    CHECK(inner->QueryInterface(__uuidof(IAudioProcessingObjectRT), reinterpret_cast<void**>(&rt)) == S_OK);
+    CHECK(rt != nullptr);
+    CHECK(outer.refs == 2);
+
+    if (rt) {
+        // Identity: QueryInterface on an aggregated interface goes to the outer,
+        // so IUnknown from it is the outer's, not ours.
+        IUnknown* identity = nullptr;
+        CHECK(rt->QueryInterface(__uuidof(IUnknown), reinterpret_cast<void**>(&identity)) == S_OK);
+        CHECK(identity == static_cast<IUnknown*>(&outer));
+        CHECK(outer.queries == 1);
+        if (identity) identity->Release();
+
+        rt->Release();
+        CHECK(outer.refs == 1);
+    }
+
+    for (const IID& iid : { __uuidof(IAudioProcessingObject), __uuidof(IAudioProcessingObjectConfiguration),
+                            __uuidof(IAudioSystemEffects) }) {
+        IUnknown* itf = nullptr;
+        CHECK(inner->QueryInterface(iid, reinterpret_cast<void**>(&itf)) == S_OK);
+        CHECK(itf != nullptr);
+        if (itf) itf->Release();
+    }
+    IUnknown* none = nullptr;
+    CHECK(inner->QueryInterface(kUnknownClsid, reinterpret_cast<void**>(&none)) == E_NOINTERFACE);
+    CHECK(none == nullptr);
+    CHECK(outer.refs == 1);
+
+    // The inner unknown owns the object: releasing it deletes it.
+    factory->Release();
+    CHECK(DllCanUnloadNow() == S_FALSE);  // the Equalizer is still alive
+    inner->Release();
+    CHECK(DllCanUnloadNow() == S_OK);
 }
 
 void ClassFactory_CreateInstance_ProducesAudioProcessingObjectRT() {
@@ -103,8 +181,23 @@ void ClassFactory_CreateInstance_ProducesAudioProcessingObjectRT() {
     HRESULT hr2 = factory->CreateInstance(nullptr, __uuidof(IAudioProcessingObjectRT), reinterpret_cast<void**>(&rt));
     CHECK(SUCCEEDED(hr2));
     CHECK(rt != nullptr);
-    if (rt) rt->Release();
+    if (rt) {
+        // Not aggregated: the object is its own controlling unknown, so every
+        // interface answers IUnknown with the same pointer.
+        IUnknown* a = nullptr;
+        IAudioProcessingObject* apo = nullptr;
+        CHECK(rt->QueryInterface(__uuidof(IUnknown), reinterpret_cast<void**>(&a)) == S_OK);
+        CHECK(rt->QueryInterface(__uuidof(IAudioProcessingObject), reinterpret_cast<void**>(&apo)) == S_OK);
+        IUnknown* b = nullptr;
+        if (apo) CHECK(apo->QueryInterface(__uuidof(IUnknown), reinterpret_cast<void**>(&b)) == S_OK);
+        CHECK(a != nullptr && a == b);
+        if (b) b->Release();
+        if (apo) apo->Release();
+        if (a) a->Release();
+        rt->Release();
+    }
     factory->Release();
+    CHECK(DllCanUnloadNow() == S_OK);  // the last Release deleted the object
 }
 
 void DllCanUnloadNow_TracksLocksAndLiveObjects() {
@@ -113,8 +206,8 @@ void DllCanUnloadNow_TracksLocksAndLiveObjects() {
     // LockServer() counter, so it reported "safe to unload" while the audio
     // engine still held live Equalizer instances -- unloading under them is a
     // crash in audiodg. It now also consults Module<InProc>::GetObjectCount(),
-    // which tracks the WRL RuntimeClass instances (both Equalizer and the
-    // class factory itself are RuntimeClass<ClassicCom>).
+    // which tracks the class factory (a WRL RuntimeClass) and every Equalizer
+    // (which counts itself; it is not a RuntimeClass, see Equalizer.h).
     //
     // This test previously asserted S_OK while still holding a factory
     // reference, which is exactly the unsafe assumption the change removed.
@@ -361,7 +454,8 @@ int main() {
 
     RUN_TEST(DllGetClassObject_UnknownClsidFails);
     RUN_TEST(DllGetClassObject_KnownClsidSucceeds);
-    RUN_TEST(ClassFactory_CreateInstance_RejectsAggregation);
+    RUN_TEST(ClassFactory_CreateInstance_AggregationMustAskForIUnknown);
+    RUN_TEST(ClassFactory_CreateInstance_SupportsAggregation);
     RUN_TEST(ClassFactory_CreateInstance_ProducesAudioProcessingObjectRT);
     RUN_TEST(DllCanUnloadNow_TracksLocksAndLiveObjects);
     RUN_TEST(ApoProcess_WithoutLockForProcessLeavesOutputUntouched);
