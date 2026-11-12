@@ -238,11 +238,15 @@ switch ($Step) {
         $res = [ordered]@{}
         foreach ($e in @(@('flat', ''), @('once', "$work\inrepo_default.txt"), @('twice', "$work\inrepo_twice.txt"))) {
             "=== expect $($e[0])"
-            $res[$e[0]] = ((Loopback $e[1]).rc -eq 0)
+            $res[$e[0]] = (Loopback $e[1]).rc
         }
-        $matched = @($res.Keys | Where-Object { $res[$_] })
-        "RESULT variant=$Variant loaded=$loaded matched=$(if ($matched) { $matched -join ',' } else { 'none' })"
-        $code = if ($res['once']) { 0 } else { 1 }
+        # loopback.py exits 2 when it got no trustworthy take: that expectation
+        # was never tested, which is not the same as "did not match".
+        $matched = @($res.Keys | Where-Object { $res[$_] -eq 0 })
+        $untested = @($res.Keys | Where-Object { $res[$_] -eq 2 })
+        "RESULT variant=$Variant loaded=$loaded matched=$(if ($matched) { $matched -join ',' } else { 'none' })" +
+            $(if ($untested) { " untested=$($untested -join ',')" } else { '' })
+        $code = if ($res['once'] -eq 0) { 0 } elseif ($untested) { 2 } else { 1 }
     } finally {
         As-System "& '$here\set_fx.ps1' -Endpoint '$ep' -Variant restore"
         if ($null -ne $dpadg) { Set-Dpadg $dpadgBefore }

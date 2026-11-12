@@ -29,11 +29,14 @@ New-Item -ItemType Directory -Force $dir | Out-Null
 $name = 'eq-' + [guid]::NewGuid().ToString('N').Substring(0, 8)
 $log = Join-Path $dir "$name.log"
 $rc = Join-Path $dir "$name.rc"
+$started = Join-Path $dir "$name.started"
 $wrap = Join-Path $dir "$name.ps1"
 
 # The wrapper records the exit code in a file: a task's LastTaskResult is not
-# reliably the script's exit code, and the file also marks completion.
+# reliably the script's exit code, and the file also marks completion. Its
+# first line marks that it started at all (see the wait loop below).
 @"
+Set-Content -Path '$started' -Value (Get-Date -Format o)
 `$global:LASTEXITCODE = 0
 try {
     & { $Command } *>&1 | Out-File -Encoding utf8 -Width 400 '$log'
@@ -60,8 +63,29 @@ $settings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit (New-TimeSpan -Seco
 Register-ScheduledTask -TaskName $name -Action $action -Principal $principal -Settings $settings | Out-Null
 try {
     Start-ScheduledTask -TaskName $name
-    $deadline = (Get-Date).AddSeconds($TimeoutSec + 30)
+    $t0 = Get-Date
+    # In the eq-win VM a started task once sat 14.5 minutes before Task
+    # Scheduler created its process, right after a cold boot from the
+    # snapshot; another guest logon then released it. So: if no wrapper
+    # process exists after a while, say so and start the task again. (Not the
+    # marker alone: in that VM PowerShell itself took over a minute to start.)
+    $kicks = 0
+    $kickAt = $t0.AddSeconds(120)
+    $deadline = $t0.AddSeconds($TimeoutSec + 30)
     while (-not (Test-Path $rc)) {
+        if ($kicks -lt 5 -and (Get-Date) -gt $kickAt -and -not (Test-Path $started) -and
+                -not (Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" |
+                      Where-Object { $_.CommandLine -like "*$name.ps1*" })) {
+            $kicks++
+            $info = Get-ScheduledTaskInfo -TaskName $name
+            Write-Host ("as_task: {0} has no process after {1:n0} s (state {2}, last result 0x{3:x}); starting it again" -f
+                $name, ((Get-Date) - $t0).TotalSeconds, (Get-ScheduledTask -TaskName $name).State, $info.LastTaskResult)
+            Stop-ScheduledTask -TaskName $name -ErrorAction SilentlyContinue
+            Start-ScheduledTask -TaskName $name
+            $kickAt = (Get-Date).AddSeconds(120)
+            Start-Sleep 2
+            continue
+        }
         if ((Get-Date) -gt $deadline) { throw "task $name timed out after $TimeoutSec s" }
         $state = (Get-ScheduledTask -TaskName $name).State
         $info = Get-ScheduledTaskInfo -TaskName $name
@@ -71,6 +95,10 @@ try {
             if (-not (Test-Path $rc)) { throw "task $name ended without a result (0x{0:x})" -f $info.LastTaskResult }
         }
         Start-Sleep 1
+    }
+    if ($kicks) {
+        Write-Host ("as_task: {0} started at {1}, {2} restart(s) after it was first started at {3}" -f
+            $name, (Get-Content $started), $kicks, $t0.ToString('o'))
     }
     if (Test-Path $log) { Get-Content $log }
     exit [int](Get-Content $rc)
