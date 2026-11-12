@@ -94,9 +94,14 @@ def run_suite(a, suite, guest, srczip, dll, out: Path):
                 log = (r.stdout or "") + (r.stderr or "")
                 ok = r.returncode == 0
                 verdict = "PASS" if ok else ("INFO" if informational else "FAIL")
-                # guestcontrol reports a guest exit code N as 32 + N.
+                # guestcontrol reports a guest exit code N as 32 + N; below 32
+                # it is VBoxManage's own failure (e.g. VERR_TIMEOUT after the
+                # host slept), so the step's restore may never have run.
                 not_restored = r.returncode in (NOT_RESTORED, 32 + NOT_RESTORED)
-                if not ok and (step not in MEASUREMENTS or not_restored):
+                rig_failed = 0 < r.returncode < 32
+                if rig_failed:
+                    log += f"\n[run_tests] guestcontrol failed (exit {r.returncode}); the guest's state is unknown\n"
+                if not ok and (step not in MEASUREMENTS or not_restored or rig_failed):
                     gated.add(label)
             (out / f"{len(rows):02d}-{label}.log").write_text(log, encoding="utf-8")
             row = f"{label}\t{verdict}\t{time.time() - t0:.0f}s"
