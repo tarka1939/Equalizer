@@ -71,6 +71,12 @@ powercfg /change monitor-timeout-ac 0
 powercfg /change hibernate-timeout-ac 0
 try { Add-MpPreference -ExclusionPath 'C:\eq' } catch { Write-Host "Defender exclusion: $_" }
 
+# pip verifies TLS through truststore, i.e. ctypes calls into the Windows
+# certificate API. In this guest (Windows build 26300) that call once raised
+# "access violation writing 0x48" and pip's retry then hung for good; pip hung
+# twice more without -v to say where, each time on the first run after a boot. legacy-certs makes pip use its
+# bundled certifi CAs instead; it is checked to work with pip 26.3.
+$env:PIP_USE_DEPRECATED = 'legacy-certs'
 function Py([string[]] $argv) {   # see guest_tests.ps1: stderr vs 'Stop'
     $ErrorActionPreference = 'Continue'
     & C:\eq\venv\Scripts\python.exe @argv 2>&1 | ForEach-Object { "$_" }
@@ -85,9 +91,12 @@ Install 'python-3.12.10-amd64.exe' @('/quiet', 'InstallAllUsers=1', 'PrependPath
 if ($LASTEXITCODE) { throw 'venv failed' }
 Py @('-m', 'pip', 'install', '-q', '--upgrade', 'pip')
 # CurveGen's own deps + test deps + the two audio libraries loopback.py needs.
-# CurveGen itself is installed per run, from the source under test.
+# CurveGen itself is installed per run, from the source under test, with
+# --no-build-isolation: its build backend (setuptools, wheel) is installed
+# here, so a test run needs no network. Without it pip fetched setuptools from
+# PyPI on every run, and once hung on that for the step's whole 30 minutes.
 Py @('-m', 'pip', 'install', '-q', 'numpy', 'scipy', 'matplotlib', 'jsonschema',
-    'pytest', 'pytest-cov', 'soundcard', 'sounddevice')
+    'pytest', 'pytest-cov', 'soundcard', 'sounddevice', 'setuptools', 'wheel')
 Py @('-m', 'pip', 'freeze') | Set-Content C:\eq\provision-pip.txt
 
 # --- Equalizer APO, installed, attached to nothing ------------------------

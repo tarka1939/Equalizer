@@ -61,6 +61,11 @@ if ($As -eq 'System') {
 $settings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit (New-TimeSpan -Seconds $TimeoutSec) `
     -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
 Register-ScheduledTask -TaskName $name -Action $action -Principal $principal -Settings $settings | Out-Null
+# A step that hangs or is killed has still logged something; keep it.
+function Fail([string] $why) {
+    if (Test-Path $log) { Get-Content $log | Write-Host }
+    throw $why
+}
 try {
     Start-ScheduledTask -TaskName $name
     $t0 = Get-Date
@@ -88,13 +93,18 @@ try {
             Start-Sleep 2
             continue
         }
-        if ((Get-Date) -gt $deadline) { throw "task $name timed out after $TimeoutSec s" }
+        if ((Get-Date) -gt $deadline) { Fail "task $name timed out after $TimeoutSec s" }
         $state = (Get-ScheduledTask -TaskName $name).State
         $info = Get-ScheduledTaskInfo -TaskName $name
         # Ready + a result means it ended without reaching the wrapper's last line.
         if ($state -eq 'Ready' -and $info.LastRunTime -gt [datetime]'2000-01-01' -and -not (Test-Path $rc)) {
             Start-Sleep 2
-            if (-not (Test-Path $rc)) { throw "task $name ended without a result (0x{0:x})" -f $info.LastTaskResult }
+            if (-not (Test-Path $rc)) {
+                # 0x41306 (SCHED_S_TASK_TERMINATED) is also what hitting the
+                # task's ExecutionTimeLimit (-TimeoutSec) looks like.
+                Fail ("task $name ended without a result (0x{0:x}{1})" -f $info.LastTaskResult,
+                    $(if ($info.LastTaskResult -eq 0x41306) { ": terminated, e.g. at its $TimeoutSec s limit" } else { '' }))
+            }
         }
         Start-Sleep 1
     }

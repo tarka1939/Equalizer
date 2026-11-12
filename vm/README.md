@@ -123,7 +123,16 @@ per step and `commit.txt`.
   session 0; `as_task.ps1` re-launches anything that needs the desktop or
   LocalSystem as a scheduled task. Equalizer APO's Device Selector has no
   command line, so `eqapo_attach.ps1` ticks the device through UI Automation,
-  exactly as a user would.
+  exactly as a user would. It must be started from its install folder: it
+  finds its Qt plugins through the relative path `qt`.
+  A test run needs no network. `provision.ps1` puts CurveGen's build backend
+  (setuptools, wheel) in the venv, and each run installs CurveGen with
+  `--no-build-isolation`. Before that, pip fetched setuptools from PyPI on
+  every run, and pip hung in this guest three times, once for a test step's
+  whole 30-minute limit. The one hang caught with `pip -v` started with pip's
+  TLS check through the Windows certificate API (`truststore`) raising
+  `access violation writing 0x…48`; the retry after it never returned. `provision.ps1` sets `PIP_USE_DEPRECATED=legacy-certs`, so pip
+  uses its bundled CA list instead.
   Measurements are `CurveGen/tools/loopback.py`, as on a real machine. With
   soundcard's default 10 ms buffers its takes came back with silence spliced
   into the sweep in this VM, so it now uses whole-take buffers, checks every

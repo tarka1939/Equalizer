@@ -103,7 +103,21 @@ function As-System([string] $command) {
 switch ($Step) {
 
 'setup' {
-    Native $py @('-m', 'pip', 'install', '-q', '--no-deps', '-e', "$src\CurveGen")
+    # No build isolation: that downloads setuptools from PyPI on every run, and
+    # pip's network access can hang in this guest (truststore's call into the
+    # Windows certificate API faults, then the retry never returns; see
+    # provision.ps1). provision.ps1 puts setuptools in the venv; a snapshot from
+    # before that gets it here, once per run, with certifi's CAs.
+    $haveBackend = & {   # own scope: an ImportError on stderr must not stop the step
+        $ErrorActionPreference = 'Continue'
+        & $py -c 'import setuptools, wheel' 2>$null
+        $LASTEXITCODE -eq 0
+    }
+    if (-not $haveBackend) {
+        'the venv has no setuptools/wheel (snapshot predates provision.ps1 installing them); installing'
+        Native $py @('-m', 'pip', 'install', '-q', '--use-deprecated=legacy-certs', 'setuptools', 'wheel')
+    }
+    Native $py @('-m', 'pip', 'install', '-q', '--no-deps', '--no-build-isolation', '-e', "$src\CurveGen")
     Push-Location $work
     try {
         Native $py @("$here\make_rooms.py", $work)
