@@ -126,70 +126,50 @@ Get-ChildItem $renderBase | ForEach-Object {
 
 Pick the `{GUID}` you want to modify (the active output).
 
-### 2.2 Save current FX values (so you can restore)
-Run in **PowerShell (admin)** (replace endpoint GUID):
+### 2.2 Look at the current FX values
+`set_fx.ps1` (§2.3) saves the whole key before it changes anything. To see
+what is there first, in **PowerShell (admin)** (replace the endpoint GUID):
 
 ```powershell
 $ep = "{312a1cfb-cb49-4bbe-a050-6745dd210145}"
-$fx = "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\MMDevices\Audio\Render\$ep\FxProperties"
-$k5 = "{d04e05a6-594b-4fb6-a80d-01af5eed7d1d},5" # StreamEffectClsid
-$k6 = "{d04e05a6-594b-4fb6-a80d-01af5eed7d1d},6" # ModeEffectClsid
-
-$old5 = (Get-ItemProperty $fx -ErrorAction SilentlyContinue).$k5
-$old6 = (Get-ItemProperty $fx -ErrorAction SilentlyContinue).$k6
-
-"old5=$old5"
-"old6=$old6"
+$fx = Get-Item "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\MMDevices\Audio\Render\$ep\FxProperties"
+$fx.GetValueNames() | ForEach-Object { "{0} = {1}" -f $_, ((@($fx.GetValue($_)) | ForEach-Object { "$_" }) -join ' | ') }
 ```
 
-### 2.3 Set StreamEffectClsid and ModeEffectClsid to the Equalizer CLSID
-These keys are often ACL-protected. If normal admin PowerShell fails, run this from a **SYSTEM** shell.
+`{d04e05a6-594b-4fb6-a80d-01af5eed7d1d},5` / `,6` / `,7` are the legacy
+stream / mode / endpoint effect APOs, `,13` / `,14` / `,15` the Windows 11
+composite lists. `{d3993a3f…}` values are processing modes, not APOs.
 
-#### 2.3.1 Open a SYSTEM PowerShell
-If you already have `PsExec.exe` on disk, run (PowerShell admin):
+### 2.3 Point the endpoint's stream effect at the Equalizer CLSID
+The endpoint's `FxProperties` key **denies writes to everyone, SYSTEM
+included** (`LIVE_TEST_PLAN.md` F16). An elevated PowerShell gets
+"Requested registry access is not allowed", and so does a SYSTEM shell
+(PsExec `-s`, a SYSTEM scheduled task) — which is where Approaches 3 and 7
+in `REPORT_APO_INSTALL_ATTEMPTS.md` stopped. Two things get past it:
 
-```powershell
-C:\path\to\PsExec.exe -accepteula -i -s powershell.exe
-```
+- taking ownership of the key and rewriting its ACL, which is what Equalizer
+  APO's Device Selector does — a lasting change to a system key; or
+- opening the key with `REG_OPTION_BACKUP_RESTORE` under
+  `SeBackupPrivilege` and `SeRestorePrivilege`. Elevated administrators hold
+  both, disabled by default. This leaves the ACL alone.
 
-If you **do not** have it yet, download PSTools first (PowerShell admin):
-
-```powershell
-$u  = "https://download.sysinternals.com/files/PSTools.zip"
-$zip = "$env:TEMP\PSTools.zip"
-$dst = "$env:TEMP\PSTools"
-Invoke-WebRequest -Uri $u -OutFile $zip
-Expand-Archive -Path $zip -DestinationPath $dst -Force
-& "$dst\PsExec.exe" -accepteula -i -s powershell.exe
-```
-
-Then in the new SYSTEM window, confirm:
+`vm/windows/set_fx.ps1` does the second. In an **elevated PowerShell**, from
+the repo root (replace the endpoint GUID):
 
 ```powershell
-whoami
-```
-
-Expected: `nt authority\\system`
-
-#### 2.3.2 Apply the endpoint FX values
-In that SYSTEM window (replace endpoint GUID):
-
-```powershell
-$clsid = "{8E259F55-B32B-4FB8-8995-5965798B2C08}"
 $ep = "{312a1cfb-cb49-4bbe-a050-6745dd210145}"
-$fx = "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\MMDevices\Audio\Render\$ep\FxProperties"
-
-Set-ItemProperty -Path $fx -Name "{d04e05a6-594b-4fb6-a80d-01af5eed7d1d},5" -Type String -Value $clsid
-Set-ItemProperty -Path $fx -Name "{d04e05a6-594b-4fb6-a80d-01af5eed7d1d},6" -Type String -Value $clsid
+.\vm\windows\set_fx.ps1 -Endpoint $ep -Variant sfx -Backup C:\driver\fxproperties-backup.clixml
 ```
 
-If PowerShell still reports access denied, try `reg.exe` instead (SYSTEM window):
+Its first change saves every value of the key (name, kind, raw data) to
+`-Backup`; §4 puts them back from there. Keep that file.
 
-```powershell
-$clsid = "{8E259F55-B32B-4FB8-8995-5965798B2C08}"
-reg add "HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\MMDevices\Audio\Render\{312a1cfb-cb49-4bbe-a050-6745dd210145}\FxProperties" /v "{d04e05a6-594b-4fb6-a80d-01af5eed7d1d},5" /t REG_SZ /d $clsid /f
-reg add "HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\MMDevices\Audio\Render\{312a1cfb-cb49-4bbe-a050-6745dd210145}\FxProperties" /v "{d04e05a6-594b-4fb6-a80d-01af5eed7d1d},6" /t REG_SZ /d $clsid /f
-```
+`-Variant sfx` sets only `PKEY_FX_StreamEffectClsid` (`{d04e05a6…},5`).
+This guide used to set `PKEY_FX_ModeEffectClsid` (`,6`) to the same CLSID
+too; that asks the engine for two instances of an APO that declares
+`u32MaxInstances = 1`, and would apply the curve twice if it got them
+(`-Variant sfx_mfx` reproduces it). `-Variant csfx` instead puts the CLSID
+first in the Windows 11 composite list `{d04e05a6…},13`.
 
 ### 2.4 Restart audio engine
 Run in **elevated CMD**:
@@ -226,22 +206,15 @@ Get-Content "C:\driver\eq_apo.txt" -ErrorAction SilentlyContinue
 
 ## 4) Disable (restore previous settings)
 
-Run in the same privilege level you used to enable it (admin or SYSTEM).
-
-Replace endpoint GUID:
+In an **elevated PowerShell**, from the repo root, with the same endpoint and
+backup file as §2.3:
 
 ```powershell
-$ep = "{312a1cfb-cb49-4bbe-a050-6745dd210145}"
-$fx = "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\MMDevices\Audio\Render\$ep\FxProperties"
-$k5 = "{d04e05a6-594b-4fb6-a80d-01af5eed7d1d},5"
-$k6 = "{d04e05a6-594b-4fb6-a80d-01af5eed7d1d},6"
-
-# If you saved old5/old6:
-if ($old5) { Set-ItemProperty -Path $fx -Name $k5 -Type String -Value $old5 } else { Remove-ItemProperty -Path $fx -Name $k5 -ErrorAction SilentlyContinue }
-if ($old6) { Set-ItemProperty -Path $fx -Name $k6 -Type String -Value $old6 } else { Remove-ItemProperty -Path $fx -Name $k6 -ErrorAction SilentlyContinue }
+.\vm\windows\set_fx.ps1 -Endpoint $ep -Variant restore -Backup C:\driver\fxproperties-backup.clixml
 ```
 
-Restart audio:
+It deletes values that were not in the backup and writes every saved value
+back, kind and data unchanged. Then restart audio:
 
 ```cmd
 net stop audiosrv
@@ -259,8 +232,10 @@ Run in **elevated CMD**:
 C:\Windows\System32\regsvr32.exe /u "C:\driver\Equalizer.dll"
 ```
 
-### 5.2 Restore registry backups (optional, safest)
-Run in **elevated CMD**:
+### 5.2 Restore registry backups (optional)
+Run in **elevated CMD**. The `mmdevices_render_backup.reg` import cannot write
+the endpoints' `FxProperties` keys (same ACL as §2.3) and reports access
+denied for them; §4 is what restores those.
 
 ```cmd
 reg import "C:\driver\mmdevices_render_backup.reg"

@@ -78,6 +78,16 @@ Writes to the relevant endpoint chain properties were still blocked.
 ### Why it didn’t work
 The relevant portions of the endpoint configuration are protected by stronger ACL/policy (likely driver-defined security descriptors). This is not a simple UAC/admin permission issue.
 
+> **Later finding (`LIVE_TEST_PLAN.md` F16):** confirmed in the `eq-win` VM:
+> the `FxProperties` key's ACL denies writes to SYSTEM as well. It does not
+> need ownership or ACL changes to get past it, though: opened with
+> `REG_OPTION_BACKUP_RESTORE` under `SeBackupPrivilege` and
+> `SeRestorePrivilege`, which elevated administrators hold, it takes writes.
+> `vm/windows/set_fx.ps1` does that, with a full backup and restore. With
+> the APO in the catalog (F15) and `{d04e05a6…},5` set this way, `audiodg`
+> loaded `Equalizer.dll` in the VM. That says nothing yet about the OEM chain
+> on the original machine (Approach 2's second blocker).
+
 ## Approach 4 — Test-only INF via `InstallHinfSection` (copy + register + set endpoint)
 ### What was done
 - Created a test INF `installer/EqualizerTest.inf` that:
@@ -144,6 +154,12 @@ So it validated the extension-driver packaging path but did not (and cannot) inj
 
 ### Why it didn’t work
 Those list properties are also protected, preventing insertion into the chain via registry edits.
+
+> **Later finding:** the protection is the same `FxProperties` ACL as in
+> Approach 3, and `set_fx.ps1` writes past it (F16). Note also that
+> `{d3993a3f…},5/6/7` hold *processing modes*, not APOs
+> (`AUDIO_SIGNALPROCESSINGMODE_DEFAULT` is `{C18E2F7E…}`); the composite APO
+> lists are `{d04e05a6…},13/14/15` (`LIVE_TEST_PLAN.md` F5).
 
 ## Conclusion: feasibility assessment
 The work established that:

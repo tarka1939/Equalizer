@@ -307,6 +307,13 @@ This repo should be kept clean and current:
   (Equalizer APO's installer does; unsigned APOs need it). Either may explain
   the failures in `REPORT_APO_INSTALL_ATTEMPTS.md` — the `eq-win` VM's
   `inrepo` suite tests the layouts (`vm/windows/set_fx.ps1`).
+- **An endpoint's `FxProperties` key denies writes to SYSTEM too** (F16) —
+  a SYSTEM shell is not the fix the old guide said it was. Write it through
+  `vm/windows/set_fx.ps1`, which opens the key with
+  `REG_OPTION_BACKUP_RESTORE` under the backup/restore privileges, leaves
+  the ACL alone, and saves every value first (`-Variant restore` puts them
+  back). Don't take ownership or rewrite the ACL to get past it — that is a
+  lasting change to a system key.
 - **The APO catalog is `HKLM\SOFTWARE\Classes\AudioEngine\AudioProcessingObjects`
   (`HKCR\AudioEngine\…`)** — `RegistryUtil::kApoCatalogKey`. Until F15
   (`LIVE_TEST_PLAN.md`) `DllRegisterServer` wrote our entry to
