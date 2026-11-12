@@ -245,6 +245,16 @@ This repo should be kept clean and current:
   (`LIVE_TEST_PLAN.md` L5); re-run `python vm/linux/run_tests.py --worktree`
   after touching it instead of trusting a read-through.
 
+- **`eq-curvegen`'s printed output must stay ASCII.** On Windows a
+  redirected stdout is encoded in the ANSI code page (cp1252 on an English
+  install), not UTF-8. That covers the GUI's pipe in
+  `MainViewModel.RunCurveGenAsync`, a `> file` and a scheduled task. The CLI's
+  box-drawing table rules raised `UnicodeEncodeError` there, so every curve
+  the GUI asked for on such a machine failed with exit 1. Every Windows run
+  before the `eq-win` VM had a UTF-8 console, so none of them saw it.
+  `cli.main()` now also sets `errors="replace"` on stdout/stderr for what it
+  echoes back (file names), and `tests/test_cli_encoding.py` forces cp1252.
+  Don't put `─`, `→`, `…` and the like back into `print()`.
 - **Nothing that allocates or runs an FFT may be called from an audio
   callback**, and this is easy to get wrong indirectly: `EqPipeline::
   SetBandsPeaking()` and `SetImpulseResponse()` look like simple setters but

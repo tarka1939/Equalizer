@@ -43,7 +43,7 @@ def _load(args: argparse.Namespace, path: str, channel: int):
     Shared by every analysis path so the loading and smoothing steps cannot
     drift between single-channel and per-channel runs.
     """
-    print(f"[curvegen] Loading {path} (channel {channel}) …")
+    print(f"[curvegen] Loading {path} (channel {channel}) ...")
     if args.ir:
         freqs, mag_db, sr = measurement.load_impulse_response(path, channel)
     else:
@@ -101,7 +101,7 @@ def _analyse(args: argparse.Namespace) -> tuple[list[float], "list[float]", floa
     freqs, mag_db, sr = _load(args, args.input, args.channel)
     band_hz, gains_db, preamp_db = _solve_graphic(args, freqs, mag_db, sr)
     print("\n Band (Hz)  Correction (dB)")
-    print(" ─────────  ───────────────")
+    print(" ---------  ---------------")
     for hz, g in zip(band_hz, gains_db):
         print(f"  {hz:>6.0f}    {g:+.2f}")
     print(f"\n Preamp:    {preamp_db:+.2f} dB\n")
@@ -133,7 +133,7 @@ def _analyse_parametric(args: argparse.Namespace) -> "parametric.ParametricCurve
     curve = _solve_parametric(args, freqs, mag_db, sr)
 
     print("\n  Filter   Fc (Hz)        Q   Gain (dB)")
-    print("  ──────   ───────   ──────   ─────────")
+    print("  ------   -------   ------   ---------")
     for i, (fc, q, g) in enumerate(zip(curve.fc_hz, curve.q, curve.gains_db), start=1):
         print(f"  {i:>6}   {fc:>7.1f}   {q:>6.2f}   {g:>+9.2f}")
     print(f"\n Preamp:    {curve.preamp_db:+.2f} dB")
@@ -189,7 +189,7 @@ def _analyse_channels(args: argparse.Namespace) -> "channels.MultiChannelCurve":
 
     loaded = []
     for label, index, path, file_channel in sources:
-        print(f"\n[curvegen] ── channel {label} ──")
+        print(f"\n[curvegen] -- channel {label} --")
         freqs, mag_db, sr = _load(args, path, file_channel)
         loaded.append((label, index, freqs, mag_db, sr))
 
@@ -211,11 +211,11 @@ def _analyse_channels(args: argparse.Namespace) -> "channels.MultiChannelCurve":
         n_channels = measurement.channel_count(args.input)
 
     for (label, index, freqs, mag_db, sr), offset in zip(loaded, offsets):
-        print(f"\n[curvegen] ── solving {label} ──")
+        print(f"\n[curvegen] -- solving {label} --")
         if args.mode == "parametric":
             pc = _solve_parametric(args, freqs, mag_db, sr)
             print("\n  Filter   Fc (Hz)        Q   Gain (dB)")
-            print("  ──────   ───────   ──────   ─────────")
+            print("  ------   -------   ------   ---------")
             for i, (fc, q, g) in enumerate(zip(pc.fc_hz, pc.q, pc.gains_db), start=1):
                 print(f"  {i:>6}   {fc:>7.1f}   {q:>6.2f}   {g:>+9.2f}")
             print(f"\n Preamp:    {pc.preamp_db:+.2f} dB")
@@ -226,7 +226,7 @@ def _analyse_channels(args: argparse.Namespace) -> "channels.MultiChannelCurve":
         else:
             band_hz, gains_db, preamp_db = _solve_graphic(args, freqs, mag_db, sr)
             print("\n Band (Hz)  Correction (dB)")
-            print(" ─────────  ───────────────")
+            print(" ---------  ---------------")
             for hz, g in zip(band_hz, gains_db):
                 print(f"  {hz:>6.0f}    {g:+.2f}")
             print(f"\n Preamp:    {preamp_db:+.2f} dB\n")
@@ -354,7 +354,7 @@ def cmd_visualize(args: argparse.Namespace) -> int:
     )
 
     print("\n Band (Hz)  Requested gain (dB)")
-    print(" ─────────  ───────────────────")
+    print(" ---------  -------------------")
     for hz, g in zip(report.band_hz, report.gains_db):
         print(f"  {hz:>6.0f}    {g:+.2f}")
     print(f"\n Preamp:    {report.preamp_db:+.2f} dB\n")
@@ -421,13 +421,13 @@ def cmd_send(args: argparse.Namespace) -> int:
             msg = json.dumps({"cmd": "set_preamp", "gain_db": preamp}) + "\n"
             s.sendall(msg.encode())
             resp = s.recv(256).decode().strip()
-            print(f"[IPC] set_preamp → {resp}")
+            print(f"[IPC] set_preamp -> {resp}")
 
             # Set bands
             msg = json.dumps({"cmd": "set_bands", "gains_db": gains}) + "\n"
             s.sendall(msg.encode())
             resp = s.recv(256).decode().strip()
-            print(f"[IPC] set_bands  → {resp}")
+            print(f"[IPC] set_bands  -> {resp}")
 
     except FileNotFoundError:
         print(f"[ERROR] Daemon socket not found at {sock_path}. Is eq-daemon running?")
@@ -442,6 +442,16 @@ def cmd_send(args: argparse.Namespace) -> int:
 # ── Entry point ───────────────────────────────────────────────────────────────
 
 def main() -> None:
+    # Output must never kill a run. On Windows a redirected stdout (the GUI's
+    # pipe, a file, a scheduled task) is encoded in the ANSI code page --
+    # cp1252 on an English install -- and the box-drawing rules this CLI used
+    # to print raised UnicodeEncodeError there, so every `measure` the GUI ran
+    # failed with exit 1. The CLI's own text is ASCII now; this covers what it
+    # echoes back, such as a file name the code page cannot represent.
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(errors="replace")
+
     parser = argparse.ArgumentParser(
         prog="eq-curvegen",
         description="Acoustic room-correction EQ curve generator",
