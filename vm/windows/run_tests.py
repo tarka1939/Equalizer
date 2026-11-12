@@ -52,9 +52,8 @@ SUITES = {
 
 
 def reboot(guest):
-    guest.run(r"C:\Windows\System32\shutdown.exe", "/r", "/t", "3", "/f", check=False, quiet=True)
-    time.sleep(45)
-    if not guest.wait_ready(1800):
+    # A power cycle, not shutdown /r: see vbox.stuck_after_reset.
+    if not guest.reboot(1800):
         raise SystemExit("guest did not come back after the reboot")
 
 

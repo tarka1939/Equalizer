@@ -88,6 +88,48 @@ def pause_reason(name, vmdir):
     return f"VirtualBox paused {name}: {reason}"
 
 
+def vm_log(name):
+    """Path of the VM's current VBox.log."""
+    out = vbox("showvminfo", name, "--machinereadable", capture=True, quiet=True).stdout
+    for line in out.splitlines():
+        if line.startswith("LogFldr="):
+            return Path(line.split("=", 1)[1].strip('"')) / "VBox.log"
+    return None
+
+
+def stuck_after_reset(name, quiet_sec=60):
+    """True if the guest hung in its firmware after a warm reset.
+
+    VirtualBox 7.2 on a Hyper-V host (NEM) cannot warm-reset a 2-vCPU EFI
+    guest. After the reset, VBox.log shows the firmware loading its drivers
+    up to PciHostBridgeDxe.efi. At that point a cold boot wakes the second
+    CPU ("debug point DXE_AP") and loads its boot manager, BdsDxe.efi. After
+    a reset neither happens: the log goes silent while one host core spins
+    indefinitely. A cold start gets through fine. So every restart, including
+    the ones Windows Setup does on its own, has to become a power cycle.
+    """
+    log = vm_log(name)
+    try:
+        if time.time() - log.stat().st_mtime < quiet_sec:
+            return False
+        text = log.read_text(encoding="utf-8", errors="replace")
+    except (OSError, AttributeError):
+        return False
+    r = text.rfind("to 'RESETTING'")
+    return r >= 0 and "BdsDxe.efi" not in text[r:]
+
+
+def recover_hung_reset(name):
+    """Power-cycle the VM if a warm reset hung it (see stuck_after_reset)."""
+    if not stuck_after_reset(name):
+        return False
+    print(f"  {name} hung in its firmware after a warm reset; power-cycling it", flush=True)
+    vbox("controlvm", name, "poweroff", check=False, quiet=True)
+    wait_state(name, ("poweroff", "aborted"), 60)
+    vbox("startvm", name, "--type", "headless", quiet=True)
+    return True
+
+
 def power_off(name, graceful_timeout=120):
     """ACPI shutdown, then hard power-off if the guest ignores it."""
     state = vm_state(name)
@@ -189,7 +231,10 @@ class Guest:
     def copyto(self, sources, target_dir, recursive=False):
         self.mkdir(target_dir)
         flags = ["--recursive"] if recursive else []
-        return self._gc("copyto", *flags, f"--target-directory={target_dir}", *map(str, sources))
+        # VirtualBox 7.2 refuses a --target-directory that exists ("already
+        # exists and is a directory") unless it ends in a separator.
+        target = target_dir.rstrip("\\") + "\\"
+        return self._gc("copyto", *flags, f"--target-directory={target}", *map(str, sources))
 
     def copyfrom(self, sources, target_dir, recursive=False):
         Path(target_dir).mkdir(parents=True, exist_ok=True)
@@ -199,10 +244,32 @@ class Guest:
     def mkdir(self, path):
         return self._gc("mkdir", "--parents", path, quiet=True)
 
+    def shutdown(self, timeout=600):
+        """Shut Windows down from inside, hard power-off as a last resort.
+
+        Not the ACPI power button: the freshly installed guest ignored it
+        for five minutes, while `shutdown /s` took under four.
+        """
+        self.run(r"C:\Windows\System32\shutdown.exe", "/s", "/t", "3", "/f",
+                 check=False, quiet=True)
+        if not wait_state(self.vm, ("poweroff",), timeout):
+            print(f"  {self.vm} did not shut down in {timeout} s; powering it off", flush=True)
+            vbox("controlvm", self.vm, "poweroff", check=False, quiet=True)
+            wait_state(self.vm, ("poweroff", "aborted"), 60)
+
+    def reboot(self, timeout=1800):
+        """Restart the guest as a power cycle; a warm reset can hang it
+        (see stuck_after_reset)."""
+        self.shutdown()
+        vbox("startvm", self.vm, "--type", "headless", quiet=True)
+        time.sleep(30)
+        return self.wait_ready(timeout)
+
     def wait_ready(self, timeout=1800):
         """Guest Additions up, the user logged on, and guestcontrol working."""
         t0 = time.time()
         while time.time() - t0 < timeout:
+            recover_hung_reset(self.vm)
             users = guest_property(self.vm, "/VirtualBox/GuestInfo/OS/LoggedInUsers")
             if users and users != "0":
                 try:

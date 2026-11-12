@@ -21,11 +21,31 @@ $ErrorActionPreference = 'Stop'
 $setup = 'C:\eq\setup'
 Start-Transcript -Path C:\eq\provision.log -Force | Out-Null
 
-function Install($exe, [string[]] $argv, [int] $timeoutSec = 1800) {
-    Write-Host "== $exe $argv"
-    $p = Start-Process -FilePath (Join-Path $setup $exe) -ArgumentList $argv -PassThru
-    if (-not $p.WaitForExit($timeoutSec * 1000)) { $p.Kill(); throw "$exe timed out" }
-    if ($p.ExitCode -notin 0, 3010) { throw "$exe exited $($p.ExitCode)" }
+# 1618 (ERROR_INSTALL_ALREADY_IN_PROGRESS): another Windows Installer job is
+# running -- on a fresh guest, Windows' own first-boot installs, or the
+# previous installer's children. Wait it out. 1638: this or a newer version
+# is already installed, which a re-run (create_vm.py --resume) meets.
+# -Close: a program the installer starts and then waits on, closed as soon as
+# it appears (Equalizer APO's Device Selector, below).
+function Install($exe, [string[]] $argv, [int] $timeoutSec = 1800, [string] $Close) {
+    for ($try = 1; ; $try++) {
+        Write-Host "== $exe $argv"
+        $p = Start-Process -FilePath (Join-Path $setup $exe) -ArgumentList $argv -PassThru
+        $deadline = (Get-Date).AddSeconds($timeoutSec)
+        while (-not $p.WaitForExit(5000)) {
+            if ($Close) {
+                Get-Process $Close -ErrorAction SilentlyContinue | ForEach-Object {
+                    Write-Host "   closing $($_.Name) (pid $($_.Id)), which $exe is waiting on"
+                    $_ | Stop-Process -Force
+                }
+            }
+            if ((Get-Date) -gt $deadline) { $p.Kill(); throw "$exe timed out" }
+        }
+        if ($p.ExitCode -ne 1618 -or $try -ge 40) { break }
+        Write-Host "   another installation is in progress (1618); retrying in 30 s"
+        Start-Sleep 30
+    }
+    if ($p.ExitCode -notin 0, 3010, 1638) { throw "$exe exited $($p.ExitCode)" }
 }
 
 # --- Make the guest quiet and predictable ---------------------------------
@@ -71,10 +91,11 @@ Py @('-m', 'pip', 'install', '-q', 'numpy', 'scipy', 'matplotlib', 'jsonschema',
 Py @('-m', 'pip', 'freeze') | Set-Content C:\eq\provision-pip.txt
 
 # --- Equalizer APO, installed, attached to nothing ------------------------
-Install 'EqualizerAPO-x64-1.4.2.exe' @('/S') 900
-# If the installer opened Device Selector, it opened it in this non-interactive
-# session where nobody can close it.
-Get-Process DeviceSelector -ErrorAction SilentlyContinue | Stop-Process -Force
+# Even with /S, the installer ends by running "DeviceSelector.exe /i" on the
+# logged-on user's desktop and waits for it to close; unattended, that is
+# forever. Everything is installed by then, and attaching a device is the
+# tests' job (eqapo_attach.ps1), so close it.
+Install 'EqualizerAPO-x64-1.4.2.exe' @('/S') 900 -Close DeviceSelector
 
 # --- Record the starting state --------------------------------------------
 $audio = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Audio'

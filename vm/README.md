@@ -34,6 +34,17 @@ tight (0.05 dB on Linux, 0.25 dB on Windows).
   so `eq-linux` defaults to one vCPU. The Windows install takes over an hour.
   Turning Hyper-V off would make both faster, but that is a host security
   setting and these scripts never change it.
+- **Under Hyper-V a warm reset can hang the 2-vCPU EFI guest.** When Windows
+  restarts itself (Setup does this several times; `shutdown /r` too), the
+  firmware may stop right after loading `PciHostBridgeDxe.efi`, never reach
+  its boot manager (`BdsDxe.efi`), and spin one host core with a blank screen
+  (`VBoxManage controlvm … screenshotpng` fails with "invalid size"). It is
+  intermittent: during the first build, Setup's first restart and a
+  `controlvm reset` both hung, while Setup's second restart went through.
+  Cold starts never hung, so `Guest.reboot()` is a shutdown plus `startvm`.
+  While Setup runs, and inside `Guest.wait_ready()`,
+  `vbox.recover_hung_reset()` spots the hang in `VBox.log` and power-cycles
+  the VM.
 
 ## Images (not in git)
 
@@ -56,6 +67,8 @@ python vm/windows/create_vm.py --iso D:/VMs/images/Win11_26H2_English_x64.iso --
 ```
 
 Each ends by taking a snapshot named `provisioned`. Rebuild with `--recreate`.
+If the Windows build is interrupted once its install has started, run the same
+command with `--resume`; provisioning is safe to repeat.
 
 ## Run
 
@@ -90,6 +103,9 @@ per step and `commit.txt`.
   fails keeps what it played and recorded in `live/<id>-fail.npz`.
 - **Windows:** `VBoxManage unattended install` with a generated password kept
   in `<vm folder>/guest-password.txt` (passed to VBoxManage only as a file).
+  The install's post-install step ends in a shutdown: the Guest Additions it
+  installs leave `VBoxService` stopped until the next boot (exit code 1077),
+  and without it the host cannot see or reach the guest.
   Commands go through Guest Additions (`guestcontrol`), which starts them in
   session 0; `as_task.ps1` re-launches anything that needs the desktop or
   LocalSystem as a scheduled task. Equalizer APO's Device Selector has no

@@ -6,7 +6,8 @@
 Builds VM "eq-win" under --base, installs Windows from the ISO with
 VirtualBox's unattended installer, provisions it (provision.ps1) and leaves a
 snapshot named "provisioned". run_tests.py restores that snapshot before every
-run.
+run. If this script is interrupted after the install has started, run it again
+with --resume to pick up from there.
 
 The guest:
   * Runs unactivated: nothing here needs activation, and the VM is thrown
@@ -35,8 +36,8 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from vbox import (Guest, guest_property, pause_reason, power_off, require_free,  # noqa: E402
-                  vbox, vm_exists, wait_state)
+from vbox import (Guest, guest_property, pause_reason, power_off, recover_hung_reset,  # noqa: E402
+                  require_free, vbox, vm_exists, vm_state)
 
 HERE = Path(__file__).resolve().parent
 SETUP_FILES = ["python-3.12.10-amd64.exe", "vc_redist.x64.exe", "EqualizerAPO-x64-1.4.2.exe"]
@@ -46,11 +47,18 @@ SETUP_FILES = ["python-3.12.10-amd64.exe", "vc_redist.x64.exe", "EqualizerAPO-x6
 # guestcontrol logs the user on with a UAC-filtered token while UAC is on.
 # Autologon: Setup's AutoLogon is for a single logon; making it permanent
 # here, while the password Setup stored is still present, keeps it.
+# Last, a shutdown. VBOXPOST.CMD installs the Guest Additions, but on
+# Windows 11 26H2 their VBoxService is left stopped until the next boot
+# (exit code 1077, "no attempt to start it since the last boot"), and until it
+# runs the host can neither see the guest nor reach it. wait_installed()
+# starts the VM again cold (a warm restart can hang; see
+# vbox.stuck_after_reset). The 30 s let VBOXPOST.CMD finish first.
 POST_INSTALL = " & ".join([
     r'reg add HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System /v EnableLUA /t REG_DWORD /d 0 /f',
     r'reg add "HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon" /v AutoAdminLogon /t REG_SZ /d 1 /f',
     r'reg delete "HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon" /v AutoLogonCount /f',
     r'echo done> C:\eq-postinstall.txt',
+    r'shutdown /s /t 30 /f',
 ])
 
 
@@ -86,6 +94,11 @@ def wait_installed(name, vmdir, timeout):
             last = state
         if ga and users and users != "0":
             return True
+        # Setup restarts the guest several times, and a warm reset can hang it.
+        recover_hung_reset(name)
+        if vm_state(name) == "poweroff":      # POST_INSTALL's shutdown
+            print("  guest shut down after its post-install step; starting it again", flush=True)
+            vbox("startvm", name, "--type", "headless", quiet=True)
         why = pause_reason(name, vmdir)
         if why:
             raise SystemExit(why)
@@ -106,6 +119,9 @@ def main():
     p.add_argument("--memory", type=int, default=4096, help="MB")
     p.add_argument("--disk-gb", type=int, default=64)
     p.add_argument("--recreate", action="store_true")
+    p.add_argument("--resume", action="store_true",
+                   help="The VM exists and its unattended install is under way or done: "
+                        "wait for it, then provision and snapshot")
     a = p.parse_args()
 
     # Installed Windows is ~20-25 GB on the dynamic disk; the snapshot, test
@@ -117,6 +133,9 @@ def main():
         raise SystemExit(f"missing from --setup: {missing}")
 
     vmdir = Path(a.base) / a.name
+    if a.resume:
+        resume(a, vmdir, setup)
+        return
     if vm_exists(a.name):
         if not a.recreate:
             raise SystemExit(f"VM {a.name!r} exists; pass --recreate to rebuild it")
@@ -151,6 +170,21 @@ def main():
          "--hostname=eq-win.local", f"--image-index={index}",
          f"--post-install-command={POST_INSTALL}")
     vbox("startvm", a.name, "--type", "headless")
+    finish(a, vmdir, setup, pw)
+
+
+def resume(a, vmdir, setup):
+    pw = vmdir / "guest-password.txt"
+    if not vm_exists(a.name) or not pw.exists():
+        raise SystemExit(f"--resume: no VM {a.name!r} with {pw}")
+    print("[1-2/6] Resuming: the VM exists, its install is under way or done")
+    if vm_state(a.name) != "running":
+        vbox("startvm", a.name, "--type", "headless")
+    finish(a, vmdir, setup, pw)
+
+
+def finish(a, vmdir, setup, pw):
+    """From the running unattended install to snapshot "provisioned"."""
     if not wait_installed(a.name, vmdir, 4 * 3600):
         raise SystemExit(f"install did not finish; last screen: {vmdir / 'progress.png'}")
 
@@ -162,9 +196,7 @@ def main():
         raise SystemExit("the post-install command did not run (no C:\\eq-postinstall.txt)")
 
     print("[3/6] Reboot (UAC off takes effect)")
-    guest.run(r"C:\Windows\System32\shutdown.exe", "/r", "/t", "5", "/f", check=False)
-    time.sleep(60)
-    if not guest.wait_ready(1800):
+    if not guest.reboot(1800):
         raise SystemExit("guest did not come back after the reboot")
 
     print("[4/6] Provision")
@@ -176,14 +208,11 @@ def main():
         raise SystemExit(f"provision.ps1 failed ({r.returncode})")
 
     print("[5/6] Reboot and check autologon")
-    guest.run(r"C:\Windows\System32\shutdown.exe", "/r", "/t", "5", "/f", check=False)
-    time.sleep(60)
-    if not guest.wait_ready(1800):
+    if not guest.reboot(1800):
         raise SystemExit("guest did not log on by itself after provisioning")
 
     print("[6/6] Snapshot")
-    power_off(a.name, graceful_timeout=300)
-    wait_state(a.name, ("poweroff",))
+    guest.shutdown()
     # The installer ISO and the unattended aux media stay attached otherwise.
     for port in range(1, 4):
         vbox("storageattach", a.name, "--storagectl", "SATA", "--port", port, "--device", 0,
