@@ -81,8 +81,11 @@ HKLM\SOFTWARE\Classes\CLSID\{CLSID}\InprocServer32
 
 #### Rejestracja w katalogu APO
 ```
-HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Audio\AudioEngine\AudioProcessingObjects\{CLSID}
+HKLM\SOFTWARE\Classes\AudioEngine\AudioProcessingObjects\{CLSID}
 ```
+(czyli `HKCR\AudioEngine\AudioProcessingObjects`. Wcześniejsze wersje
+zapisywały ten wpis pod `HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Audio\AudioEngine\…`,
+kluczem, którego Windows nie czyta — `LIVE_TEST_PLAN.md` F15.)
 Właściwości:
 - FriendlyName
 - MajorVersion/MinorVersion
@@ -308,7 +311,7 @@ Get-ItemProperty "HKLM:\SOFTWARE\Classes\CLSID\$clsid\InprocServer32"
 
 #### Krok 4: Weryfikacja katalogu APO
 ```powershell
-Get-ItemProperty "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Audio\AudioEngine\AudioProcessingObjects\$clsid"
+Get-ItemProperty "HKLM:\SOFTWARE\Classes\AudioEngine\AudioProcessingObjects\$clsid"
 ```
 
 ### 5.3 Aktywacja na endpoint audio

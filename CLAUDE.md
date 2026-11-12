@@ -307,6 +307,19 @@ This repo should be kept clean and current:
   (Equalizer APO's installer does; unsigned APOs need it). Either may explain
   the failures in `REPORT_APO_INSTALL_ATTEMPTS.md` — the `eq-win` VM's
   `inrepo` suite tests the layouts (`vm/windows/set_fx.ps1`).
+- **The APO catalog is `HKLM\SOFTWARE\Classes\AudioEngine\AudioProcessingObjects`
+  (`HKCR\AudioEngine\…`)** — `RegistryUtil::kApoCatalogKey`. Until F15
+  (`LIVE_TEST_PLAN.md`) `DllRegisterServer` wrote our entry to
+  `HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Audio\AudioEngine\…`, a key
+  Windows neither creates nor reads, and only 5 of the 12 values an entry
+  carries. `regsvr32` reported success, the docs repeated the path, and every
+  install attempt in `REPORT_APO_INSTALL_ATTEMPTS.md` ran with the APO absent
+  from the catalog. The HKCU scratch-key tests could not catch it — they take
+  the location as an argument — so `test_registry_util.cpp` now also checks,
+  read-only, that `kApoCatalogKey` is where the machine lists its APOs, and
+  the `eq-win` VM's `inrepo_register` step checks the real key after a real
+  `regsvr32`. Write catalog values only through `ApoCatalogEntry`, filled from
+  `GetRegistrationProperties()`, so the two cannot disagree.
 - **`daemon/tests/test_ipc_server.cpp` is POSIX-only** — it drives a real Unix
   domain socket, matching `ipc_server.cpp`'s own `#ifndef _WIN32` body. Its
   target is guarded by `if(NOT PLATFORM_WINDOWS)` in `daemon/CMakeLists.txt`;

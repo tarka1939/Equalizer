@@ -13,14 +13,10 @@ using namespace Microsoft::WRL;
 
 namespace
 {
-    // Real APO catalog location under HKLM. Kept as a named constant (rather
-    // than inlined into RegisterAsAudioProcessingObject below) so tests can
-    // see, at a glance, that production always targets this path while
-    // RegistryUtil's functions themselves take the root/prefix as arguments
-    // and are exercised against a scratch key in
-    // Equalizer/tests/test_registry_util.cpp.
-    constexpr wchar_t kApoCatalogKeyPrefix[] =
-        L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Audio\\AudioEngine\\AudioProcessingObjects";
+    // Production always targets the real catalog (RegistryUtil::kApoCatalogKey
+    // under HKLM); RegistryUtil's functions take the root/prefix as arguments
+    // so Equalizer/tests/test_registry_util.cpp can run them on a scratch key.
+    constexpr const wchar_t* kApoCatalogKeyPrefix = RegistryUtil::kApoCatalogKey;
 
     // Explicit LockServer() holds only. Live object instances are counted
     // separately by WRL's module (see DllCanUnloadNow) -- this counter alone
@@ -63,12 +59,24 @@ namespace
             if (FAILED(hr)) return hr;
         }
 
-        hr = RegistryUtil::RegisterApoCatalogEntry(HKEY_LOCAL_MACHINE, kApoCatalogKeyPrefix, clsidStr,
-            props ? props->szFriendlyName : L"Equalizer",
-            props ? props->szCopyrightInfo : L"",
-            props ? props->u32MajorVersion : 1,
-            props ? props->u32MinorVersion : 0,
-            props ? static_cast<DWORD>(props->Flags) : 0);
+        if (!props) return E_UNEXPECTED;
+
+        // Everything the catalog holds comes from the same APO_REG_PROPERTIES
+        // the engine gets from GetRegistrationProperties(), so the two agree.
+        RegistryUtil::ApoCatalogEntry e;
+        e.friendlyName = props->szFriendlyName;
+        e.copyright = props->szCopyrightInfo;
+        e.majorVersion = props->u32MajorVersion;
+        e.minorVersion = props->u32MinorVersion;
+        e.flags = static_cast<DWORD>(props->Flags);
+        e.minInputConnections = props->u32MinInputConnections;
+        e.maxInputConnections = props->u32MaxInputConnections;
+        e.minOutputConnections = props->u32MinOutputConnections;
+        e.maxOutputConnections = props->u32MaxOutputConnections;
+        e.maxInstances = props->u32MaxInstances;
+        e.numApoInterfaces = props->u32NumAPOInterfaces;
+        e.apoInterfaces = props->iidAPOInterfaceList;
+        hr = RegistryUtil::RegisterApoCatalogEntry(HKEY_LOCAL_MACHINE, kApoCatalogKeyPrefix, clsidStr, e);
         CoTaskMemFree(props);
         return hr;
     }

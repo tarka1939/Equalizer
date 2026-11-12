@@ -31,15 +31,42 @@ namespace RegistryUtil
     // semantics).
     HRESULT DeleteTree(HKEY root, const wchar_t* subKey) noexcept;
 
-    // Registers a CLSID under the Windows Audio Engine's APO catalog, i.e.
-    // "<catalogKeyPrefix>\<clsidStr>", rooted at `root` so tests can point
-    // this at a scratch hive location instead of the real catalog path
-    // (production passes root=HKEY_LOCAL_MACHINE, catalogKeyPrefix=
-    // "SOFTWARE\Microsoft\Windows\CurrentVersion\Audio\AudioEngine\
-    // AudioProcessingObjects").
+    // The Audio Engine's APO catalog, under HKEY_LOCAL_MACHINE: i.e.
+    // HKCR\AudioEngine\AudioProcessingObjects, where APO driver INFs and the
+    // SDK's RegisterAPO() put their entries, and where every APO on a stock
+    // Windows 11 is listed (Microsoft's own, OEM ones, Equalizer APO).
+    // This used to be "SOFTWARE\Microsoft\Windows\CurrentVersion\Audio\
+    // AudioEngine\AudioProcessingObjects", a key Windows neither creates nor
+    // reads, so regsvr32 "succeeded" while the catalog never listed us.
+    // test_registry_util.cpp checks, read-only, that this key is the one
+    // holding the real catalog on the machine running it.
+    inline constexpr wchar_t kApoCatalogKey[] = L"SOFTWARE\\Classes\\AudioEngine\\AudioProcessingObjects";
+
+    // One APO's catalog entry: the values an APO INF's AddReg writes (and the
+    // SDK's RegisterAPO() writes from APO_REG_PROPERTIES). Twelve values, as
+    // every entry in a real catalog has; APOInterface0..N-1 are the
+    // apoInterfaces GUIDs as strings.
+    struct ApoCatalogEntry
+    {
+        const wchar_t* friendlyName = nullptr;   // nullptr -> L"Equalizer"
+        const wchar_t* copyright = nullptr;      // nullptr -> L""
+        DWORD majorVersion = 1;
+        DWORD minorVersion = 0;
+        DWORD flags = 0;
+        DWORD minInputConnections = 1;
+        DWORD maxInputConnections = 1;
+        DWORD minOutputConnections = 1;
+        DWORD maxOutputConnections = 1;
+        DWORD maxInstances = 1;
+        DWORD numApoInterfaces = 0;
+        const GUID* apoInterfaces = nullptr;     // numApoInterfaces entries
+    };
+
+    // Writes `entry` to "<catalogKeyPrefix>\<clsidStr>" under `root`, so tests
+    // can point it at a scratch location (production: HKEY_LOCAL_MACHINE,
+    // kApoCatalogKey).
     HRESULT RegisterApoCatalogEntry(HKEY root, const wchar_t* catalogKeyPrefix, const wchar_t* clsidStr,
-                                     const wchar_t* friendlyName, const wchar_t* copyrightInfo,
-                                     DWORD majorVersion, DWORD minorVersion, DWORD flags) noexcept;
+                                     const ApoCatalogEntry& entry) noexcept;
 
     // Removes the catalog entry written by RegisterApoCatalogEntry.
     HRESULT UnregisterApoCatalogEntry(HKEY root, const wchar_t* catalogKeyPrefix, const wchar_t* clsidStr) noexcept;

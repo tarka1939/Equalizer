@@ -38,6 +38,20 @@ This guide is for testing the `Equalizer.dll` APO on a Windows machine with mini
 > Also clear any `FxProperties` values on your render endpoint that still
 > reference the old GUID (see the uninstall section below), then reboot.
 
+> [!IMPORTANT]
+> **The APO catalog entry moved too.** Builds before the fix for
+> `LIVE_TEST_PLAN.md` F15 wrote it to
+> `HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Audio\AudioEngine\AudioProcessingObjects\{CLSID}`
+> (that is what the second `reg delete` above removes). Windows neither
+> creates nor reads that key, so the catalog never listed the APO. The real
+> catalog is `HKLM\SOFTWARE\Classes\AudioEngine\AudioProcessingObjects`
+> (`HKCR\AudioEngine\…`), next to every other APO on the machine. If you ran
+> `regsvr32` on such a build, remove its orphan:
+>
+> ```cmd
+> reg delete "HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Audio\AudioEngine\AudioProcessingObjects\{8E259F55-B32B-4FB8-8995-5965798B2C08}" /f
+> ```
+
 ---
 
 ## 0) Safety: create backups you can restore
@@ -47,7 +61,7 @@ Run in **elevated CMD**:
 ```cmd
 mkdir C:\driver 2>NUL
 reg export "HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\MMDevices\Audio\Render" "C:\driver\mmdevices_render_backup.reg" /y
-reg export "HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Audio\AudioEngine\AudioProcessingObjects" "C:\driver\apo_catalog_backup.reg" /y
+reg export "HKLM\SOFTWARE\Classes\AudioEngine\AudioProcessingObjects" "C:\driver\apo_catalog_backup.reg" /y
 reg export "HKLM\SOFTWARE\Classes\CLSID\{8E259F55-B32B-4FB8-8995-5965798B2C08}" "C:\driver\clsid_backup.reg" /y
 ```
 
@@ -86,9 +100,13 @@ Run in **PowerShell (admin)**:
 
 ```powershell
 $clsid = "{8E259F55-B32B-4FB8-8995-5965798B2C08}"
-Get-ItemProperty "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Audio\AudioEngine\AudioProcessingObjects\$clsid" |
-  Select FriendlyName, MajorVersion, MinorVersion, Flags
+Get-ItemProperty "HKLM:\SOFTWARE\Classes\AudioEngine\AudioProcessingObjects\$clsid" |
+  Select FriendlyName, MajorVersion, MinorVersion, Flags, MaxInstances, NumAPOInterfaces, APOInterface0
 ```
+
+Expect the same twelve values every other entry in that key has
+(`FriendlyName` … `NumAPOInterfaces`, `APOInterface0`), all taken from what
+`Equalizer::GetRegistrationProperties()` reports.
 
 ---
 

@@ -27,6 +27,14 @@ Implement a custom 10‑band equalizer as a Windows Audio Processing Object (APO
 - Registered the APO in the audio engine catalog:
   - `HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Audio\AudioEngine\AudioProcessingObjects\{APO-CLSID}`
 
+> **Later finding (`LIVE_TEST_PLAN.md` F15):** that is not the audio engine's
+> catalog. Windows neither creates nor reads that key; the catalog is
+> `HKLM\SOFTWARE\Classes\AudioEngine\AudioProcessingObjects`
+> (`HKCR\AudioEngine\…`), where every other APO on the machine is listed.
+> `DllRegisterServer` wrote there, and wrote only 5 of the 12 values an entry
+> carries, so every attempt below ran with the APO missing from the catalog.
+> Fixed in `Equalizer/ComExports.cpp` / `RegistryUtil.cpp`.
+
 ### Expected
 Once referenced by an endpoint chain, `audiodg.exe` should load the DLL and instantiate the APO.
 
