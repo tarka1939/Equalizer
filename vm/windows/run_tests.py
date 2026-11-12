@@ -29,6 +29,14 @@ from vbox import Guest, pause_reason, power_off, require_free, vbox, wait_state 
 
 TASK = r"C:\eq\src\vm\windows\as_task.ps1"
 TESTS = r"C:\eq\src\vm\windows\guest_tests.ps1"
+# Measurement steps each leave the VM as they found it, so one failing does
+# not skip the others: a silent config says nothing about the next one, and
+# an in-repo layout that does not load is exactly when the other layouts
+# matter. Every other step's failure skips the rest, since later steps build
+# on it. guest_tests.ps1 exits 3 when a measurement could not undo its
+# changes; that one does skip the rest.
+MEASUREMENTS = {"eqapo", "inrepo"}
+NOT_RESTORED = 3
 
 # (step, variant, informational) -- informational steps are logged, never FAIL.
 # "reboot" is handled on the host.
@@ -70,16 +78,15 @@ def run_suite(a, suite, guest, srczip, dll, out: Path):
         r = guest.ps(r"Expand-Archive C:\eq\src.zip C:\eq\src -Force", check=False)
         if r.returncode:
             raise SystemExit("could not unpack the source in the guest")
-        failed = set()
+        gated = set()   # failed steps that skip everything after them
         for step, variant, informational in SUITES[suite]:
             label = step + (f"-{variant}" if variant else "")
             t0 = time.time()
             if step == "reboot":
                 reboot(guest)
                 verdict, log = "PASS", "rebooted\n"
-            elif failed and step != "inventory":
-                # Later steps build on earlier ones; one failure skips the rest.
-                verdict, log = "SKIP", f"skipped after {sorted(failed)}\n"
+            elif gated and step != "inventory":
+                verdict, log = "SKIP", f"skipped after {sorted(gated)}\n"
             else:
                 cmd = f"& {TESTS} -Step {step}" + (f" -Variant {variant}" if variant else "")
                 r = guest.ps(f"& {TASK} -As User -TimeoutSec 1800 -Command '{cmd}'",
@@ -87,8 +94,10 @@ def run_suite(a, suite, guest, srczip, dll, out: Path):
                 log = (r.stdout or "") + (r.stderr or "")
                 ok = r.returncode == 0
                 verdict = "PASS" if ok else ("INFO" if informational else "FAIL")
-                if not ok and not informational:
-                    failed.add(label)
+                # guestcontrol reports a guest exit code N as 32 + N.
+                not_restored = r.returncode in (NOT_RESTORED, 32 + NOT_RESTORED)
+                if not ok and (step not in MEASUREMENTS or not_restored):
+                    gated.add(label)
             (out / f"{len(rows):02d}-{label}.log").write_text(log, encoding="utf-8")
             row = f"{label}\t{verdict}\t{time.time() - t0:.0f}s"
             rows.append(row)

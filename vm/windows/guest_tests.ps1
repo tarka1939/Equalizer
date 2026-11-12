@@ -213,8 +213,28 @@ switch ($Step) {
     Start-Sleep 3   # Equalizer APO reloads on change
     $amp = if ($Variant -eq 'fullscale') { 1.0 } else { 0.05 }
     $r = Loopback "$work\$file" $amp
-    if ($Variant -eq 'fullscale' -and $r.text -match 'CLIPPED') { Write-Host 'FAIL: output reached 0 dBFS'; exit 1 }
-    exit $r.rc
+    $rc = $r.rc
+    if ($Variant -eq 'fullscale' -and $r.text -match 'CLIPPED') { Write-Host 'FAIL: output reached 0 dBFS'; $rc = 1 }
+    if ($rc -eq 1) {
+        # Evidence for a wrong result, then one retake on a fresh engine: a
+        # retake that passes points at the reload, not at the config. The
+        # step's verdict stays the first take's. The restart also hands the
+        # next variant a working engine.
+        '=== diagnostics'
+        "audiodg non-Windows modules: $((AudiodgModules) -join ', ')"
+        "--- $cfgDir\live_test.txt"; Get-Content "$cfgDir\live_test.txt"
+        As-System ("Get-ChildItem 'C:\Windows\ServiceProfiles\LocalService\AppData\Local\Temp' -Filter 'EqualizerAPO*.log' " +
+                   "-ErrorAction SilentlyContinue | ForEach-Object { '--- ' + `$_.FullName; Get-Content `$_.FullName -Tail 60 }")
+        Get-WinEvent -FilterHashtable @{ LogName = 'Application'; StartTime = (Get-Date).AddMinutes(-15) } -ErrorAction SilentlyContinue |
+            Where-Object { $_.ProviderName -in 'Application Error', 'Windows Error Reporting', 'Application Hang' } |
+            Select-Object -First 5 | ForEach-Object { "event $($_.TimeCreated) $($_.ProviderName): $($_.Message)" }
+        '=== retake after an audio engine restart'
+        Restart-Audio
+        "audiodg non-Windows modules: $((AudiodgModules) -join ', ')"
+        $retake = Loopback "$work\$file" $amp
+        "RETAKE exit $($retake.rc)"
+    }
+    exit $rc
 }
 
 'inrepo_register' {
@@ -262,9 +282,16 @@ switch ($Step) {
             $(if ($untested) { " untested=$($untested -join ',')" } else { '' })
         $code = if ($res['once'] -eq 0) { 0 } elseif ($untested) { 2 } else { 1 }
     } finally {
-        As-System "& '$here\set_fx.ps1' -Endpoint '$ep' -Variant restore"
-        if ($null -ne $dpadg) { Set-Dpadg $dpadgBefore }
-        Restart-Audio
+        # Exit 3 if the VM is not back as it was: run_tests.py then skips the
+        # remaining variants instead of measuring them on a modified endpoint.
+        try {
+            As-System "& '$here\set_fx.ps1' -Endpoint '$ep' -Variant restore"
+            if ($null -ne $dpadg) { Set-Dpadg $dpadgBefore }
+            Restart-Audio
+        } catch {
+            "RESTORE FAILED: $_"
+            exit 3
+        }
     }
     exit $code
 }

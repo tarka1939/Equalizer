@@ -122,9 +122,18 @@ per step and `commit.txt`.
   Commands go through Guest Additions (`guestcontrol`), which starts them in
   session 0; `as_task.ps1` re-launches anything that needs the desktop or
   LocalSystem as a scheduled task. Equalizer APO's Device Selector has no
-  command line, so `eqapo_attach.ps1` ticks the device through UI Automation,
-  exactly as a user would. It must be started from its install folder: it
-  finds its Qt plugins through the relative path `qt`.
+  command line, so `eqapo_attach.ps1` finds the device's row through UI
+  Automation and ticks it with a real mouse click, as a user would. UIA's own
+  `Toggle()` does not work there: on a Qt item-view cell it toggles the row's
+  selection, not its check box. Device Selector must be started from its
+  install folder: it finds its Qt plugins through the relative path `qt`.
+  The in-repo APO goes in through `set_fx.ps1`. An endpoint's `FxProperties`
+  key denies writes even to SYSTEM, so the script opens it with
+  `REG_OPTION_BACKUP_RESTORE` under the backup and restore privileges, saves
+  every value first and puts them back after each variant
+  (`LIVE_TEST_PLAN.md` F16). A variant that cannot restore exits 3, and
+  `run_tests.py` skips the rest of the suite. Otherwise one failed
+  measurement does not skip the next: each leaves the VM as it found it.
   A test run needs no network. `provision.ps1` puts CurveGen's build backend
   (setuptools, wheel) in the venv, and each run installs CurveGen with
   `--no-build-isolation`. Before that, pip fetched setuptools from PyPI on
