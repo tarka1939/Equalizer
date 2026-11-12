@@ -60,10 +60,52 @@ Write-Host "--- checkable rows: $($rows.Count)"
 $rows | ForEach-Object { Write-Host ("  '{0}'" -f $_.Current.Name) }
 $hit = @($rows | Where-Object { $_.Current.Name -like "*$Match*" })
 if ($hit.Count -ne 1) { throw "expected one row matching '$Match', found $($hit.Count)" }
-$toggle = $hit[0].GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern)
-if ($toggle.Current.ToggleState -ne 'On') { $toggle.Toggle() }
-Write-Host "row '$($hit[0].Current.Name)' toggle state: $($toggle.Current.ToggleState)"
-if ($toggle.Current.ToggleState -ne 'On') { throw 'could not tick the device' }
+$row = $hit[0]
+$toggle = $row.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern)
+function Ticked { $toggle.Current.ToggleState -eq 'On' }
+
+# Qt maps UIA's Toggle() on an item-view cell to its "toggle" action, which
+# for a table cell toggles the *selection*, not the check box (Equalizer APO
+# 1.4.2's Qt 6: the row stayed Off). So tick it the way a user does: click
+# the check indicator, and failing that, make the row current and press
+# Space. Both need real input on this desktop, which as_task -As User gives.
+Add-Type -Namespace EqAttach -Name Input -MemberDefinition @'
+[DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
+[DllImport("user32.dll")] public static extern void mouse_event(uint flags, uint dx, uint dy, uint data, System.UIntPtr extra);
+[DllImport("user32.dll")] public static extern void keybd_event(byte vk, byte scan, uint flags, System.UIntPtr extra);
+[DllImport("user32.dll")] public static extern bool SetForegroundWindow(System.IntPtr hwnd);
+'@
+function Click-At([double] $x, [double] $y) {
+    [void][EqAttach.Input]::SetCursorPos([int]$x, [int]$y)
+    Start-Sleep -Milliseconds 200
+    [EqAttach.Input]::mouse_event(0x2, 0, 0, 0, [UIntPtr]::Zero)   # left down
+    [EqAttach.Input]::mouse_event(0x4, 0, 0, 0, [UIntPtr]::Zero)   # left up
+    Start-Sleep -Milliseconds 700
+}
+$attempts = @(
+    @('UIA Toggle()', { $toggle.Toggle(); Start-Sleep -Milliseconds 500 }),
+    # The check indicator is the first thing in the cell, after a ~3 px margin
+    # (QStyledItemDelegate); the cell's rectangle excludes the tree's indent.
+    @('click on the check box', {
+        $r = $row.Current.BoundingRectangle
+        Click-At ($r.Left + [Math]::Min(10, $r.Height / 2 + 1)) ($r.Top + $r.Height / 2) }),
+    @('click on the row, then Space', {
+        $r = $row.Current.BoundingRectangle
+        Click-At ($r.Left + $r.Width / 2) ($r.Top + $r.Height / 2)
+        if (-not (Ticked)) {   # that click may itself have hit the box
+            [EqAttach.Input]::keybd_event(0x20, 0, 0, [UIntPtr]::Zero)
+            [EqAttach.Input]::keybd_event(0x20, 0, 0x2, [UIntPtr]::Zero)
+            Start-Sleep -Milliseconds 700
+        } })
+)
+foreach ($a in $attempts) {
+    if (Ticked) { break }
+    [void][EqAttach.Input]::SetForegroundWindow([IntPtr]$win.Current.NativeWindowHandle)
+    & $a[1]
+    Write-Host ("{0}: row '{1}' at {2} -> {3}" -f $a[0], $row.Current.Name, $row.Current.BoundingRectangle,
+        $toggle.Current.ToggleState)
+}
+if (-not (Ticked)) { throw 'could not tick the device' }
 
 if (-not (Click $win 'OK')) { throw 'no OK button' }
 # Then: possibly an Info box about DisableProtectedAudioDG, then "Reboot now?".
