@@ -37,7 +37,12 @@ function Click($win, $name) {
 }
 
 $exe = Join-Path (Get-ItemProperty 'HKLM:\SOFTWARE\EqualizerAPO').InstallPath 'DeviceSelector.exe'
-$proc = Start-Process $exe -PassThru
+# Its own folder as the working directory, as the Start menu shortcut does.
+# Device Selector adds its Qt plugin folder as the *relative* path "qt"
+# (QCoreApplication::addLibraryPath, no applicationDirPath), so started from
+# anywhere else it finds no platform plugin and shows only "This application
+# failed to start because no Qt platform plugin could be initialized".
+$proc = Start-Process $exe -WorkingDirectory (Split-Path $exe) -PassThru
 $deadline = (Get-Date).AddSeconds(90)
 do { Start-Sleep 2; $wins = Windows-Of $proc.Id } until ($wins.Count -gt 0 -or (Get-Date) -gt $deadline)
 if (-not $wins) { throw 'Device Selector window never appeared' }
