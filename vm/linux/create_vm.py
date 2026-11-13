@@ -34,7 +34,7 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from vbox import Ssh, power_off, require_free, ssh_keygen, vbox, vm_exists, wait_state  # noqa: E402
+from vbox import Ssh, keep_host_awake, power_off, require_free, ssh_keygen, vbox, vm_exists, wait_state  # noqa: E402
 
 HERE = Path(__file__).resolve().parent
 DMI_SERIAL = "VBoxInternal/Devices/pcbios/0/Config/DmiSystemSerial"
@@ -78,6 +78,7 @@ def main():
     p.add_argument("--recreate", action="store_true", help="Delete an existing VM of this name first")
     a = p.parse_args()
     require_free(a.base, 12, "building the Linux VM")
+    keep_host_awake()
 
     vmdir = Path(a.base) / a.name
     if vm_exists(a.name):

@@ -62,11 +62,24 @@ function Endpoint {
 }
 function Loopback([string] $expect, [double] $amp = 0.05) {
     $ErrorActionPreference = 'Continue'
-    $argv = @('loopback.py', '--device', (Speaker), '--amp', $amp)
+    # -u: a crash must not take the output so far with it (stdout to a pipe is
+    # block-buffered).
+    $argv = @('-u', 'loopback.py', '--device', (Speaker), '--amp', $amp)
     if ($expect) { $argv += @('--expect', $expect) }
-    Push-Location $tools
-    try { $out = & $py @argv 2>&1 | ForEach-Object { "$_" }; $rc = $LASTEXITCODE } finally { Pop-Location }
-    $out | Write-Host
+    # loopback.py exits 0 (pass), 1 (fail) or 2 (no trustworthy take). Any
+    # other code is python.exe itself dying: in this VM it died with
+    # 0xC000070A in ntdll in 2 takes of 15, printing nothing
+    # (LIVE_TEST_PLAN.md F19). Such a take measured nothing, so retake it, and
+    # call the expectation untested (2) if it keeps happening.
+    for ($try = 1; ; $try++) {
+        Push-Location $tools
+        try { $out = @(& $py @argv 2>&1 | ForEach-Object { "$_" }); $rc = $LASTEXITCODE } finally { Pop-Location }
+        $out | Write-Host
+        if ($rc -in 0, 1, 2) { break }
+        Write-Host ('loopback.py died, exit 0x{0:X8}' -f $rc)
+        if ($try -ge 3) { Write-Host 'RIG FAILURE: python.exe died in every try'; $rc = 2; break }
+        Write-Host 'retaking'
+    }
     return [pscustomobject]@{ rc = $rc; text = ($out -join "`n") }
 }
 function Restart-Audio {

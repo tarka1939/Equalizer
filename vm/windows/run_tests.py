@@ -25,7 +25,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from source import REPO, archive, commit_under_test  # noqa: E402
-from vbox import Guest, pause_reason, power_off, require_free, vbox, wait_state  # noqa: E402
+from vbox import Guest, keep_host_awake, pause_reason, power_off, require_free, vbox, wait_state  # noqa: E402
 
 TASK = r"C:\eq\src\vm\windows\as_task.ps1"
 TESTS = r"C:\eq\src\vm\windows\guest_tests.ps1"
@@ -133,6 +133,7 @@ def main():
     a = p.parse_args()
 
     require_free(a.base, 10, "a Windows test run")
+    keep_host_awake()
     dll = Path(a.dll)
     if not dll.exists():
         raise SystemExit(f"{dll} not found; build Equalizer.vcxproj Release|x64 first")

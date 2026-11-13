@@ -73,6 +73,22 @@ def require_free(path, gb, what):
     return free
 
 
+def keep_host_awake():
+    """Ask Windows not to idle-sleep the host while this process runs.
+
+    A sleeping host suspends the VM with it ("HostSuspend" in VBox.log), and
+    a step in progress then dies with a guestcontrol timeout, possibly before
+    it could undo its changes (LIVE_TEST_PLAN.md F18). This is the request a
+    media player makes: it changes no setting and ends with the process. A
+    closed lid or a manual sleep still sleeps. No-op off Windows.
+    """
+    if sys.platform != "win32":
+        return False
+    import ctypes
+    ES_CONTINUOUS, ES_SYSTEM_REQUIRED = 0x80000000, 0x00000001
+    return bool(ctypes.windll.kernel32.SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED))
+
+
 def pause_reason(name, vmdir):
     """Why VirtualBox paused the VM, or None if it is not paused."""
     if vm_state(name) != "paused":

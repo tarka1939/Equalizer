@@ -17,7 +17,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from source import bundle, commit_under_test  # noqa: E402
-from vbox import Ssh, pause_reason, power_off, require_free, vbox, wait_state  # noqa: E402
+from vbox import Ssh, keep_host_awake, pause_reason, power_off, require_free, vbox, wait_state  # noqa: E402
 
 
 def main():
@@ -32,6 +32,7 @@ def main():
 
     vmdir = Path(a.base) / a.name
     require_free(a.base, 6, "a Linux test run")
+    keep_host_awake()
     sha = commit_under_test(a.worktree)
     stamp = time.strftime("%Y%m%d-%H%M%S")
     res = Path(a.results) / f"linux-{stamp}"

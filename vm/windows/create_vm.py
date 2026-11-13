@@ -36,7 +36,7 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from vbox import (Guest, guest_property, pause_reason, power_off, recover_hung_reset,  # noqa: E402
+from vbox import (Guest, guest_property, keep_host_awake, pause_reason, power_off, recover_hung_reset,  # noqa: E402
                   require_free, vbox, vm_exists, vm_state)
 
 HERE = Path(__file__).resolve().parent
@@ -127,6 +127,7 @@ def main():
     # Installed Windows is ~20-25 GB on the dynamic disk; the snapshot, test
     # runs and host pagefile growth while it all runs need the rest.
     require_free(a.base, 45, "building the Windows VM")
+    keep_host_awake()
     setup = Path(a.setup)
     missing = [f for f in SETUP_FILES if not (setup / f).exists()]
     if missing:

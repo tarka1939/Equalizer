@@ -59,6 +59,14 @@ tight (0.05 dB on Linux, 0.25 dB on Windows).
   verdict. Closing other VMs (WSL included) before a run avoids it; these
   scripts never do that for you.
 
+- **A host that sleeps suspends the VM.** During one `eq-win` run the
+  development machine slept for almost five hours; the step in progress
+  then failed with a guestcontrol timeout before it could undo its registry
+  changes (`LIVE_TEST_PLAN.md` F18). The scripts now ask Windows not to
+  idle-sleep while they run, the same request a media player makes; it
+  changes no setting and ends with the script. A closed lid or a manual
+  sleep still sleeps.
+
 ## Images (not in git)
 
 | File | From | Check |
@@ -132,7 +140,9 @@ per step and `commit.txt`.
   `REG_OPTION_BACKUP_RESTORE` under the backup and restore privileges, saves
   every value first and puts them back after each variant
   (`LIVE_TEST_PLAN.md` F16). A variant that cannot restore exits 3, and
-  `run_tests.py` skips the rest of the suite. Otherwise one failed
+  `run_tests.py` skips the rest of the suite, as it does when guestcontrol
+  itself fails (exit code below 32) and the variant may not have restored
+  anything. Otherwise one failed
   measurement does not skip the next: each leaves the VM as it found it.
   A test run needs no network. `provision.ps1` puts CurveGen's build backend
   (setuptools, wheel) in the venv, and each run installs CurveGen with
@@ -146,7 +156,10 @@ per step and `commit.txt`.
   soundcard's default 10 ms buffers its takes came back with silence spliced
   into the sweep in this VM, so it now uses whole-take buffers, checks every
   take and retakes a bad one; a step whose log says `RIG FAILURE` (exit 2)
-  measured nothing (`LIVE_TEST_PLAN.md` F13). The guest is slow in general:
+  measured nothing (`LIVE_TEST_PLAN.md` F13). `python.exe` itself also
+  died now and then (`0xC000070A` in `ntdll.dll`, about one take in eight,
+  printing nothing), so `guest_tests.ps1` runs it unbuffered and retakes when
+  it exits with anything but 0, 1 or 2 (F19). The guest is slow in general:
   PowerShell can take over a minute to start. `as_task.ps1` restarts a
   scheduled task that has no process after two minutes and says so in the
   step's log.
