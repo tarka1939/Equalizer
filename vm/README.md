@@ -57,7 +57,8 @@ tight (0.05 dB on Linux, 0.25 dB on Windows).
   `loopback.py` discards a take whose capture stalled, and its two-take
   agreement catches the rest, so a freeze costs time rather than a wrong
   verdict. Closing other VMs (WSL included) before a run avoids it; these
-  scripts never do that for you. Under the same pressure a guest has also
+  scripts never do that for you. `run_tests.py` refuses to start the Windows
+  VM with less than 6.5 GB of RAM or of commit free. Under the same pressure a guest has also
   hung for good (`LIVE_TEST_PLAN.md` F21): six minutes after a boot its
   heartbeat stopped and neither vCPU moved again, with 3.3 GB of host RAM
   free. Nothing recovers from that but `VBoxManage controlvm eq-win

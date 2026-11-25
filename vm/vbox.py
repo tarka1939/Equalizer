@@ -79,6 +79,36 @@ def require_free(path, gb, what):
     return free
 
 
+def host_memory():
+    """(RAM, commit) the host has left, in GB, or None off Windows."""
+    if sys.platform != "win32":
+        return None
+    import ctypes
+
+    class Status(ctypes.Structure):
+        _fields_ = [("dwLength", ctypes.c_ulong), ("dwMemoryLoad", ctypes.c_ulong)] + [
+            (n, ctypes.c_ulonglong) for n in ("ullTotalPhys", "ullAvailPhys", "ullTotalPageFile",
+                                              "ullAvailPageFile", "ullTotalVirtual", "ullAvailVirtual",
+                                              "ullAvailExtendedVirtual")]
+    s = Status(dwLength=ctypes.sizeof(Status))
+    if not ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(s)):
+        return None
+    return s.ullAvailPhys / 2**30, s.ullAvailPageFile / 2**30
+
+
+def require_memory(gb, what):
+    """Refuse to start when the host is short of RAM or of commit.
+
+    A starved host does not fail the VM either: it freezes it for minutes, or
+    hangs it for good (LIVE_TEST_PLAN.md F14, F21).
+    """
+    left = host_memory()
+    if left and min(left) < gb:
+        raise SystemExit(f"{what} needs about {gb} GB of free host memory; there are "
+                         f"{left[0]:.1f} GB of RAM and {left[1]:.1f} GB of commit")
+    return left
+
+
 def keep_host_awake():
     """Ask Windows not to idle-sleep the host while this process runs.
 
