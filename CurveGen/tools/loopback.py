@@ -310,6 +310,9 @@ def parse_eqapo(path, n_channels=2):
                 for c in selected:
                     chans[c]["preamp"] += float(m.group(1))
             elif m := _FILTER.match(line):
+                if re.fullmatch(r"\d+\.\d{3}", m.group(1)):
+                    raise SystemExit(f"{path}: Equalizer APO takes the point in Fc {m.group(1)} Hz as a "
+                                     f"thousands separator: it reads {float(m.group(1)) * 1000:.0f} Hz")
                 for c in selected:
                     chans[c]["filters"].append(tuple(float(v) for v in m.groups()))
             else:
@@ -375,7 +378,8 @@ def main(argv=None):
     print(f"  pre-roll floor {floor:.0f} dBFS" +
           ("   *** other audio is playing on this endpoint ***" if floor > -90 else ""))
     peak = 20 * np.log10(np.max(np.abs(rec)) + 1e-15)
-    print(f"  loopback peak {peak:+.1f} dBFS" + ("   *** CLIPPED ***" if peak >= -0.01 else ""))
+    print(f"  loopback peak {peak:+.1f} dBFS" + ("   *** CLIPPED ***" if peak >= -0.01 else "") +
+          ("   *** SILENT: the sweep went in and nothing came out ***" if peak < -150 else ""))
 
     ok = True
     for c, label in enumerate(("L", "R")):

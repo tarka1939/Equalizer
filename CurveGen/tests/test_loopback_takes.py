@@ -31,6 +31,17 @@ def _recording(latency=2000):
     return rec
 
 
+def test_a_three_decimal_fc_is_refused_not_modelled(tmp_path):
+    # Equalizer APO reads "124.426" as 124426 Hz (LIVE_TEST_PLAN.md F20).
+    # Modelled at face value, it made a silent endpoint look like an APO fault.
+    cfg = tmp_path / "c.txt"
+    cfg.write_text("Filter 1: ON PK Fc 124.426 Hz Gain -7.87 dB Q 0.97\n")
+    with pytest.raises(SystemExit, match="124426"):
+        loopback.parse_eqapo(cfg)
+    cfg.write_text("Filter 1: ON PK Fc 124.43 Hz Gain -7.87 dB Q 0.97\n")
+    assert loopback.parse_eqapo(cfg)[0]["filters"] == [(124.43, -7.87, 0.97)]
+
+
 def test_a_clean_take_has_no_defects():
     assert loopback.take_defects(_recording(), SR) == []
 

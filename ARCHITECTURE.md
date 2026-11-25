@@ -644,7 +644,9 @@ smooth_octave               optional Harman)       joint refine of
   instead of this project's own JSON preset format. Equalizer APO's `PK`
   filter type is the same peaking-biquad shape `DSP::Biquad`/`Equalizer10Band`
   implement (§2.1), so this is a faithful stand-in for this project's own
-  filter shape, not a different approximation.
+  filter shape, not a different approximation. Frequencies carry at most two
+  decimals: Equalizer APO reads a third as a thousands separator and
+  multiplies by 1000 (`_format_hz`; `LIVE_TEST_PLAN.md` F20).
 
   The reason this exists as a *separate* export path rather than extending
   `export.py`: this project's own audio-hosting code currently has real gaps

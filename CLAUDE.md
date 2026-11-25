@@ -215,6 +215,18 @@ This repo should be kept clean and current:
   into `measure`, the JSON preset, the GUI or the daemon without widening those
   three first. Graphic mode remains the default everywhere. See issue #4 and
   `ARCHITECTURE.md` §6.
+- **Never write an Equalizer APO `Fc` with exactly three decimals.** It takes
+  a point followed by three digits as a thousands separator (a Room EQ Wizard
+  workaround in `BiQuadFilterFactory::getFreq`; its own `demo.txt` spells
+  8 kHz `Fc 8.000 Hz`), so `Fc 124.426 Hz` is a 124 kHz filter: past Nyquist,
+  usually unstable, and then the whole endpoint is silent; when it happens to
+  be stable it is a filter at some alias frequency instead, with no error
+  either way. `_format_hz` wrote three decimals, so about 90% of parametric
+  filters were misread and every parametric or per-channel config was
+  affected, while the 10-band export's round centres hid it and the tests
+  read the number at face value (F20). It writes two now;
+  `test_eqapo_export.py` checks every frequency through a port of that
+  parser.
 - **The WASAPI backend is a stub** (`daemon/wasapi_backend.h`) — `Open()`
   just logs and returns `false`; there is no real WASAPI capture/render
   code. Don't assume Windows daemon parity with the Linux/PipeWire path.

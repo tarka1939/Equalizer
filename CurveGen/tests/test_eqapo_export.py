@@ -140,6 +140,55 @@ class TestRenderEqapoConfig:
         assert "Fc 31.25 Hz" in text
 
 
+def _eqapo_get_freq(s: str) -> float:
+    """How Equalizer APO 1.4.2 reads an Fc (BiQuadFilterFactory::getFreq).
+
+    Room EQ Wizard writes 8 kHz as "8.000" (so does Equalizer APO's own
+    demo.txt), so a decimal point with exactly three digits after it is taken
+    as a thousands separator.
+    """
+    value = float(s)
+    if len(s) >= 5 and "e" not in s.lower() and s[-4] == ".":
+        value *= 1000.0
+    return value
+
+
+class TestFrequencyAsEqualizerApoReadsIt:
+    """A three-decimal Fc is 1000 times the frequency meant.
+
+    "Fc 124.426 Hz" is a 124 kHz filter to Equalizer APO: past Nyquist, and at
+    44.1 kHz unstable. In the eq-win VM every parametric config came out as
+    digital silence because of it (LIVE_TEST_PLAN.md F20), while these tests'
+    own reader, which takes "124.426" at face value, saw nothing wrong.
+    """
+
+    def test_the_rule_itself(self):
+        assert _eqapo_get_freq("124.426") == 124426.0
+        assert _eqapo_get_freq("8.000") == 8000.0
+        assert _eqapo_get_freq("124.43") == 124.43
+        assert _eqapo_get_freq("31.25") == 31.25
+        assert _eqapo_get_freq("1000") == 1000.0
+
+    @pytest.mark.parametrize("fc", [
+        124.426, 1991.888, 77.888, 89.594, 4976.945,   # what the VM configs held
+        20.0, 31.25, 62.5, 99.9949, 99.995, 999.9996, 1000.0, 12345.678, 20000.0,
+    ])
+    def test_frequency_survives_equalizer_apos_parser(self, fc):
+        text = render_eqapo_config([1.0], [fc], 0.0)
+        written = re.search(r"Fc (\S+) Hz", text).group(1)
+        assert _eqapo_get_freq(written) == pytest.approx(fc, abs=0.0051)
+
+    def test_every_frequency_in_the_audible_range(self):
+        # A step that is no multiple of 0.01 Hz, so all last digits occur.
+        fcs = [20.0 + 0.6137 * i for i in range(32000)]
+        text = render_eqapo_config([0.0] * len(fcs), fcs, 0.0)
+        written = re.findall(r"Fc (\S+) Hz", text)
+        assert len(written) == len(fcs)
+        wrong = [(fc, w) for fc, w in zip(fcs, written)
+                 if abs(_eqapo_get_freq(w) - fc) > 0.0051]
+        assert not wrong, f"{len(wrong)} misread, e.g. {wrong[:3]}"
+
+
 class TestWriteEqapoConfig:
 
     def test_writes_file(self, tmp_path):

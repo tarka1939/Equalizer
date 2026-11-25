@@ -71,8 +71,14 @@ def _format_hz(hz: float) -> str:
     zeros (1000.0 -> "1000", 31.25 -> "31.25"). Equalizer APO's own examples
     use both "50 Hz" and "50.0 Hz" forms, so either is valid; this just
     keeps whole-number band centres (the common case) readable.
+
+    Never three decimals: Equalizer APO takes a point followed by exactly
+    three digits as a thousands separator, because Room EQ Wizard writes
+    8 kHz as "8.000" (BiQuadFilterFactory::getFreq). "124.426" is 124 kHz to
+    it -- past Nyquist, and unstable at 44.1 kHz: the endpoint goes silent.
+    Two decimals are within 0.005 Hz, far finer than any filter needs.
     """
-    s = f"{float(hz):.3f}"
+    s = f"{float(hz):.2f}"
     if "." in s:
         s = s.rstrip("0").rstrip(".")
     return s
