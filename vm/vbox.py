@@ -41,7 +41,13 @@ def vm_exists(name):
 
 
 def vm_state(name):
-    out = vbox("showvminfo", name, "--machinereadable", capture=True, quiet=True).stdout
+    """VMState as VBoxManage prints it, or "unknown".
+
+    check=False: while a VM's session closes, showvminfo fails for a moment
+    with VBOX_E_INVALID_OBJECT_STATE, and this is polled across exactly that
+    moment. It once ended an eq-win run in the middle of a guest reboot.
+    """
+    out = vbox("showvminfo", name, "--machinereadable", check=False, capture=True, quiet=True).stdout or ""
     for line in out.splitlines():
         if line.startswith("VMState="):
             return line.split("=", 1)[1].strip('"')
