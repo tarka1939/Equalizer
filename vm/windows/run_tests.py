@@ -103,6 +103,9 @@ def run_suite(a, suite, guest, srczip, dll, out: Path):
                     log += f"\n[run_tests] guestcontrol failed (exit {r.returncode}); the guest's state is unknown\n"
                 if not ok and (step not in MEASUREMENTS or not_restored or rig_failed):
                     gated.add(label)
+            if verdict == "FAIL":   # what the guest's screen shows, e.g. a dialog in the way
+                vbox("controlvm", a.name, "screenshotpng",
+                     str(out / f"{len(rows):02d}-{label}.png"), check=False, quiet=True)
             (out / f"{len(rows):02d}-{label}.log").write_text(log, encoding="utf-8")
             row = f"{label}\t{verdict}\t{time.time() - t0:.0f}s"
             rows.append(row)

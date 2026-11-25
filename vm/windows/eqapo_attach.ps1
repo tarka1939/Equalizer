@@ -74,7 +74,19 @@ Add-Type -Namespace EqAttach -Name Input -MemberDefinition @'
 [DllImport("user32.dll")] public static extern void mouse_event(uint flags, uint dx, uint dy, uint data, System.UIntPtr extra);
 [DllImport("user32.dll")] public static extern void keybd_event(byte vk, byte scan, uint flags, System.UIntPtr extra);
 [DllImport("user32.dll")] public static extern bool SetForegroundWindow(System.IntPtr hwnd);
-'@
+[DllImport("user32.dll")] public static extern System.IntPtr GetForegroundWindow();
+[DllImport("user32.dll")] public static extern bool SetWindowPos(System.IntPtr hwnd, System.IntPtr after, int x, int y, int cx, int cy, uint flags);
+[DllImport("user32.dll")] public static extern System.IntPtr WindowFromPoint(System.Drawing.Point p);
+[DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(System.IntPtr hwnd, out uint procId);
+'@ -ReferencedAssemblies System.Drawing
+Add-Type -AssemblyName System.Drawing
+$hwnd = [IntPtr]$win.Current.NativeWindowHandle
+function Owner-Of([IntPtr] $h) {
+    $id = [uint32]0
+    [void][EqAttach.Input]::GetWindowThreadProcessId($h, [ref]$id)
+    $p = Get-Process -Id $id -ErrorAction SilentlyContinue
+    "{0} ({1})" -f $(if ($p) { $p.ProcessName } else { 'no process' }), $id
+}
 function Click-At([double] $x, [double] $y) {
     [void][EqAttach.Input]::SetCursorPos([int]$x, [int]$y)
     Start-Sleep -Milliseconds 200
@@ -98,13 +110,24 @@ $attempts = @(
             Start-Sleep -Milliseconds 700
         } })
 )
-foreach ($a in $attempts) {
-    if (Ticked) { break }
-    [void][EqAttach.Input]::SetForegroundWindow([IntPtr]$win.Current.NativeWindowHandle)
-    & $a[1]
-    Write-Host ("{0}: row '{1}' at {2} -> {3}" -f $a[0], $row.Current.Name, $row.Current.BoundingRectangle,
-        $toggle.Current.ToggleState)
+# In one run of many none of these did anything, and the log could not say why.
+# So keep the window topmost, log what is under the cursor and what is in
+# front, and go round again after a pause before giving up.
+[void][EqAttach.Input]::SetWindowPos($hwnd, [IntPtr](-1), 0, 0, 0, 0, 0x43)  # topmost; no move, no size, show
+for ($round = 1; $round -le 4 -and -not (Ticked); $round++) {
+    if ($round -gt 1) { Start-Sleep 10 }
+    foreach ($a in $attempts) {
+        if (Ticked) { break }
+        [void][EqAttach.Input]::SetForegroundWindow($hwnd)
+        & $a[1]
+        $r = $row.Current.BoundingRectangle
+        $at = New-Object System.Drawing.Point ([int]($r.Left + $r.Width / 2)), ([int]($r.Top + $r.Height / 2))
+        Write-Host ("round {0}, {1}: row '{2}' at {3} -> {4}; under the cursor: {5}; in front: {6}" -f $round, $a[0],
+            $row.Current.Name, $r, $toggle.Current.ToggleState,
+            (Owner-Of ([EqAttach.Input]::WindowFromPoint($at))), (Owner-Of ([EqAttach.Input]::GetForegroundWindow())))
+    }
 }
+[void][EqAttach.Input]::SetWindowPos($hwnd, [IntPtr](-2), 0, 0, 0, 0, 0x43)  # not topmost: its dialogs must show
 if (-not (Ticked)) { throw 'could not tick the device' }
 
 if (-not (Click $win 'OK')) { throw 'no OK button' }
