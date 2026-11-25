@@ -87,6 +87,14 @@ The relevant portions of the endpoint configuration are protected by stronger AC
 > the APO in the catalog (F15) and `{d04e05a6…},5` set this way, `audiodg`
 > loaded `Equalizer.dll` in the VM. That says nothing yet about the OEM chain
 > on the original machine (Approach 2's second blocker).
+>
+> **And a third blocker, in the APO itself (`LIVE_TEST_PLAN.md` F17):** even
+> loaded, it never processed. audiodg creates every APO through COM
+> aggregation, and `Equalizer`'s class factory refused that
+> (`CLASS_E_NOAGGREGATION`, `0x80040110`), so the engine ran the endpoint
+> without it. Every approach in this report would have stopped there too,
+> after getting the registry right. Fixed; in the VM the APO now applies its
+> curve to within 0.014 dB (`TEST_RESULTS.md` Run 4).
 
 ## Approach 4 — Test-only INF via `InstallHinfSection` (copy + register + set endpoint)
 ### What was done

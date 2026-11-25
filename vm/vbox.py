@@ -154,11 +154,46 @@ def power_off(name, graceful_timeout=120):
     if state == "paused":          # a paused VM cannot take the ACPI button
         vbox("controlvm", name, "poweroff", check=False)
         wait_state(name, ("poweroff", "aborted"), 60)
+        reap_vm_process(name)
         return
     vbox("controlvm", name, "acpipowerbutton", check=False)
     if not wait_state(name, ("poweroff", "aborted", "saved"), graceful_timeout):
         vbox("controlvm", name, "poweroff", check=False)
         wait_state(name, ("poweroff", "aborted"), 60)
+        reap_vm_process(name)
+
+
+def vm_processes(name):
+    """PIDs of the VirtualBox processes running VM `name` (Windows hosts only)."""
+    if sys.platform != "win32":
+        return []
+    ps = ("Get-CimInstance Win32_Process -Filter \"Name='VBoxHeadless.exe' or Name='VirtualBoxVM.exe'\" | "
+          f"Where-Object {{ $_.CommandLine -match ('--comment ' + [regex]::Escape('{name}') + ' ') }} | "
+          "ForEach-Object ProcessId")
+    r = subprocess.run(["powershell", "-NoProfile", "-Command", ps], capture_output=True, text=True)
+    return [int(x) for x in r.stdout.split() if x.isdigit()]
+
+
+def reap_vm_process(name, timeout=90):
+    """After a hard power-off, wait for the VM's process to go; end it if it won't.
+
+    Powering off a hung eq-win guest left its VBoxHeadless processes alive,
+    idle and holding the guest's 4 GB for minutes, although VirtualBox already
+    reported "poweroff"; the next `startvm` then failed with "The VM session
+    was closed before any attempt to power it on". They are this VM's own
+    processes and it is off, so ending them loses nothing.
+    """
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        if not vm_processes(name):
+            return
+        time.sleep(3)
+    pids = vm_processes(name)
+    if pids:
+        print(f"  {name}: VirtualBox process(es) {pids} still running {timeout} s after power-off; ending them",
+              flush=True)
+        for pid in pids:
+            subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"], capture_output=True)
 
 
 class Ssh:

@@ -57,7 +57,14 @@ tight (0.05 dB on Linux, 0.25 dB on Windows).
   `loopback.py` discards a take whose capture stalled, and its two-take
   agreement catches the rest, so a freeze costs time rather than a wrong
   verdict. Closing other VMs (WSL included) before a run avoids it; these
-  scripts never do that for you.
+  scripts never do that for you. Under the same pressure a guest has also
+  hung for good (`LIVE_TEST_PLAN.md` F21): six minutes after a boot its
+  heartbeat stopped and neither vCPU moved again, with 3.3 GB of host RAM
+  free. Nothing recovers from that but `VBoxManage controlvm eq-win
+  poweroff`. Its `VBoxHeadless` processes then stayed behind, idle and
+  holding the guest's 4 GB, and the next `startvm` failed ("The VM session
+  was closed before any attempt to power it on"); `vbox.power_off()` now
+  ends a VM's leftover processes after a hard power-off.
 
 - **A host that sleeps suspends the VM.** During one `eq-win` run the
   development machine slept for almost five hours; the step in progress

@@ -165,11 +165,28 @@ Its first change saves every value of the key (name, kind, raw data) to
 `-Backup`; §4 puts them back from there. Keep that file.
 
 `-Variant sfx` sets only `PKEY_FX_StreamEffectClsid` (`{d04e05a6…},5`).
+That is the layout to use: in the `eq-win` VM it applies the compiled-in
+curve once, to 0.014 dB (`TEST_RESULTS.md` Run 4).
+
 This guide used to set `PKEY_FX_ModeEffectClsid` (`,6`) to the same CLSID
-too; that asks the engine for two instances of an APO that declares
-`u32MaxInstances = 1`, and would apply the curve twice if it got them
-(`-Variant sfx_mfx` reproduces it). `-Variant csfx` instead puts the CLSID
-first in the Windows 11 composite list `{d04e05a6…},13`.
+too. Don't: the engine creates two instances despite the APO's
+`u32MaxInstances = 1`, and the curve is applied **twice** (measured by
+`-Variant sfx_mfx`: it matches the doubled curve to 0.023 dB). `-Variant
+csfx` instead puts the CLSID first in the Windows 11 composite list
+`{d04e05a6…},13`; on an endpoint that still has the legacy `,5` value the
+engine ignores it, and the APO is not even loaded.
+
+`DisableProtectedAudioDG` made no difference in the VM: the unsigned APO
+loaded and processed with the value at 0 and at 1. audiodg's module list
+stayed readable both ways, though, so that guest never ran a protected
+audiodg; on a machine that does, set the value to 1 (Equalizer APO's
+installer does), as below, before restarting audio. It lets unsigned DLLs
+into audiodg and can stop DRM-protected audio from playing, so remove it
+when you are done testing (unless Equalizer APO is installed, which needs it).
+
+```powershell
+New-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Audio' -Name DisableProtectedAudioDG -PropertyType DWord -Value 1 -Force
+```
 
 ### 2.4 Restart audio engine
 Run in **elevated CMD**:
@@ -192,14 +209,33 @@ Get-Process audiodg -ErrorAction SilentlyContinue | Select Id, ProcessName
   Where-Object { $_.ModuleName -ieq 'Equalizer.dll' } |
   Select FileName
 ```
+**Loaded is not processing.** Before the fix for `LIVE_TEST_PLAN.md` F17,
+audiodg loaded `Equalizer.dll` here and then ran the endpoint without it,
+because the class factory refused COM aggregation. Measure the output (L4,
+or `CurveGen/tools/loopback.py --expect`) or read the trace below.
+
 ### 3.2 Check file-based trace (if built with tracing)
-If your build includes the file-based trace, it will write:
+A build with `EQUALIZER_ENABLE_FILE_LOG` defined (for MSBuild, set the
+environment variable `CL=/DEQUALIZER_ENABLE_FILE_LOG` before building) logs
+every activation, `QueryInterface` and APO call, with its result, to:
 - `C:\driver\eq_apo.txt`
 
-Check it:
+audiodg runs as LocalService with a write-restricted token, so it can
+neither create that file nor write to it by default. Create it first and
+grant Everyone and the write-restricted SID modify rights:
 
 ```powershell
-Get-Content "C:\driver\eq_apo.txt" -ErrorAction SilentlyContinue
+New-Item -ItemType File C:\driver\eq_apo.txt -Force | Out-Null
+icacls C:\driver\eq_apo.txt /grant '*S-1-1-0:(M)' '*S-1-5-33:(M)' '*S-1-5-19:(M)'
+```
+
+A working APO logs, in order: an aggregated `CreateInstance` for
+`IID_IUnknown`, `QueryInterface` for the APO interfaces, `Initialize`,
+`IsInputFormatSupported`, `LockForProcess` and the first `APOProcess`.
+The file is UTF-16; check it:
+
+```powershell
+Get-Content "C:\driver\eq_apo.txt" -Encoding Unicode -ErrorAction SilentlyContinue
 ```
 
 ---
