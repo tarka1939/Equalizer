@@ -479,8 +479,164 @@ for Linux, 10 GB per Windows run) and name the reason when a VM is paused.
 ### Not run
 
 L2.2–L2.4, L3, L4 and L6. L4 has a VM now (`eq-win`), not yet built for lack
-of disk space. L2.2 is unblocked on the host: Equalizer APO is attached to
+of disk space (L2 and L4 ran in it later: Run 4). L2.2 is unblocked on the host: Equalizer APO is attached to
 the DC04U again.
+
+---
+
+## Run 4 — 2026-11-12 to 2026-11-27, test VM: L2.2–L2.4 and L4 in `eq-win`
+
+**Procedure:** [`LIVE_TEST_PLAN.md`](LIVE_TEST_PLAN.md) L2.2–L2.4 and L4, run by
+[`vm/windows/run_tests.py`](vm/windows/run_tests.py) in a disposable VirtualBox
+VM restored from a clean snapshot every time ([`vm/README.md`](vm/README.md)).
+**Commits:** L2: `bf20ada` (`D:/VMs/results/windows-20261127-154038/`). L4: `50be99b`
+(`D:/VMs/results/windows-20261113-045157/`); no APO source has changed since.
+**Outcome:** **every L2 and L4 check passes in the VM**, all at 0.000 dB
+(L2.2, L2.3) or within 0.014 dB (L4), but only after five product defects
+found here were fixed (F12, F15, F16, F17, F20). Two findings change what
+earlier runs and documents claimed. The in-repo APO had never processed audio
+anywhere (F15–F17). Every parametric or per-channel config CurveGen had ever
+exported made Equalizer APO's output digital silence (F20). On the host, L2.2
+and L4 were not run.
+
+### Environment
+
+| Component | Version |
+|---|---|
+| Host | as Run 3; `Equalizer.dll` built there, MSVC 14.51, Release x64 |
+| Guest | Windows 11 Pro 26H2, build 26300.9457, unactivated, 2 vCPU, 4 GB |
+| Audio | VirtualBox HDA on the null host driver: one active endpoint, stereo, 44.1 kHz, inbox driver and SFX/MFX APOs |
+| Software | Equalizer APO 1.4.2, Python 3.12.10 |
+
+Every figure below is the audio engine's own WASAPI loopback, taken after the
+APOs: digital end to end, no transducer, no microphone. The bar is 0.25 dB
+from 20 Hz to 20 kHz on both channels. The bypass baseline measured 0.000 dB
+in every run counted here.
+
+### L4: the in-repo `Equalizer.dll` in `audiodg.exe`, no Equalizer APO involved
+
+Each registry layout is applied with `vm/windows/set_fx.ps1`, the audio engine
+restarted, and the loopback compared with three expectations: unprocessed, the
+compiled-in curve once, the curve twice.
+
+| Layout | Registry | audiodg loads the DLL | Result | Max \|error\| |
+|---|---|---|---|---|
+| `sfx` | our CLSID in `{d04e05a6…},5` | yes | ✅ curve applied **once** | 0.014 dB |
+| `csfx` | our CLSID in the composite list `,13` | **no** | flat, unprocessed | 0.000 dB from bypass |
+| `sfx_mfx` | `,5` and `,6` (what `LOCAL_TEST_GUIDE.md` §2.3 used to say) | yes | curve applied **twice** | 0.023 dB from 2× |
+| `sfx`, `DisableProtectedAudioDG` = 0 | `,5` | yes | ✅ once | 0.014 dB |
+| `sfx`, `DisableProtectedAudioDG` = 1 | `,5` | yes | ✅ once | 0.014 dB |
+
+These two runs are the first time the project's own APO has been measured
+processing live audio. The earlier one, at `40cead1`
+(`windows-20261112-201108`), agrees to the last digit, except that
+`sfx_dpadg1` was cut short there by F19.
+
+Three answers that were open:
+
+- **Which key Windows 11 honours:** the legacy `,5`. Writing only the composite
+  list `,13` does nothing on this endpoint (the DLL is not even loaded).
+- **`u32MaxInstances = 1` is not enforced across slots.** Asked for the APO in
+  both `,5` and `,6`, the engine created two and applied the curve twice: up to
+  +12.3 dB instead of +6.1. `LOCAL_TEST_GUIDE.md` no longer sets both.
+- **`DisableProtectedAudioDG` made no difference here**: the unsigned DLL loaded
+  and processed with the value at 0 and at 1. That holds for this guest, where
+  audiodg was not running protected either way. It does not show that the
+  setting is unnecessary on a machine where audiodg is protected, so the old
+  failures on the host stay unexplained by this.
+
+Before the fixes: at `9a864f4` (F15 and F16 fixed, F17 not) audiodg loaded the
+DLL and ran without it. `sfx` came back bit-exact unprocessed, and under
+`sfx_mfx` every stream failed with `0x80040110`.
+
+### L2: Equalizer APO applying CurveGen output
+
+`eq-win` attaches Equalizer APO 1.4.2 through its own Device Selector (driven
+by UI Automation, so the registry ends up as Equalizer APO writes it),
+reboots, then points `config.txt` at each config in turn.
+
+| Step | Config | Before F20 (`50be99b`) | At `bf20ada` |
+|---|---|---|---|
+| CurveGen pytest in the guest | — | 204 passed | ✅ 221 passed |
+| L2.2 synthetic 10-band curve | `synthetic_config.txt` | ✅ 0.000 dB | ✅ 0.000 dB |
+| L2.3 parametric | `param.txt` | ❌ silence, −300 dBFS | ✅ 0.000 dB |
+| L2.3 per-channel, `--match-channels` | `perch.txt` | ❌ silence | ✅ 0.000 dB, L and R each to their own curve |
+| L2.3 negative control: no trailing `Channel: all` | `leak.txt` | ❌ silence | ✅ 0.000 dB: the extra filter lands on R only, as modelled |
+| L2.4 synthetic curve at full scale | `synthetic_config.txt`, `--amp 1.0` | ✅ 0.135 dB, peak −0.1 dBFS | ✅ 0.135 dB, peak −0.1 dBFS |
+
+0.000 dB is not rounding luck: on this endpoint the loopback is bit-exact
+apart from the filters, so the measured response *is* CurveGen's model of the
+config, to three decimals.
+
+L2.2 also answers the plan's F5 question: this Equalizer APO attaches
+through the legacy `PKEY_FX_*` keys, and the engine honours them on a
+Windows 11 26H2 endpoint. L4 says the same for the in-repo APO.
+
+**F20, confirmed in the engine.** With Equalizer APO's trace switched on, a
+probe measured the `param.txt` filters one at a time (results and configs in
+`windows-20261127-154038/probe/`). Equalizer APO's own log reads
+`Fc 124.426 Hz` as **124426 Hz** and `Fc 1991.888 Hz` as **1.99189e+06 Hz**.
+Each config containing the first came out silent (−300 dBFS): a filter past
+Nyquist, unstable at 44.1 kHz. The second alone was stable and audible in
+the wrong place: +5.90 dB at 7388 Hz, its alias, and +0.42 dB at the
+1992 Hz it was meant for. Written with two decimals, both filters land
+where written (`124.43 Hz`, −7.87 dB at 124 Hz; `1991.89 Hz`, +5.90 dB at
+1992 Hz). The fix is in `eqapo_export._format_hz` (`c6b0a8b`).
+
+**L2.4 cannot fail on its peak criterion (F22).** The same probe played the
+synthetic curve at full scale with its preamp removed: +4.84 dB of boost at
+2 kHz, which an unlimited float path would show at about +4.8 dBFS. The
+loopback peaked at −0.1 dBFS, the same as with the preamp and with a flat
+config. Windows' output limiter holds it there, so a missing preamp shows
+only as the limiter's gain reduction in the response. The plan now judges
+L2.4 on the response bar alone. The 0.135 dB that remains with the preamp in
+place is at 2 kHz, where the curve peaks, and the measurement sits *below*
+the model there (−0.12 dB against +0.01 dB). That is the limiter trimming a
+peak the auto-preamp leaves at +0.011 dB of net gain at 44.1 kHz: CurveGen
+sizes the preamp for the WAV's 48 kHz and rounds it to two decimals.
+
+### Defects found and fixed
+
+Product:
+
+- **F12:** `eq-curvegen` printed box-drawing characters and died under a
+  cp1252 stdout, which is what the GUI's pipe gives it on Windows. Every curve
+  the GUI asked for failed on such a machine (`9e314ea`).
+- **F15:** `DllRegisterServer` wrote the APO's catalog entry to a key Windows
+  neither creates nor reads, and wrote 5 of the 12 values an entry carries,
+  while `regsvr32` reported success (`6ee6cc0`).
+- **F16:** an endpoint's `FxProperties` key denies writes even to SYSTEM, so
+  no documented way to point an endpoint at the APO worked.
+  `vm/windows/set_fx.ps1` writes it under backup/restore privileges and saves
+  every value first (`82ba4ee`).
+- **F17:** audiodg creates every APO *aggregated*; ours refused aggregation
+  (`CLASS_E_NOAGGREGATION`, pinned by a unit test as correct), so audiodg
+  loaded the DLL and ran without it (`ce95c1a`).
+- **F20:** three-decimal `Fc` values, misread by Equalizer APO as thousands
+  (`c6b0a8b`).
+
+Test rig and environment (none of them a product defect, all handled in the
+scripts): F13 (WASAPI underruns and padding in `soundcard`), F14 (host-side
+VM freezes under memory pressure), F18 (the host slept 4 h 55 min mid-run),
+F19 (`python.exe` dying with `0xC000070A` mid-take; retaken), F21 (a guest
+hung for good, leaving `VBoxHeadless` behind), F22 (the L2.4 criterion). In
+this round also: `showvminfo` fails for a moment while a VM's session closes,
+which ended one run (`9d668a5`). Equalizer APO's Device Selector once ignored
+every click; the script now retries and logs what has the input (`adff175`).
+The run scripts now refuse to start the VM on a host short of memory
+(`bf20ada`). Six runs were lost: a guest hang and its leftover processes
+(F21), the `showvminfo` failure, the ignored clicks, and two host restarts on
+2026-11-27. Each run's folder has an `ABORTED.txt` saying why.
+
+### Not run
+
+- **L2.2 and L4 on the host.** L2.2 would replace the user's Equalizer APO
+  `config.txt` for the session. L4 registers an unsigned DLL into the
+  machine's audio engine. Both wait for the user's go-ahead.
+- **L3** (acoustic, needs the user at the speakers) and **L6** (GUI on the
+  Windows desktop).
+- The in-repo APO at sample rates other than 44.1 kHz, and on more than one
+  endpoint: the VM has one.
 
 ---
 

@@ -96,17 +96,17 @@ re-run, so it is not yet shown that the APO runs there.
 
 ## 2. Phases
 
-| Phase | Proves | Runs as | Status (2026-11-11) |
+| Phase | Proves | Runs as | Status (2026-11-27) |
 |---|---|---|---|
 | L0 | Inventory: what is actually installed and active | agent | ✅ done |
 | L1 | Offline gate — `TEST_PLAN.md` phases 0–2 | agent | ✅ pass |
 | L2.1 | Loopback harness is transparent on the DUT | agent | ✅ pass, 0.000 dB |
 | L2.1b | Characterise the default (Realtek) output | agent | ✅ done — F6 |
-| L2.2 | Equalizer APO applies a CurveGen curve exactly | you → agent | ⏳ unblocked — F3 resolved on the host (§1 re-read); not re-run yet |
-| L2.3 | Parametric and per-channel configs, in the live engine | agent | ⛔ after L2.2 |
-| L2.4 | Auto-preamp prevents clipping in the live engine | agent + you | ⛔ after L2.2 |
+| L2.2 | Equalizer APO applies a CurveGen curve exactly | you → agent | ✅ pass in the `eq-win` VM, 0.000 dB (`TEST_RESULTS.md` Run 4); on the host: not run |
+| L2.3 | Parametric and per-channel configs, in the live engine | agent | ✅ pass in `eq-win`, 0.000 dB each — after fixing F20 (silence before) |
+| L2.4 | Auto-preamp prevents clipping in the live engine | agent + you | ✅ pass in `eq-win`, 0.135 dB at full scale — peak criterion replaced (F22) |
 | L3 | Acoustic loop with the current solvers | you + agent | ⛔ after L2.2 (F1, F2, F4 fixed) |
-| L4 | **In-repo `Equalizer.dll` processes live audio** | agent, in the `eq-win` VM | ⏳ VM scripted, not built — needs ~45 GB free on D: (`vm/README.md`) |
+| L4 | **In-repo `Equalizer.dll` processes live audio** | agent, in the `eq-win` VM | ✅ pass in `eq-win` with the legacy `,5` key, 0.014 dB — after fixing F15–F17 (Run 4); composite key alone not loaded; on the host: not run |
 | L5 | Linux daemon: first compile, then a live PipeWire graph | agent, in the `eq-linux` VM | ✅ pass — after fixing F8–F10 (`TEST_RESULTS.md` Run 3) |
 | L6 | GUI smoke on Windows | agent | ⏳ |
 
@@ -263,9 +263,13 @@ above 0 dBFS:
 ..\..\.venv\Scripts\python.exe loopback.py --device DC04U --expect synthetic_config.txt --amp 1.0
 ```
 
-**Pass:** response still ≤ 0.25 dB and `loopback peak` ≤ 0.0 dBFS. The engine
-is float, so a missing preamp shows as a peak above 0, not as audible clipping
-on the loopback — this is the cleanest place to see it.
+**Pass:** response still ≤ 0.25 dB. The peak criterion this section used to
+give (`loopback peak` ≤ 0.0 dBFS, on the theory that a float engine shows a
+missing preamp as a peak above 0) **cannot fail** on Windows 11 (F22): the
+engine's output limiter holds the loopback at −0.1 dBFS even with the preamp
+removed and +4.84 dB of boost. A missing preamp shows instead as the limiter
+reshaping the response, so the response bar is the test; the peak is
+recorded, not judged.
 
 ### L3 — Acoustic loop on the live system [you + agent]
 
@@ -416,5 +420,6 @@ change or listed as an open blocker above.
 | F17 | **audiodg loaded the in-repo APO and then ran without it.** With F15 and F16 fixed, the `eq-win` VM's L4 showed `Equalizer.dll` in audiodg and the loopback bit-exact unprocessed (`sfx`: 0.000 dB from bypass, 6.14 dB from the curve); with the APO in the stream *and* mode slots (`sfx_mfx`) every stream failed with `0x80040110`. A diagnostic build that logs every COM call showed the engine creating the APO *aggregated* (`CreateInstance(pUnkOuter, IID_IUnknown)`) and the class factory refusing with `CLASS_E_NOAGGREGATION` (`0x80040110`): `Equalizer` was a WRL `RuntimeClass`, which cannot be aggregated, and a unit test pinned the refusal as correct. | The in-repo APO has never processed audio on any machine: every install attempt (`REPORT_APO_INSTALL_ATTEMPTS.md`) would have hit this after F15 and F16. | **Fixed** — `Equalizer` implements `IUnknown` itself and supports aggregation, and answers `IAudioSystemEffects`; `APOProcess()` sets the output's buffer flags and handles silent input (`ARCHITECTURE.md` §7.7). The diagnostic build then logs audiodg's whole sequence through `LockForProcess` and `APOProcess`. Measured result: `TEST_RESULTS.md` Run 4 |
 | F18 | Environment: the host went to sleep for 4 h 55 min in the middle of an `eq-win` run (`VBox.log`: `Pausing VM execution, reason 'HostSuspend'` ... `HostResume`). The step in progress, L4 `sfx_dpadg0`, died after 17,783 s with a guestcontrol `VERR_TIMEOUT` before it could undo its changes, and `run_tests.py` went on to the next variant with `DisableProtectedAudioDG` still forced to 0. | One variant voided; the next one measured a VM that was not in the state it reported. | **Fixed in the rig** — the VM scripts ask Windows not to idle-sleep the host while they run (`vbox.keep_host_awake()`, the request a media player makes; no setting changes), and `run_tests.py` treats a guestcontrol failure like a step that could not restore: it skips the rest of the suite |
 | F19 | Test rig, not the APO: in the `eq-win` VM, `python.exe` running `loopback.py` died with `0xC000070A` in `ntdll.dll` in 2 takes of 15 in one L4 run (Application Error 1000, same fault offset both times). Its stdout went to a pipe, block-buffered, so the take printed nothing at all, and the step counted that expectation as "did not match": `sfx_dpadg1` reported `matched=none` although its other two takes show the curve applied once. | A verdict that names no match when the APO did match. | **Fixed in the rig** — `guest_tests.ps1` runs `loopback.py` unbuffered and retakes when Python dies (any exit other than 0/1/2), up to three tries; after that the expectation is reported untested, not failed. Root cause in Python/soundcard not investigated |
-| F20 | **Every parametric config CurveGen exported was misread by Equalizer APO.** `eqapo_export._format_hz` wrote frequencies with three decimals, and Equalizer APO takes a point followed by exactly three digits as a thousands separator (`BiQuadFilterFactory::getFreq`, for Room EQ Wizard; its own `demo.txt` writes 8 kHz as `Fc 8.000 Hz`). `Fc 124.426 Hz` became 124,426 Hz: past Nyquist and unstable at 44.1 kHz. | In `eq-win`, L2.3's `param`, `perch` and `leak` configs all came out as digital silence (−300 dBFS; `param` in two runs, and each again after an audio-engine restart), while L2.2's round-frequency 10-band config measured 0.000 dB. About 90% of solver-chosen frequencies end in a non-zero third decimal. A misread filter that happens to be *stable* is worse: a wrong filter at an alias frequency, and no error. | **Fixed** — two decimals. `test_eqapo_export.py` reads every exported frequency back through a port of Equalizer APO's parser (28,799 of 32,000 frequencies failed before); `loopback.py` refuses a three-decimal `Fc` and marks a silent loopback. L2.3 re-measured: PENDING |
+| F20 | **Every parametric config CurveGen exported was misread by Equalizer APO.** `eqapo_export._format_hz` wrote frequencies with three decimals, and Equalizer APO takes a point followed by exactly three digits as a thousands separator (`BiQuadFilterFactory::getFreq`, for Room EQ Wizard; its own `demo.txt` writes 8 kHz as `Fc 8.000 Hz`). `Fc 124.426 Hz` became 124,426 Hz: past Nyquist and unstable at 44.1 kHz. | In `eq-win`, L2.3's `param`, `perch` and `leak` configs all came out as digital silence (−300 dBFS; `param` in two runs, and each again after an audio-engine restart), while L2.2's round-frequency 10-band config measured 0.000 dB. About 90% of solver-chosen frequencies end in a non-zero third decimal. A misread filter that happens to be *stable* is worse: a wrong filter at an alias frequency, and no error. | **Fixed** — two decimals. `test_eqapo_export.py` reads every exported frequency back through a port of Equalizer APO's parser (28,799 of 32,000 frequencies failed before); `loopback.py` refuses a three-decimal `Fc` and marks a silent loopback. **Confirmed in the engine** (`eq-win`, `windows-20261127-154038`): Equalizer APO's own trace logged `Fc 124.426 Hz` as 124426 Hz and `1991.888` as 1.99189e+06 Hz; a config with only the stable misread filter put its +5.90 dB at 7388 Hz instead of 1992 Hz; with two decimals both land where written. `param`, `perch` and `leak` re-measured at `bf20ada`: 0.000 dB each |
 | F21 | Environment: an `eq-win` guest hung for good six minutes after booting (heartbeat flatlined, both vCPUs at fixed addresses), with 3.3 GB of host RAM and 4.3 GB of commit free. After a hard power-off its `VBoxHeadless` processes stayed behind holding 4 GB, and the next `startvm` failed. | Two runs lost. Likely the same cause as F14, not proven. | **Mitigated** — `vbox.power_off()` ends a VM's leftover processes after a hard power-off, and `run_tests.py` refuses to start the VM with less than 6.5 GB of RAM or of commit free |
+| F22 | Test criterion, not the product: L2.4 judged a missing preamp by `loopback peak` > 0 dBFS, reasoning that the engine is float. In `eq-win` the synthetic curve at full scale **with its preamp removed** (+4.84 dB at 2 kHz) still peaked at −0.1 dBFS, exactly as with the preamp and as a flat config; only the response changed (the limiter's gain reduction). | L2.4 could not fail on its stated criterion; it passed on the response bar alone. | **Fixed in the plan** — L2.4 passes on the response bar, the peak is recorded only |
