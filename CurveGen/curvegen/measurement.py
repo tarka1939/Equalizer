@@ -209,6 +209,68 @@ def smooth_octave(freqs: np.ndarray, magnitude_db: np.ndarray,
     return freqs_in, smoothed
 
 
+# ── Microphone calibration ────────────────────────────────────────────────────
+
+def load_calibration(path: str) -> Tuple[np.ndarray, np.ndarray]:
+    """Read a measurement-microphone calibration file.
+
+    The common format shipped with measurement mics (miniDSP UMIK, Dayton
+    iMM/EMM, REW's own export, ``.txt`` / ``.frd`` / ``.cal``): one point per
+    line, ``frequency_hz  deviation_db  [phase_deg]``, separated by spaces,
+    tabs, commas or semicolons. Any line that does not start with two numbers
+    is skipped -- that covers ``*`` / ``#`` comments and the quoted
+    ``"Sens Factor =..."`` header a UMIK file starts with. A comma is only a
+    separator here, never a decimal mark: ``1000,0.5`` is 1 kHz at +0.5 dB.
+
+    The deviation is the *microphone's* response: what it adds to the truth.
+    :func:`apply_calibration` subtracts it. The sensitivity factor in a header
+    is not used -- every comparison this project makes is relative (referenced
+    to 1 kHz), so absolute SPL never matters.
+
+    Returns (freqs_hz, deviation_db), sorted by frequency, duplicates dropped.
+    Raises ValueError when fewer than two usable points are found, so a wrong
+    file (a WAV, a config) fails loudly instead of calibrating with nothing.
+    """
+    freqs, devs = [], []
+    with open(path, encoding="utf-8", errors="replace") as f:
+        for raw in f:
+            fields = raw.replace(",", " ").replace(";", " ").replace("\t", " ").split()
+            if len(fields) < 2:
+                continue
+            try:
+                hz, db = float(fields[0]), float(fields[1])
+            except ValueError:
+                continue
+            if not (np.isfinite(hz) and np.isfinite(db)) or hz <= 0:
+                continue
+            freqs.append(hz)
+            devs.append(db)
+    if len(freqs) < 2:
+        raise ValueError(f"{path}: no calibration data found (expected lines of "
+                         "'frequency_hz deviation_db')")
+    hz = np.asarray(freqs, dtype=float)
+    db = np.asarray(devs, dtype=float)
+    hz, first = np.unique(hz, return_index=True)    # sorts, keeps the first of duplicates
+    return hz, db[first]
+
+
+def apply_calibration(freqs: np.ndarray, magnitude_db: np.ndarray,
+                      calibration: Tuple[np.ndarray, np.ndarray]) -> np.ndarray:
+    """Remove a microphone's own response from a measured magnitude.
+
+    Interpolated on a log-frequency axis; outside the calibrated range the
+    nearest end value is held (``np.interp``'s behaviour), which is the usual
+    convention and keeps a short file from inventing a slope. Bins at or below
+    0 Hz pass through unchanged.
+    """
+    cal_hz, cal_db = calibration
+    freqs = np.asarray(freqs, dtype=float)
+    out = np.array(magnitude_db, dtype=float, copy=True)
+    pos = freqs > 0
+    out[pos] -= np.interp(np.log10(freqs[pos]), np.log10(cal_hz), cal_db)
+    return out
+
+
 # ── Helpers ───────────────────────────────────────────────────────────────────
 
 def _norm_audio(data: np.ndarray) -> np.ndarray:

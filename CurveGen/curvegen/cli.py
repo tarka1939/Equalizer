@@ -50,6 +50,13 @@ def _load(args: argparse.Namespace, path: str, channel: int):
         freqs, mag_db, sr = measurement.load_wav(path, channel)
 
     print(f"[curvegen] Sample rate: {sr} Hz, {len(freqs)} frequency bins")
+    cal_path = getattr(args, "mic_cal", None)
+    if cal_path:
+        # Before smoothing, so the calibration is smoothed exactly like the
+        # measurement it corrects.
+        mag_db = measurement.apply_calibration(
+            freqs, mag_db, measurement.load_calibration(cal_path))
+        print(f"[curvegen] Microphone calibration applied: {cal_path}")
     freqs, mag_db = measurement.smooth_octave(freqs, mag_db, fraction=1 / 3)
     return freqs, mag_db, sr
 
@@ -441,7 +448,7 @@ def cmd_send(args: argparse.Namespace) -> int:
 
 # ── Entry point ───────────────────────────────────────────────────────────────
 
-def main() -> None:
+def main(argv: "list[str] | None" = None) -> None:
     # Output must never kill a run. On Windows a redirected stdout (the GUI's
     # pipe, a file, a scheduled task) is encoded in the ANSI code page --
     # cp1252 on an English install -- and the box-drawing rules this CLI used
@@ -475,6 +482,9 @@ def main() -> None:
                              "band gains and the auto-preamp headroom, so it must "
                              "match what actually gets applied (default: 1.0)")
     p_meas.add_argument("--name",     default="", help="Preset name (default: input filename)")
+    p_meas.add_argument("--mic-cal",  default=None, metavar="FILE",
+                        help="Microphone calibration file ('Hz dB' lines: .txt/.frd/.cal). "
+                             "Its deviation is subtracted from the measurement before solving.")
 
     # eqapo
     p_eqapo = sub.add_parser(
@@ -537,6 +547,9 @@ def main() -> None:
                                f"{parametric.DEFAULT_FREQ_RANGE[0]:g} "
                                f"{parametric.DEFAULT_FREQ_RANGE[1]:g}). Also clamped to the "
                                f"measured range and to Nyquist.")
+    p_eqapo.add_argument("--mic-cal", default=None, metavar="FILE",
+                          help="Microphone calibration file ('Hz dB' lines: .txt/.frd/.cal). "
+                               "Its deviation is subtracted from every measurement before solving.")
 
     # visualize
     p_vis = sub.add_parser(
@@ -573,7 +586,7 @@ def main() -> None:
     p_send = sub.add_parser("send", help="Send a preset JSON to the running daemon")
     p_send.add_argument("--preset", required=True, help="Preset JSON file")
 
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
 
     handlers = {
         "measure":   cmd_measure,
