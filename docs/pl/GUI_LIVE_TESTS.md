@@ -85,7 +85,7 @@ kontrola negatywna i **ma nie przejść**.
 
 ## Zakładka EQ
 
-Zakładka EQ ma trzy warstwy sumowane w jedną konfigurację Equalizer APO.
+Zakładka EQ ma cztery warstwy sumowane w jedną konfigurację Equalizer APO.
 Niczego nie odtwarza.
 
 - **Warstwa 1: Auto-EQ.**
@@ -99,6 +99,16 @@ Niczego nie odtwarza.
 - **Warstwa 3: Parametryczny EQ użytkownika.**
   - Wiersze filtrów PK, LSC lub HSC z Fc, Q i wzmocnieniem.
   - **Add filter** i **Remove** zmieniają listę.
+- **Warstwa 4: Krzywa.**
+  - Punkty częstotliwość / wzmocnienie; między nimi odcinki proste na osi
+    log-częstotliwości, poza końcami wartość trzymana. ±30 dB.
+  - **Add point** i **Remove** edytują tu do 64 punktów.
+    **Import 'Hz dB' file...** zastępuje krzywą plikiem tekstowym w stylu
+    REW (czyta go CurveGen; dłuższe pliki są przerzedzane do 2000 punktów i
+    pokazywane tylko jako liczba). **Clear** opróżnia warstwę.
+  - Equalizer APO dostaje ją jako linię `GraphicEQ`; eq-daemon jako
+    minimalnofazowy FIR z 4096 współczynnikami, zaprojektowany dla
+    częstotliwości próbkowania projektu.
 - **Preamp.** Auto (minus największe podbicie sumy) albo stała wartość.
 
 Po każdej edycji GUI zapisuje projekt i ok. 0,5 s później uruchamia
@@ -111,8 +121,11 @@ potem tę konfigurację.
 **Apply to eq-daemon** wysyła ten sam łańcuch warstw do własnego demona
 projektu, jako listę filtrów. Renderuje do numerowanego folderu przebiegu
 `eq-daemon` z presetem w wersji 2 (`engine.json`), prosi o potwierdzenie,
-potem wysyła `set_preamp` i `set_filters` i odczytuje `get_state`, żeby
-sprawdzić, że demon je przyjął. Niczego w Equalizer APO nie dotyka. Demon nie
+potem wysyła `set_preamp`, `set_filters` i `set_fir` (warstwa krzywej) albo
+`clear_fir`, i odczytuje `get_state`, żeby sprawdzić, że demon je przyjął.
+Jeśli jest krzywa, najpierw sprawdza częstotliwość próbkowania demona. Gdy
+różni się od częstotliwości projektu, niczego nie wysyła i o tym informuje,
+bo FIR byłby tam błędny. Niczego w Equalizer APO nie dotyka. Demon nie
 ma jeszcze IPC na Windows, więc tam przycisk tylko o tym informuje.
 
 Pliki projektu:

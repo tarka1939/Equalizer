@@ -266,7 +266,7 @@ niezrównoważenie często wynika z położenia mikrofonu, a nie z głośników.
 
 ### 7.4 Warstwy EQ
 
-Projekt EQ (plik JSON, `curvegen/layers.py`) to trzy warstwy, zsumowane i
+Projekt EQ (plik JSON, `curvegen/layers.py`) to cztery warstwy, zsumowane i
 zapisane jako jedna konfiguracja Equalizer APO:
 
 | Warstwa | Filtry |
@@ -274,6 +274,7 @@ zapisane jako jedna konfiguracja Equalizer APO:
 | `auto` | parametryczny auto-EQ z pomiaru, każdy filtr można włączyć lub wyłączyć |
 | `graphic` | korektor graficzny ISO z 10, 15 albo **31** (domyślnie) pasmami, każde ±12 dB |
 | `user` | własne filtry użytkownika: `PK` (szczytowy), `LSC` (półka dolna) i `HSC` (półka górna) |
+| `curve` | dowolna krzywa jako punkty częstotliwość / wzmocnienie, wpisane albo zaimportowane z pliku `Hz dB` w stylu REW; dla Equalizer APO linia `GraphicEQ`, dla demona minimalnofazowy FIR (`set_fir`) |
 
 Preamp domyślnie jest `auto`: ustawiany na minus największe podbicie
 połączonej krzywej, więc wynik nie może przesterować.

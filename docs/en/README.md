@@ -145,17 +145,21 @@ eq-curvegen send --preset engine.json        # set_preamp + set_filters
 ### Layered EQ: auto-EQ + ISO graphic EQ + your own filters
 
 For tuning by ear on top of the correction, CurveGen keeps an **EQ project**
-(JSON, `curvegen/layers.py`) with three layers, combined into one Equalizer
+(JSON, `curvegen/layers.py`) with four layers, combined into one Equalizer
 APO config with a single auto preamp:
 
 1. **Auto-EQ** — the best-fit correction above, fitted to a measurement.
 2. **Graphic EQ** — ISO bands, selectable 10 (1/1-octave), 15 (2/3-octave) or
    31 (1/3-octave, the default), ±12 dB each.
 3. **User parametric EQ** — your own `PK`, `LSC` and `HSC` filters.
+4. **Curve** — any shape, as frequency / gain points (a REW-style `Hz dB`
+   file, or typed in the GUI). Equalizer APO gets it as a `GraphicEQ` line,
+   this project's daemon as a minimum-phase FIR.
 
 ```bash
 eq-curvegen autoeq --ir room_L.wav --mic-cal umik.txt --project eq.json --eqapo eq.txt --json plot.json
 eq-curvegen layers --project eq.json --bands 15 --eqapo eq.txt     # after editing eq.json
+eq-curvegen layers --project eq.json --curve my_curve.txt --eqapo eq.txt --preset engine.json
 ```
 
 Re-running `autoeq` on an existing project replaces only the auto layer; your

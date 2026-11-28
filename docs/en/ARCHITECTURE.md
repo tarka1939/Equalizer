@@ -874,14 +874,15 @@ may be `None` for formats that don't carry one.
 
 ### 6.3 Layered EQ project (`curvegen/layers.py`, `eq-curvegen autoeq` / `layers`)
 
-What the user tunes is not one curve but three layers, summed (cascaded
-biquads add in dB) and written as one Equalizer APO config:
+What the user tunes is not one curve but four layers, summed (cascaded
+filters add in dB) and written as one Equalizer APO config:
 
 | Layer | Filters | Comes from |
 |---|---|---|
 | `auto` | `PK`, free Fc/Q/gain | `parametric.compute_parametric_correction` on a measurement (`autoeq`); per-filter on/off |
 | `graphic` | `PK` at ISO 266 nominal centres, constant Q for the bandwidth | 10 (1/1-oct, Q 1.414), 15 (2/3-oct, Q 2.145) or 31 (1/3-oct, Q 4.318, default) sliders, +/-12 dB; 0 dB bands and bands >= 0.45 fs are not written |
 | `user` | `PK`, `LSC`, `HSC` (RBJ cookbook, with Q) | the user |
+| `curve` | none: frequency / gain points (`curvegen/fir.py`), straight lines in log-frequency, ends held | typed in, or a REW-style `Hz dB` file (`layers --curve FILE`); +/-30 dB, at most 2000 points |
 
 The preamp is `"auto"` -- minus the largest boost of the *sum* over
 10 Hz-20 kHz, so the combined chain cannot clip -- or a fixed value. Shelves
@@ -909,6 +910,26 @@ layer kept with `enabled: false`, 0 dB graphic bands left out), at most 128;
 the GUI's **Apply to eq-daemon** send it with `set_filters`. The live graph
 test checks the daemon delivers what the project draws (`LIVE_TEST_PLAN.md`
 L5.4j).
+
+The curve layer is not a filter list, so it takes a different road to each
+host. Equalizer APO gets one `GraphicEQ: f g; f g; ...` line (frequencies
+through `_format_hz`, so never three decimals). As far as we know from its
+source, Equalizer APO interpolates those points the way `fir.curve_db` does
+(linear in log-frequency, ends held), but that has not been measured in the
+`eq-win` VM yet; `loopback.parse_eqapo` models the line that way, so an L2
+run would show any difference. The daemon gets the curve as FIR taps
+(`engine_fir`): minimum phase (real cepstrum on a 16x oversampled FFT grid,
+folded to its causal part, truncated to 4096 taps with a raised-cosine
+fade), so it adds almost no delay. The taps come within 0.2 dB of the curve
+from 30 Hz up at 44.1 and 48 kHz, and within 0.43 dB at 96 kHz, where 4096
+taps last half as long. They go into the version-2 preset as
+`"fir": {"sample_rate", "taps"}`, and `send` / **Apply to eq-daemon**
+install them with `set_fir` (or `clear_fir` when the curve is empty or off,
+so the preset defines the whole chain). Taps are right for one rate only,
+so both refuse a daemon whose `get_state` reports another rate. A later
+graph rate change is not caught: the backend replays the same taps after
+its re-`Prepare()`, and the curve's frequencies then scale by new/old rate
+until the preset is made and sent again (L5.4k).
 
 ## 7. Known issues and discrepancies
 

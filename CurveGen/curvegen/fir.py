@@ -26,9 +26,12 @@ What a finite FIR cannot do: follow detail narrower than about
 only in the low bass. ``fir_response_db`` gives the delivered response so
 that can be checked rather than assumed.
 
-The taps are designed for one sample rate. The daemon drops its FIR when
-the graph changes rate (EqPipeline::Prepare resets it), so a preset carries
-the rate it was designed for and ``eq-curvegen send`` refuses a mismatch.
+The taps are designed for one sample rate, so a preset carries that rate
+and ``eq-curvegen send`` refuses a daemon running at another. Taps do not
+know their rate: when the PipeWire graph changes rate later, the backend
+replays the same taps after its re-Prepare (EqPipeline::Prepare drops
+them), and the curve's frequencies then scale by new/old rate (+8.8% for
+44.1 -> 48 kHz) until the preset is designed and sent again.
 """
 from __future__ import annotations
 

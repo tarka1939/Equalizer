@@ -97,6 +97,15 @@ milisekund, a nie w najbliższym callbacku.
 nieskończone tablice są odrzucane z błędem. Po ustawieniu stopień FIR staje
 się aktywny: kolejność wykonania FIR/IIR opisuje `DSP::EqPipeline` w
 `ARCHITECTURE.md` §2.4 (najpierw FIR, potem IIR, gdy skonfigurowane są oba).
+
+Współczynniki nie niosą częstotliwości próbkowania. Warstwa krzywej projektu
+EQ trafia tu jako współczynniki zaprojektowane dla jednej częstotliwości
+(`"fir"` w presecie w wersji 2, przez `eq-curvegen send` albo GUI) i oba
+nadawcy najpierw sprawdzają `sample_rate` w `get_state`. Jeśli graf zmieni
+potem częstotliwość, demon dalej wykonuje te same współczynniki (backend
+odtwarza je po ponownym przygotowaniu), więc ich odpowiedź przesuwa się w
+częstotliwości o stosunek obu częstotliwości, dopóki nie zostaną wysłane od
+nowa.
 ```json
 { "cmd": "set_fir", "taps": [0.5, 0.3, -0.1] }
 ```

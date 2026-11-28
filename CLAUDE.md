@@ -50,7 +50,8 @@ Equalizer/
 │       ├── measurement.py  # WAV loading, PSD, smoothing
 │       ├── excitation.py   # MLS + two-channel pink/white noise (H1) -> IR; method comparison
 │       ├── flatten.py      # Graphic solver: gains on a fixed 10-band grid
-│       ├── layers.py       # EQ project: auto-EQ + ISO graphic (10/15/31) + user PK/LSC/HSC -> one APO config
+│       ├── layers.py       # EQ project: auto-EQ + ISO graphic (10/15/31) + user PK/LSC/HSC + curve points -> one APO config
+│       ├── fir.py          # The curve layer: log-f interpolation (= GraphicEQ) and its minimum-phase FIR for set_fir
 │       ├── target.py       # Target / house curve ('Hz dB' file, REW format) the auto-EQ aims for instead of flat
 │       ├── parametric.py   # Parametric solver: chooses Fc, Q and gain per filter
 │       ├── channels.py     # Channel layouts + per-channel curve containers
@@ -266,6 +267,19 @@ English paths below; every file has a Polish twin under `docs/pl/`.
   `curvegen.export.MAX_FILTERS`, `maxItems` in `shared/preset_schema.json`,
   and `IpcClient.MaxFilters` in the GUI. Only the first two are checked
   against each other at build time.
+- **The 4096-tap FIR limit lives in four places:** `EqState::kMaxFirTaps`
+  (`daemon/eq_state.h`), `curvegen.fir.MAX_FIR_TAPS`, the `fir.taps`
+  `maxItems` in `shared/preset_schema.json`, and `EnginePreset.MaxFirTaps`
+  in the GUI. Nothing checks them against each other.
+- **A curve-layer FIR is only right at the rate it was designed for.** Taps
+  carry no rate, so the version-2 preset's `"fir"` does, and `send` and the
+  GUI's **Apply to eq-daemon** compare it with `get_state`'s `sample_rate`
+  and send nothing on a mismatch. Don't drop that check. A *later* graph
+  rate change is not caught: the PipeWire backend replays the old taps
+  after re-`Prepare()`. The Equalizer APO side (`GraphicEQ:`) is
+  rate-independent, but its interpolation is assumed from Equalizer APO's
+  source (log-f linear, ends held) and has not been measured in `eq-win`
+  yet.
 - **`set_bands` and `set_filters` replace each other — last wins.** They are
   two ways of setting the one IIR curve, not two stacked stages;
   `get_state`'s `"curve"` says which is live. `FilterBank::SetFilters`

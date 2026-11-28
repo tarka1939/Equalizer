@@ -47,7 +47,7 @@ stan rejestru.
 | `daemon/pipewire_backend.cpp` | Nigdy niekompilowany — na żadnej dotychczas używanej maszynie nie było `libpipewire-0.3-dev`. Nieudowodniony. |
 | Dźwięk demona na Windows | `wasapi_backend.h` to zaślepka; `Open()` loguje i zwraca `false`. |
 | IPC na Windows (demon ↔ GUI) | Niezaimplementowane po obu stronach (`ARCHITECTURE.md` §7.2). Przycisk **Connect** w GUI nie może się udać na Windows — to oczekiwane, a nie defekt. |
-| Ścieżka FIR / splotu | `set_fir` istnieje w demonie, ale nic w CurveGen ani w GUI nie generuje współczynników, więc nie ma producenta. |
+| Ścieżka FIR / splotu | Jej jedynym producentem jest warstwa krzywej projektu EQ (`curvegen/fir.py`, minimalnofazowy, 4096 współczynników), wysyłana przez `eq-curvegen send` i **Apply to eq-daemon** w GUI. Współczynniki są projektowane dla jednej częstotliwości próbkowania. Sama korekcja pomieszczenia nadal idzie przez filtry, nie przez FIR. |
 | Dekonwolucja sweepu | Niezaimplementowana. Zob. ostrzeżenie w fazie 3. |
 
 ---

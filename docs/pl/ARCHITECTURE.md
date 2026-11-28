@@ -924,15 +924,16 @@ w `curvegen/loaders.py`.
 
 ### 6.3 Warstwowy projekt EQ (`curvegen/layers.py`, `eq-curvegen autoeq` / `layers`)
 
-To, co stroi użytkownik, to nie jedna krzywa, lecz trzy warstwy, zsumowane
-(kaskadowe biquady dodają się w dB) i zapisane jako jedna konfiguracja
-Equalizer APO:
+To, co stroi użytkownik, to nie jedna krzywa, lecz cztery warstwy,
+zsumowane (kaskadowe filtry dodają się w dB) i zapisane jako jedna
+konfiguracja Equalizer APO:
 
 | Warstwa | Filtry | Pochodzi z |
 |---|---|---|
 | `auto` | `PK`, dowolne Fc/Q/gain | `parametric.compute_parametric_correction` na pomiarze (`autoeq`); włączanie/wyłączanie każdego filtra |
 | `graphic` | `PK` w nominalnych środkach ISO 266, stałe Q dla szerokości pasma | 10 (1/1 okt., Q 1,414), 15 (2/3 okt., Q 2,145) albo 31 (1/3 okt., Q 4,318, domyślnie) suwaków, +/-12 dB; pasma 0 dB i pasma >= 0,45 fs nie są zapisywane |
 | `user` | `PK`, `LSC`, `HSC` (książka kucharska RBJ, z Q) | użytkownik |
+| `curve` | brak: punkty częstotliwość / wzmocnienie (`curvegen/fir.py`), odcinki proste w skali log-częstotliwości, końce trzymane | wpisane ręcznie albo plik `Hz dB` w stylu REW (`layers --curve PLIK`); +/-30 dB, najwyżej 2000 punktów |
 
 Preamp to `"auto"` — minus największe podbicie *sumy* w zakresie
 10 Hz–20 kHz, więc połączony łańcuch nie może przesterować — albo stała
@@ -963,6 +964,29 @@ filtr we włączonej warstwie zachowany z `enabled: false`, pasma graficzne z
 a `eq-curvegen send` / przycisk GUI **Apply to eq-daemon** wysyłają go
 poleceniem `set_filters`. Test w żywym grafie sprawdza, że demon daje to, co
 rysuje projekt (`LIVE_TEST_PLAN.md` L5.4j).
+
+Warstwa krzywej nie jest listą filtrów, więc do każdego hosta trafia inną
+drogą. Equalizer APO dostaje jedną linię `GraphicEQ: f g; f g; ...`
+(częstotliwości przez `_format_hz`, więc nigdy z trzema miejscami po
+przecinku). Z tego, co wiemy z jego kodu źródłowego, Equalizer APO
+interpoluje te punkty tak samo jak `fir.curve_db` (liniowo w skali
+log-częstotliwości, końce trzymane), ale nie zostało to jeszcze zmierzone w
+maszynie wirtualnej `eq-win`; `loopback.parse_eqapo` modeluje linię w ten
+sposób, więc przebieg L2 pokazałby każdą różnicę. Demon dostaje krzywą jako
+współczynniki FIR (`engine_fir`): minimalnofazowe (cepstrum rzeczywiste na
+16-krotnie nadpróbkowanej siatce FFT, złożone do części przyczynowej,
+przycięte do 4096 współczynników z wygaszeniem podniesionym kosinusem), więc
+prawie nie dodają opóźnienia. Od 30 Hz w górę odchodzą od krzywej o mniej
+niż 0,2 dB przy 44,1 i 48 kHz i o mniej niż 0,43 dB przy 96 kHz, gdzie 4096
+współczynników trwa o połowę krócej. Trafiają do presetu w wersji 2 jako
+`"fir": {"sample_rate", "taps"}`, a `send` / **Apply to eq-daemon**
+instalują je przez `set_fir` (albo `clear_fir`, gdy krzywa jest pusta lub
+wyłączona, więc preset określa cały łańcuch). Współczynniki są poprawne
+tylko dla jednej częstotliwości próbkowania, więc oba odmawiają, gdy
+`get_state` demona zgłasza inną. Późniejsza zmiana częstotliwości grafu nie
+jest wychwytywana: backend po ponownym `Prepare()` odtwarza te same
+współczynniki, a częstotliwości krzywej skalują się wtedy o stosunek
+nowa/stara, dopóki preset nie zostanie zrobiony i wysłany od nowa (L5.4k).
 
 ## 7. Znane problemy i rozbieżności
 

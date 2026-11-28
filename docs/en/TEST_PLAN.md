@@ -44,7 +44,7 @@ deliverable. Phase 4 is optional and mutates machine-global registry state.
 | `daemon/pipewire_backend.cpp` | Never compiled — no `libpipewire-0.3-dev` on any machine used so far. Unproven. |
 | Windows daemon audio | `wasapi_backend.h` is a stub; `Open()` logs and returns `false`. |
 | Windows IPC (daemon ↔ GUI) | Unimplemented on both ends (`ARCHITECTURE.md` §7.2). The GUI's **Connect** button cannot succeed on Windows — this is expected, not a defect. |
-| FIR / convolution path | `set_fir` exists in the daemon, but nothing in CurveGen or the GUI generates taps, so it has no producer. |
+| FIR / convolution path | Its one producer is an EQ project's curve layer (`curvegen/fir.py`, minimum phase, 4096 taps), sent by `eq-curvegen send` and the GUI's **Apply to eq-daemon**. The taps are designed for one sample rate. Room correction itself still goes through filters, not FIR. |
 | Sweep deconvolution | Not implemented. See the warning in Phase 3. |
 
 ---

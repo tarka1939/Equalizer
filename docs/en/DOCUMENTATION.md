@@ -260,7 +260,7 @@ mic's position rather than the speakers.
 
 ### 7.4 EQ layers
 
-An EQ project (a JSON file, `curvegen/layers.py`) is three layers, summed and
+An EQ project (a JSON file, `curvegen/layers.py`) is four layers, summed and
 written as one Equalizer APO config:
 
 | Layer | Filters |
@@ -268,6 +268,7 @@ written as one Equalizer APO config:
 | `auto` | the parametric auto-EQ from a measurement, each filter switchable on or off |
 | `graphic` | an ISO graphic EQ with 10, 15 or **31** (default) bands, ±12 dB each |
 | `user` | the user's own `PK` (peaking), `LSC` (low shelf) and `HSC` (high shelf) filters |
+| `curve` | any curve, as frequency / gain points typed in or imported from a REW-style `Hz dB` file; a `GraphicEQ` line for Equalizer APO, a minimum-phase FIR (`set_fir`) for the daemon |
 
 The preamp defaults to `auto`: it is set to minus the largest boost of the
 combined curve, so the result cannot clip.

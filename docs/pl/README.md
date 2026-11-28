@@ -152,7 +152,7 @@ Preset JSON z `measure` to nadal 10-pasmowy preset graficzny. Zob.
 ### Warstwowy EQ: auto-EQ + korektor graficzny ISO + Twoje filtry
 
 Do strojenia na ucho na wierzchu korekcji CurveGen prowadzi **projekt EQ**
-(JSON, `curvegen/layers.py`) z trzema warstwami, łączonymi w jedną
+(JSON, `curvegen/layers.py`) z czterema warstwami, łączonymi w jedną
 konfigurację Equalizer APO z jednym automatycznym przedwzmacniaczem:
 
 1. **Auto-EQ** — opisana wyżej dopasowana korekcja, dopasowana do pomiaru.
@@ -160,10 +160,14 @@ konfigurację Equalizer APO z jednym automatycznym przedwzmacniaczem:
    15 (2/3 oktawy) lub 31 (1/3 oktawy, domyślnie), każde ±12 dB.
 3. **Parametryczny EQ użytkownika** — Twoje własne filtry `PK`, `LSC` i
    `HSC`.
+4. **Krzywa** — dowolny kształt jako punkty częstotliwość / wzmocnienie
+   (plik `Hz dB` w stylu REW albo wpisane w GUI). Equalizer APO dostaje ją
+   jako linię `GraphicEQ`, demon projektu jako minimalnofazowy FIR.
 
 ```bash
 eq-curvegen autoeq --ir room_L.wav --mic-cal umik.txt --project eq.json --eqapo eq.txt --json plot.json
 eq-curvegen layers --project eq.json --bands 15 --eqapo eq.txt     # po edycji eq.json
+eq-curvegen layers --project eq.json --curve my_curve.txt --eqapo eq.txt --preset engine.json
 ```
 
 Ponowne uruchomienie `autoeq` na istniejącym projekcie zastępuje tylko

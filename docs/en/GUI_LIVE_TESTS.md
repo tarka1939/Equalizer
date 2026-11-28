@@ -81,7 +81,7 @@ negative control and is **expected to fail**.
 
 ## EQ tab
 
-The EQ tab has three layers that are summed into one Equalizer APO config. It
+The EQ tab has four layers that are summed into one Equalizer APO config. It
 plays nothing.
 
 - **Layer 1: Auto-EQ.**
@@ -97,6 +97,15 @@ plays nothing.
 - **Layer 3: User parametric EQ.**
   - Rows of PK, LSC or HSC filters, with Fc, Q and gain.
   - **Add filter** and **Remove** change the list.
+- **Layer 4: Curve.**
+  - Frequency / gain points; straight lines between them on a log-frequency
+    axis, held flat beyond the ends. ±30 dB.
+  - **Add point** and **Remove** edit up to 64 points here.
+    **Import 'Hz dB' file...** replaces the curve with a REW-style text file
+    (CurveGen reads it; longer files are thinned to 2000 points and shown as
+    a count only). **Clear** empties the layer.
+  - Equalizer APO gets it as a `GraphicEQ` line; eq-daemon as a 4096-tap
+    minimum-phase FIR designed for the project's sample rate.
 - **Preamp.** Auto (minus the sum's largest boost) or a fixed value.
 
 After each edit, the GUI saves the project and runs `eq-curvegen layers` about
@@ -108,8 +117,11 @@ numbered `eq-apply` run folder, asks for confirmation and writes
 **Apply to eq-daemon** sends the same layered chain to this project's own
 daemon instead, as a filter list. It renders into a numbered `eq-daemon` run
 folder with a version-2 preset (`engine.json`), asks for confirmation, then
-sends `set_preamp` and `set_filters` and reads `get_state` back to check the
-daemon took them. It touches nothing of Equalizer APO's. The daemon has no
+sends `set_preamp`, `set_filters` and `set_fir` (the curve layer) or
+`clear_fir`, and reads `get_state` back to check the daemon took them. With a
+curve it first checks the daemon's sample rate. If that differs from the
+project's, it sends nothing and says so, because the FIR would be wrong
+there. It touches nothing of Equalizer APO's. The daemon has no
 Windows IPC yet, so on Windows the button only says so.
 
 Project files:

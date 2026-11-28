@@ -93,6 +93,14 @@ non-finite arrays are rejected with an error. Once set, the FIR stage becomes
 active:
 see `DSP::EqPipeline` in `ARCHITECTURE.md` §2.4 for the FIR/IIR execution
 order (FIR runs first, then IIR, when both are configured).
+
+Taps carry no sample rate. An EQ project's curve layer arrives here as taps
+designed for one rate (a version-2 preset's `"fir"`, through
+`eq-curvegen send` or the GUI), and both senders check `get_state`'s
+`sample_rate` first. If the graph changes rate afterwards, the daemon keeps
+running the same taps (the backend replays them after re-preparing), so
+their response moves in frequency by the ratio of the rates until they are
+sent again.
 ```json
 { "cmd": "set_fir", "taps": [0.5, 0.3, -0.1] }
 ```
