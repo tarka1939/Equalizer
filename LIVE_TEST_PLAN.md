@@ -158,6 +158,19 @@ Requires `pip install soundcard sounddevice` in the venv for everything below.
 
 ### L2 — Digital loopback verification of the live engine
 
+> **GUI route.** **Measure & Test** tab: **Start test session (bypass)**, then
+> the loopback row: **L2.1 bypass**, **L2.2 10-band**, **L2.3 parametric** /
+> **per-channel** / **negative control**, **L2.4 full scale**. The GUI:
+>
+> - writes the configs with `livetest.py l2configs`;
+> - does the session copy-and-include below;
+> - writes each config to `live_test.txt` and waits 3 s;
+> - runs `loopback.py --expect` at that test's fixed level (−40, −26 and
+>   0 dBFS, the last after a "disconnect the speaker" confirmation);
+> - draws its JSON report.
+>
+> Pass marks are the ones below. Operator steps: [`GUI_LIVE_TESTS.md`](GUI_LIVE_TESTS.md).
+
 #### L2.1 Harness transparency [agent]
 
 ```cmd
@@ -295,6 +308,23 @@ resampled path, or the low-frequency window error).
 | L3.4 Parametric, one pass | RMS ≤ L3.2's result |
 | L3.5 Per-channel | each speaker re-measured alone; each flatter than its own "before" |
 
+**GUI route.** Use the **Measure & Test** tab:
+
+- **Measure BEFORE (bypass)** with *L then R* and 3 takes gives L3.1
+  (`livetest.py capture`).
+- **Generate curve + predicted response** generates the curve and its
+  prediction. It uses auto-EQ (parametric) by default, or graphic.
+- **Apply curve** applies it.
+- **Measure AFTER + compare (L3.2-L3.5)** re-measures and runs `livetest.py
+  compare` with the criteria above.
+
+L3.4 is judged against the RMS of the last *graphic* compare, so run the
+graphic pass first. The **EQ** tab's layered config (auto-EQ + ISO graphic +
+user filters) can be applied in place of a generated curve, and is then
+compared as parametric. The level starts at −30 dBFS peak and is capped at
+−6 dBFS. Mic calibration, method (sweep / MLS / noise) and smoothing are set
+in the same tab.
+
 The mic is the Realtek array, uncalibrated and behind an OEM capture chain.
 Same caveat as Run 1: the result corrects mic + speaker + room and is not a
 listening preset. The repeatability gate catches time-varying capture
@@ -400,7 +430,10 @@ goes to `pw_live_test.json` in the run's results folder.
 `dotnet run` from `GUI/`: the window opens; a preset written by
 `eq-curvegen measure` loads and moves the ten sliders to its gains; **Connect**
 fails with a clear message (expected, the Windows IPC is a stub on both ends —
-`ARCHITECTURE.md` §7.2).
+`ARCHITECTURE.md` §7.2). The **Measure & Test** and **EQ** tabs render
+without starting any tool or playing anything; their logic is covered by
+`dotnet test GUI.Tests` (a fake process runner and temp folders stand in for
+Python and Equalizer APO's config folder).
 
 ---
 

@@ -38,7 +38,28 @@ Open `Equalizer.sln` → build **Equalizer** project (Release|x64).
 cd GUI
 dotnet run          # development
 dotnet publish -c Release   # production
+dotnet test ../GUI.Tests    # view-model / service tests (fake tools, plays nothing)
 ```
+
+#### Running the live tests from the GUI (Windows)
+
+The **Measure & Test** tab runs [`LIVE_TEST_PLAN.md`](LIVE_TEST_PLAN.md) L2
+(digital loopback) and L3 (acoustic loop) from buttons. You choose the
+devices, check the level, measure L and R (sweep, MLS or noise), then
+generate, apply and re-measure a curve. Every plot and verdict comes from the
+tools' JSON reports.
+
+The **EQ** tab stacks the best-fit auto-EQ, an ISO graphic EQ (10/15/31
+bands) and your own PK/LSC/HSC filters into one Equalizer APO config.
+
+Safety:
+
+- Nothing plays at startup or without a confirmation.
+- The level starts at −30 dBFS and is capped at −6 dBFS.
+- `config.txt` is only changed through a backed-up test session (`Include:
+  live_test.txt`).
+
+The operator checklist is [`GUI_LIVE_TESTS.md`](GUI_LIVE_TESTS.md).
 
 ### Python CurveGen
 
@@ -216,8 +237,10 @@ passes) and the defects the run exposed. Sweep capture and deconvolution
 tooling for that loop lives in [`CurveGen/tools/`](CurveGen/tools/).
 
 See [`ARCHITECTURE.md`](ARCHITECTURE.md#9-testing-strategy-whats-covered-what-isnt)
-for exactly what's covered and what isn't. The GUI still has no automated
-tests, and the Windows APO/WASAPI paths are now partially covered (the
+for exactly what's covered and what isn't. The GUI's live-test and EQ-layer
+view models and services are tested in `GUI.Tests` (`dotnet test GUI.Tests`,
+against a fake process runner — no tool starts, nothing plays); its original
+Equalizer tab is not. The Windows APO/WASAPI paths are now partially covered (the
 gain/EQ/clamp math, the WASAPI stub, and COM/registry behavior each have
 tests) but `LockForProcess()`, `DllRegisterServer`/`DllUnregisterServer`, and
 the real PipeWire/CoreAudio backends are still untested.
@@ -241,10 +264,15 @@ Equalizer/
 ├── GUI/                    # Avalonia C# GUI
 │   ├── GUI.csproj
 │   ├── Views/
-│   │   ├── MainWindow.axaml
-│   │   └── EqCurveView.cs  # Custom curve canvas
-│   ├── ViewModels/MainViewModel.cs
-│   └── Services/IpcClient.cs
+│   │   ├── MainWindow.axaml    # Tabs: Equalizer / Measure & Test / EQ
+│   │   ├── MeasureView.axaml   # Live tests (L2/L3) from buttons
+│   │   ├── EqLayersView.axaml  # Auto-EQ + ISO graphic + user filters
+│   │   ├── PlotView.cs         # Draws a tool report's plots; PNG export
+│   │   └── EqCurveView.cs      # Custom curve canvas
+│   ├── ViewModels/             # MainViewModel, MeasureViewModel, EqLayersViewModel
+│   ├── Models/                 # LiveTestReport (report JSON), EqProject (layers JSON)
+│   └── Services/               # IpcClient, LiveTestService, EqApoSession, ResultsStore, ProcessRunner
+├── GUI.Tests/              # xUnit tests for the GUI (fake process runner, temp folders)
 ├── CurveGen/               # Python acoustic curve generator
 │   ├── pyproject.toml
 │   └── curvegen/

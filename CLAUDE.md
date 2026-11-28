@@ -34,6 +34,14 @@ Equalizer/
 │   ├── wasapi_backend.h    # Windows WASAPI (stub -- see gotchas below)
 │   └── tests/              # eq_state, ipc_server, wasapi_backend (stub) -- all cross-platform
 ├── GUI/                    # Avalonia C# GUI (MVVM: Views / ViewModels / Services)
+│   ├── Views/MeasureView.axaml  # "Measure & Test" tab: L2/L3 live tests from buttons
+│   ├── Views/EqLayersView.axaml # "EQ" tab: auto-EQ + ISO graphic + user filters (curvegen/layers.py)
+│   ├── Views/PlotView.cs        # Draws any tool report's plots (no plotting package); PNG export
+│   ├── Models/LiveTestReport.cs # The "eq-livetest-report/1" JSON every tool writes with --json
+│   ├── Models/EqProject.cs      # EQ project JSON, edited in place (unknown keys kept; GUI state under "gui")
+│   └── Services/                # LiveTestService (tool calls), EqApoSession (config.txt backup +
+│                                # Include: live_test.txt), ResultsStore (timestamped run folders), ProcessRunner
+├── GUI.Tests/              # xUnit: view models + services against a fake process runner (nothing plays)
 ├── CurveGen/                # Python acoustic curve generator
 │   └── curvegen/
 │       ├── measurement.py  # WAV loading, PSD, smoothing
@@ -48,6 +56,9 @@ Equalizer/
 │   └── tools/              # Sweep capture + Farina deconvolution (needs sounddevice);
 │                            # (MLS / noise H1 deconvolution: curvegen/excitation.py);
 │                            # loopback.py: digital check of the live audio engine (needs soundcard)
+│                            # livetest.py: the L2/L3 steps the GUI runs (devices / level / capture /
+│                            #   compare-methods / predict / compare / l2configs), each with a --json report
+│                            # report.py: that report schema
 ├── Equalizer/               # Windows APO DLL (legacy)
 │   ├── ApoDsp.{h,cpp}      # Per-block gain/EQ/clamp math, extracted from APOProcess for testability (cross-platform)
 │   ├── RegistryUtil.{h,cpp} # Registry helpers behind Dll(Un)RegisterServer, parameterized by root HKEY (Windows-only)
@@ -86,7 +97,15 @@ path above).
 cd GUI
 dotnet run                    # dev
 dotnet publish -c Release     # production build
+dotnet test ../GUI.Tests      # fake process runner + temp folders; never plays audio
 ```
+The Measure & Test / EQ tabs never play anything without a click and a
+confirmation, start at −30 dBFS (capped at −6), and touch Equalizer APO's
+`config.txt` only through `EqApoSession` (backup + `Include: live_test.txt`).
+`GUI.Tests` pins all of that — keep it so. Tests must not start real tools or
+use the real Equalizer APO folder: point settings at a temp dir. One test runs
+the real `eq-curvegen` offline when `EQGUI_PYTHON` and `EQGUI_CURVEGEN` are set.
+Operator checklist: [`GUI_LIVE_TESTS.md`](GUI_LIVE_TESTS.md).
 
 ### CurveGen (Python)
 ```bash
@@ -126,6 +145,8 @@ This repo should be kept clean and current:
 - [`LOCAL_TEST_GUIDE.md`](LOCAL_TEST_GUIDE.md) — Guide to conducting tests
 - [`TEST_PLAN.md`](TEST_PLAN.md) — end-to-end verification procedure, cold
   checkout through a real acoustic room-correction loop (phases 0–5)
+- [`GUI_LIVE_TESTS.md`](GUI_LIVE_TESTS.md) — operator checklist for running
+  L2/L3 and the EQ layers from the GUI, with its safety rules
 - [`LIVE_TEST_PLAN.md`](LIVE_TEST_PLAN.md) — verification against the running
   Windows audio engine (L0–L6): digital loopback first, then acoustic, then the
   in-repo APO and the Linux daemon. Its §1 and findings table record what is

@@ -1,0 +1,135 @@
+# Live tests from the GUI — operator checklist
+
+The **Measure & Test** and **EQ** tabs of the GUI run
+[`LIVE_TEST_PLAN.md`](LIVE_TEST_PLAN.md) L2 (digital loopback) and L3
+(acoustic loop) from buttons. They do it through the same Python tools as the
+command line (`CurveGen/tools/livetest.py`, `loopback.py`, `eq-curvegen`).
+Every verdict, criterion and plot comes from the tool's JSON report
+(`--json`). The GUI does not judge anything itself.
+
+```
+cd GUI
+dotnet run
+```
+
+## Safety rules
+
+The GUI enforces these, and `GUI.Tests` pins them:
+
+- **Nothing plays at startup.** Startup does not even list devices.
+- **Nothing plays without a click and a confirmation.** The dialog names the
+  device, channel, method, duration and level. Cancel plays nothing.
+- **Level.** Acoustic tests start at **−30 dBFS peak** every time the GUI
+  opens, whatever was used last. The slider stops at −6 dBFS, and
+  `livetest.py` refuses anything above −6 dBFS again. Above −20 dBFS the
+  confirmation is marked loud. For MLS and noise the level is the peak, too.
+  Noise is continuous and sounds louder than a sweep of the same peak.
+- **Loopback levels are fixed per test.** L2.1 runs at −40 dBFS. L2.2 and
+  L2.3 run at −26 dBFS. L2.4 runs at **0 dBFS** and asks you to **disconnect
+  the speaker/amplifier** first.
+- **Loopback plays through whatever is connected.** Loopback taps the signal
+  inside Windows, but it still plays through the DAC and anything on it. In
+  the chamber, that means the speaker.
+- **config.txt is only touched through a test session.**
+  - **Start test session** copies `config.txt` to `config.txt.pre-live-test`
+    and makes `config.txt` a single `Include: live_test.txt` line. The include
+    starts as bypass.
+  - Every Apply or loopback step writes `live_test.txt` only, then waits 3 s
+    for Equalizer APO to reload.
+  - **Restore config.txt** puts the original back.
+  - **Always press Restore before you leave.**
+- **Cancel / stop** (bottom right) kills the running tool, and with it the
+  playback.
+
+## Before you go (at home, silent)
+
+1. `dotnet build GUI` should report 0 errors. Then run `dotnet test GUI.Tests`.
+2. `cd CurveGen` and `pytest tests/`. All tests should pass.
+3. Open the GUI, then **Measure & Test → 0. Setup**:
+   - **Python**: the repo's `.venv\Scripts\python.exe`. The GUI looks for
+     `.venv` next to the `CurveGen` folder; set it by hand if it lives
+     elsewhere.
+   - **CurveGen folder**: the one that contains `tools\livetest.py`.
+   - **Results folder**: defaults to `Documents\SystemEqualizer\LiveTests`.
+   - **Equalizer APO config folder**: read from the registry, otherwise
+     `C:\Program Files\EqualizerAPO\config`.
+   - The settings are remembered in `%APPDATA%\SystemEqualizer\livetest-settings.json`.
+     The level is never remembered.
+4. Copy the measurement microphone's calibration file onto the laptop.
+
+## In the chamber
+
+| # | Step | Button | Look for |
+|---|---|---|---|
+| 1 | Devices | **Refresh devices** (plays nothing) | Pick the playback device (DAC), the mic and the loopback device. Mix rates are shown, and the rates of the output and the mic should match. |
+| 2 | Mic calibration | **...** next to *Mic calibration* | Status shows the number of points. An anechoic chamber removes the room, not the mic: without calibration the result corrects mic + speaker. |
+| 3 | Level | Slider at −30, then **Level check** | Peak and SNR. Raise the level in small steps only if the SNR is poor. Check the amplifier gain first. |
+| 4 | Session | **Start test session** | The status shows `live_test.txt: bypass`. |
+| 5 | L3.1 Before | Channel *L then R*, takes 3, **Measure BEFORE** | Repeatability PASS: spread ≤ 0.1 dB above 100 Hz. Reposition the mic when asked. |
+| 6 | (optional) Methods | **Compare methods**: sweep / MLS / noise | Overlay, difference from the sweep, and coherence for noise. Information only: no pass mark. |
+| 7 | Curve | Mode **Auto-EQ** (the default), **Generate curve + predicted response** | Predicted plot and RMS. For L3.2 and L3.4, also run it once in **Graphic** mode. |
+| 8 | Apply | **Apply curve** | `live_test.txt: curve ...`. |
+| 9 | L2.2 check (optional) | **Generated curve** (loopback row) | Max error ≤ 0.25 dB: the curve really is in the audio path. |
+| 10 | L3.2–L3.5 After | **Measure AFTER + compare** | The criteria table. L3.4 compares against the last graphic result, so run step 7–10 in graphic mode first. |
+| 11 | EQ tab (optional) | see below | Tune by ear on top of the auto-EQ. |
+| 12 | Finish | **Restore config.txt** | The status says the session is inactive. |
+
+The loopback buttons (L2.1–L2.4) need a test session too. L2.3n is a
+negative control and is **expected to fail**.
+
+## EQ tab
+
+The EQ tab has three layers that are summed into one Equalizer APO config. It
+plays nothing.
+
+- **Layer 1: Auto-EQ.**
+  - Pick a 'before' measurement, or browse for a WAV, then press
+    **Auto-EQ from this IR**.
+  - The filters are read-only. Each one has an on/off box.
+  - Fitting again replaces only this layer.
+- **Layer 2: Graphic EQ.**
+  - ISO bands, 10, 15 or 31 of them (31 by default). Each slider covers
+    ±12 dB.
+  - Switching the band set keeps the curve's shape. **Flat** resets the
+    layer.
+- **Layer 3: User parametric EQ.**
+  - Rows of PK, LSC or HSC filters, with Fc, Q and gain.
+  - **Add filter** and **Remove** change the list.
+- **Preamp.** Auto (minus the sum's largest boost) or a fixed value.
+
+After each edit, the GUI saves the project and runs `eq-curvegen layers` about
+0.5 s later. The plot and the config text shown are exactly what would be
+written. **Apply to Equalizer APO** needs the test session, renders into a
+numbered `eq-apply` run folder, asks for confirmation and writes
+`live_test.txt`. **Measure AFTER + compare** then judges that config.
+
+Project files:
+
+- A project made here lives at `<session>\eq\project.json`.
+- **Open project...** edits another project file in place.
+- Unknown keys are kept. The GUI's own keys go under `"gui"`.
+
+## Results
+
+- The first run after the GUI starts, and **New session**, each create a
+  timestamped session folder under the results folder.
+- Each run gets a numbered subfolder holding the WAVs, configs,
+  `report.json`, `run.json` (the command line, exit code, verdict) and
+  `log.txt` (stdout and stderr).
+- **Open past session...** reloads every run's plots and verdicts.
+- **Export PNG** writes the selected run's plots into its folder, and
+  **Folder** opens that folder.
+- When a tool fails, its stderr tail is shown in the summary, and the full
+  output is in `log.txt`.
+
+## Known limits
+
+- **Curve generation uses take 1** of the 'before' measurement.
+- **Mic calibration files** are read as frequency/dB pairs. Commas count as
+  separators, and a sensitivity header line is ignored.
+- **The L3.2 threshold (1.61 dB) is a Run 1 room baseline.** In an anechoic
+  chamber it may mean little, so read the numbers as well as the verdict.
+- **"Above 100 Hz" criteria** assume the chamber is anechoic down to
+  100 Hz. Check the chamber's cutoff.
+- **The loopback verdict also fails if the pre-roll floor is above
+  −90 dBFS.** A noisy DAC can fail L2 for that reason alone.
