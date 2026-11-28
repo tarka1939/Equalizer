@@ -1,0 +1,181 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:EqualizerGUI.ViewModels"
+             xmlns:views="using:EqualizerGUI.Views"
+             xmlns:models="using:EqualizerGUI.Models"
+             x:Class="EqualizerGUI.Views.EqLayersView"
+             x:DataType="vm:EqLayersViewModel">
+
+    <UserControl.Styles>
+        <Style Selector="TextBlock">
+            <Setter Property="Foreground" Value="#D0D0E8"/>
+            <Setter Property="FontSize" Value="12"/>
+        </Style>
+        <Style Selector="TextBlock.Head">
+            <Setter Property="FontSize" Value="13"/>
+            <Setter Property="FontWeight" Value="Bold"/>
+            <Setter Property="Foreground" Value="#C8B8FF"/>
+            <Setter Property="Margin" Value="0,6,0,2"/>
+        </Style>
+        <Style Selector="TextBlock.Note">
+            <Setter Property="Foreground" Value="#9090B0"/>
+            <Setter Property="FontSize" Value="11"/>
+            <Setter Property="TextWrapping" Value="Wrap"/>
+        </Style>
+        <Style Selector="TextBlock.Mono">
+            <Setter Property="FontFamily" Value="Consolas,Menlo,monospace"/>
+        </Style>
+        <Style Selector="Button">
+            <Setter Property="Margin" Value="0,2"/>
+        </Style>
+        <Style Selector="NumericUpDown">
+            <Setter Property="FontSize" Value="11"/>
+            <Setter Property="MinWidth" Value="60"/>
+        </Style>
+    </UserControl.Styles>
+
+    <Grid RowDefinitions="Auto,*,Auto">
+
+        <!-- ── Project bar ──────────────────────────────────────────────── -->
+        <Grid ColumnDefinitions="*,Auto,Auto,Auto,Auto">
+            <TextBlock Text="{Binding ProjectStatus}" Classes="Note" VerticalAlignment="Center"/>
+            <Button Grid.Column="1" Content="New empty project" Command="{Binding NewProjectCommand}" Margin="4,2"/>
+            <Button Grid.Column="2" Content="Open project..." Command="{Binding OpenProjectCommand}" Margin="4,2"/>
+            <Button Grid.Column="3" Content="Render" Command="{Binding RenderCommand}" Margin="4,2"/>
+            <Button Grid.Column="4" Content="Apply to Equalizer APO" Command="{Binding ApplyCommand}" Margin="4,2"
+                    Background="#3D2B4E"/>
+        </Grid>
+
+        <Grid Grid.Row="1" ColumnDefinitions="420,6,*" Margin="0,6,0,0">
+
+            <!-- ── Left: layers 1 and 3, preamp ─────────────────────────── -->
+            <ScrollViewer Grid.Column="0" HorizontalScrollBarVisibility="Disabled">
+                <StackPanel Spacing="4" Margin="0,0,10,0">
+
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                        <CheckBox IsChecked="{Binding AutoEnabled}"/>
+                        <TextBlock Classes="Head" Text="Layer 1: Auto-EQ (best-fit parametric)"/>
+                    </StackPanel>
+                    <TextBlock Classes="Note" Text="Fitted to a measured impulse response. Nothing plays: it uses a WAV already recorded. Re-fitting replaces this layer only; max boost and Harman come from the Measure &amp; Test tab."/>
+                    <ComboBox ItemsSource="{Binding IrOptions}" SelectedItem="{Binding SelectedIr}" HorizontalAlignment="Stretch"
+                              PlaceholderText="(no 'before' measurement in this session)"/>
+                    <Grid ColumnDefinitions="*,Auto">
+                        <TextBox Text="{Binding IrPath}" Watermark="impulse response WAV"/>
+                        <Button Grid.Column="1" Content="..." Command="{Binding BrowseIrCommand}"/>
+                    </Grid>
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                        <TextBlock Text="Filters" VerticalAlignment="Center"/>
+                        <NumericUpDown Value="{Binding AutoFilterCount}" Minimum="1" Maximum="30" Increment="1" FormatString="0" Width="110"/>
+                        <Button Content="Auto-EQ from this IR" Command="{Binding AutoEqCommand}"/>
+                    </StackPanel>
+                    <ItemsControl ItemsSource="{Binding AutoFilters}">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate x:DataType="vm:AutoFilterRow">
+                                <StackPanel Orientation="Horizontal" Spacing="6">
+                                    <CheckBox IsChecked="{Binding Enabled}" MinWidth="0"/>
+                                    <TextBlock Text="{Binding Number}" Width="20" VerticalAlignment="Center"/>
+                                    <TextBlock Classes="Mono" Text="{Binding Filter.Display}" VerticalAlignment="Center"/>
+                                </StackPanel>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+
+                    <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,8,0,0">
+                        <CheckBox IsChecked="{Binding UserEnabled}"/>
+                        <TextBlock Classes="Head" Text="Layer 3: User parametric EQ"/>
+                    </StackPanel>
+                    <Grid ColumnDefinitions="28,120,80,64,64,Auto">
+                        <TextBlock Grid.Column="1" Classes="Note" Text="Type"/>
+                        <TextBlock Grid.Column="2" Classes="Note" Text="Fc (Hz)"/>
+                        <TextBlock Grid.Column="3" Classes="Note" Text="Q"/>
+                        <TextBlock Grid.Column="4" Classes="Note" Text="Gain (dB)"/>
+                    </Grid>
+                    <ItemsControl ItemsSource="{Binding UserFilters}">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate x:DataType="vm:UserFilterRow">
+                                <Grid ColumnDefinitions="28,120,80,64,64,Auto" Margin="0,1">
+                                    <CheckBox IsChecked="{Binding Enabled}" MinWidth="0"/>
+                                    <ComboBox Grid.Column="1" ItemsSource="{Binding TypeNames}" SelectedIndex="{Binding TypeIndex}" FontSize="11"/>
+                                    <NumericUpDown Grid.Column="2" Value="{Binding Fc}" Minimum="10" Maximum="22000" Increment="10" FormatString="0.#" ShowButtonSpinner="False"/>
+                                    <NumericUpDown Grid.Column="3" Value="{Binding Q}" Minimum="0.1" Maximum="30" Increment="0.1" FormatString="0.00" ShowButtonSpinner="False"/>
+                                    <NumericUpDown Grid.Column="4" Value="{Binding GainDb}" Minimum="-30" Maximum="30" Increment="0.5" FormatString="+0.0;-0.0;0.0" ShowButtonSpinner="False"/>
+                                    <Button Grid.Column="5" Content="Remove" Margin="4,0,0,0"
+                                            Command="{Binding $parent[ItemsControl].((vm:EqLayersViewModel)DataContext).RemoveUserFilterCommand}"
+                                            CommandParameter="{Binding}"/>
+                                </Grid>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                    <Button Content="Add filter" Command="{Binding AddUserFilterCommand}"/>
+                    <TextBlock Classes="Note" Text="PK = peaking; LSC / HSC = low / high shelf (RBJ cookbook, with Q), as Equalizer APO writes them. Gain within +/-30 dB."/>
+
+                    <TextBlock Classes="Head" Text="Preamp" Margin="0,8,0,2"/>
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                        <CheckBox IsChecked="{Binding PreampAuto}" Content="Auto (minus the sum's largest boost: never clips)"/>
+                    </StackPanel>
+                    <StackPanel Orientation="Horizontal" Spacing="8" IsVisible="{Binding !PreampAuto}">
+                        <TextBlock Text="Fixed" VerticalAlignment="Center"/>
+                        <NumericUpDown Value="{Binding PreampFixedDb}" Minimum="-30" Maximum="6" Increment="0.5" FormatString="+0.0;-0.0;0.0" Width="120"/>
+                        <TextBlock Text="dB" VerticalAlignment="Center"/>
+                    </StackPanel>
+                </StackPanel>
+            </ScrollViewer>
+
+            <!-- ── Right: layer 2 (graphic) on top, plots and config below ── -->
+            <Grid Grid.Column="2" RowDefinitions="Auto,Auto,*">
+                <StackPanel Orientation="Horizontal" Spacing="8">
+                    <CheckBox IsChecked="{Binding GraphicEnabled}"/>
+                    <TextBlock Classes="Head" Text="Layer 2: Graphic EQ (ISO bands, +/-12 dB)" VerticalAlignment="Center"/>
+                    <ComboBox ItemsSource="{Binding BandSetNames}" SelectedIndex="{Binding BandSetIndex}" VerticalAlignment="Center"/>
+                    <Button Content="Flat" Command="{Binding ResetGraphicCommand}" VerticalAlignment="Center"/>
+                </StackPanel>
+                <ScrollViewer Grid.Row="1" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled">
+                    <ItemsControl ItemsSource="{Binding Bands}">
+                        <ItemsControl.ItemsPanel>
+                            <ItemsPanelTemplate>
+                                <StackPanel Orientation="Horizontal"/>
+                            </ItemsPanelTemplate>
+                        </ItemsControl.ItemsPanel>
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate x:DataType="vm:BandRow">
+                                <StackPanel Width="34" Spacing="2">
+                                    <TextBlock Text="{Binding GainText}" FontSize="10" HorizontalAlignment="Center"/>
+                                    <Slider Orientation="Vertical" Height="150" Minimum="-12" Maximum="12"
+                                            SmallChange="0.5" LargeChange="1" TickFrequency="0.5" IsSnapToTickEnabled="True"
+                                            Value="{Binding Gain}" HorizontalAlignment="Center"/>
+                                    <TextBlock Text="{Binding Label}" FontSize="10" HorizontalAlignment="Center"/>
+                                </StackPanel>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </ScrollViewer>
+                <ScrollViewer Grid.Row="2" Margin="0,6,0,0">
+                    <StackPanel Spacing="6">
+                        <ItemsControl ItemsSource="{Binding Plots}">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate x:DataType="models:PlotSpec">
+                                    <views:PlotView Spec="{Binding}" Height="300" Margin="0,4"/>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                        <SelectableTextBlock Text="{Binding Summary}" TextWrapping="Wrap"
+                                             FontFamily="Consolas,Menlo,monospace" FontSize="11" Foreground="#B0B0D0"/>
+                        <TextBlock Classes="Head" Text="Combined Equalizer APO config (what Apply writes)"/>
+                        <SelectableTextBlock Text="{Binding ConfigText}" TextWrapping="NoWrap"
+                                             FontFamily="Consolas,Menlo,monospace" FontSize="11" Foreground="#B0B0D0"/>
+                    </StackPanel>
+                </ScrollViewer>
+            </Grid>
+        </Grid>
+
+        <!-- ── Bottom: status (shared with the Measure & Test tab) ─────────── -->
+        <Grid Grid.Row="2" ColumnDefinitions="*,Auto,Auto" Margin="0,8,0,0">
+            <StackPanel>
+                <TextBlock Text="{Binding Status}" Foreground="#9090C0" TextTrimming="CharacterEllipsis"/>
+                <TextBlock Text="{Binding Host.StatusLine}" Classes="Note" TextTrimming="CharacterEllipsis"/>
+            </StackPanel>
+            <ProgressBar Grid.Column="1" IsIndeterminate="True" Width="120" IsVisible="{Binding Host.IsBusy}" VerticalAlignment="Center"/>
+            <Button Grid.Column="2" Content="Cancel / stop" Command="{Binding Host.CancelCommand}" Margin="8,0,0,0" Background="#6A1F2B"/>
+        </Grid>
+    </Grid>
+</UserControl>

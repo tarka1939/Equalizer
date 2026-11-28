@@ -1,0 +1,500 @@
+using System;
+using System.Collections.Generic;
+using System.Collections.ObjectModel;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using System.Reactive;
+using System.Reactive.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+using EqualizerGUI.Models;
+using EqualizerGUI.Services;
+using ReactiveUI;
+
+namespace EqualizerGUI.ViewModels;
+
+/// <summary>An IR the auto-EQ can be fitted to.</summary>
+public sealed record IrOption(string Label, string Path)
+{
+    public override string ToString() => Label;
+}
+
+/// <summary>An auto-EQ filter row: read-only values, an on/off switch.</summary>
+public sealed class AutoFilterRow : ReactiveObject
+{
+    private readonly Action<int, bool> _changed;
+    private bool _enabled;
+    public int Index { get; }
+    public EqFilter Filter { get; }
+    public string Number => (Index + 1).ToString(CultureInfo.InvariantCulture);
+
+    public AutoFilterRow(int index, EqFilter filter, Action<int, bool> changed)
+    {
+        Index = index;
+        Filter = filter;
+        _enabled = filter.Enabled;
+        _changed = changed;
+    }
+
+    public bool Enabled
+    {
+        get => _enabled;
+        set { if (_enabled == value) return; this.RaiseAndSetIfChanged(ref _enabled, value); _changed(Index, value); }
+    }
+}
+
+/// <summary>One ISO graphic-EQ band: a vertical slider, +/-12 dB.</summary>
+public sealed class BandRow : ReactiveObject
+{
+    private readonly Action<int, double> _changed;
+    private double _gain;
+    public int Index { get; }
+    public string Label { get; }
+
+    public BandRow(int index, double hz, double gain, Action<int, double> changed)
+    {
+        Index = index;
+        Label = EqProject.FormatHz(hz);
+        _gain = gain;
+        _changed = changed;
+    }
+
+    public double Gain
+    {
+        get => _gain;
+        set
+        {
+            var v = Math.Round(Math.Clamp(value, -EqProject.GraphicLimitDb, EqProject.GraphicLimitDb), 1);
+            if (v == _gain) return;
+            this.RaiseAndSetIfChanged(ref _gain, v);
+            this.RaisePropertyChanged(nameof(GainText));
+            _changed(Index, v);
+        }
+    }
+
+    public string GainText => _gain.ToString("+0.0;-0.0;0.0", CultureInfo.InvariantCulture);
+}
+
+/// <summary>One user parametric filter (PK / LSC / HSC).</summary>
+public sealed class UserFilterRow : ReactiveObject
+{
+    private readonly Action _changed;
+    private int _typeIndex;
+    private double _fc, _q, _gain;
+    private bool _enabled;
+
+    public UserFilterRow(EqFilter f, Action changed)
+    {
+        _typeIndex = Math.Max(0, Array.IndexOf(EqFilter.Types, f.Type));
+        _fc = f.Fc; _q = f.Q; _gain = f.GainDb; _enabled = f.Enabled;
+        _changed = changed;
+    }
+
+    public IReadOnlyList<string> TypeNames { get; } = new[] { "PK (peak)", "LSC (low shelf)", "HSC (high shelf)" };
+    public int TypeIndex { get => _typeIndex; set => Set(ref _typeIndex, Math.Clamp(value, 0, 2)); }
+    public double Fc { get => _fc; set => Set(ref _fc, value); }
+    public double Q { get => _q; set => Set(ref _q, value); }
+    public double GainDb { get => _gain; set => Set(ref _gain, value); }
+    public bool Enabled { get => _enabled; set => Set(ref _enabled, value); }
+
+    public EqFilter ToFilter() => new(EqFilter.Types[_typeIndex], _fc, _q, _gain, _enabled);
+
+    private void Set<T>(ref T field, T value, [System.Runtime.CompilerServices.CallerMemberName] string? name = null)
+    {
+        if (EqualityComparer<T>.Default.Equals(field, value)) return;
+        field = value;
+        this.RaisePropertyChanged(name);
+        _changed();
+    }
+}
+
+/// <summary>
+/// The EQ tab, Equalizer APO / REW style: three layers summed into one config.
+///   1. Auto-EQ -- the best-fit parametric filters from a measurement
+///      (<c>eq-curvegen autoeq</c>), read-only, each switchable;
+///   2. graphic EQ on ISO bands (10 / 15 / 31, default 31), +/-12 dB;
+///   3. the user's own PK / LSC / HSC filters.
+///
+/// The GUI only edits the project JSON. <c>eq-curvegen layers</c> renders it
+/// (config + plots) after each edit, so what is drawn is exactly what would
+/// be written. Applying goes through the Measure tab's Equalizer APO session
+/// (live_test.txt, with config.txt backed up) -- never anywhere else.
+/// </summary>
+public sealed class EqLayersViewModel : ReactiveObject
+{
+    private readonly MeasureViewModel _host;
+    private readonly SemaphoreSlim _renderGate = new(1, 1);
+    private CancellationTokenSource? _debounce;
+    private EqProject? _project;
+    private bool _loading;
+
+    /// <summary>Delay between an edit and its re-render; null renders only on demand (tests).</summary>
+    public TimeSpan? AutoRenderDelay { get; set; } = TimeSpan.FromMilliseconds(500);
+
+    public EqLayersViewModel(MeasureViewModel host)
+    {
+        _host = host;
+        var idle = host.WhenAnyValue(x => x.IsBusy).Select(b => !b);
+        var hasProject = this.WhenAnyValue(x => x.HasProject);
+        var idleWithProject = idle.CombineLatest(hasProject, (a, b) => a && b);
+
+        NewProjectCommand = ReactiveCommand.CreateFromTask(NewProjectAsync, idle);
+        OpenProjectCommand = ReactiveCommand.CreateFromTask(OpenProjectAsync, idle);
+        AutoEqCommand = ReactiveCommand.CreateFromTask(AutoEqAsync, idle);
+        BrowseIrCommand = ReactiveCommand.CreateFromTask(async () =>
+        {
+            var p = await _host.Dialogs.PickFileAsync("Impulse response (WAV)", "*.wav");
+            if (p is not null) { _irBrowsed = true; IrPath = p; }
+        });
+        RenderCommand = ReactiveCommand.CreateFromTask(() => RenderAsync(), hasProject);
+        ApplyCommand = ReactiveCommand.CreateFromTask(ApplyAsync, idleWithProject);
+        AddUserFilterCommand = ReactiveCommand.Create(AddUserFilter, hasProject);
+        RemoveUserFilterCommand = ReactiveCommand.Create<UserFilterRow>(RemoveUserFilter);
+        ResetGraphicCommand = ReactiveCommand.Create(ResetGraphic, hasProject);
+
+        // Offer the Measure tab's 'before' IRs as auto-EQ inputs as they appear.
+        host.WhenAnyValue(x => x.BeforeStatus).Subscribe(_ => RefreshIrOptions());
+    }
+
+    // ── Project ─────────────────────────────────────────────────────────────
+
+    private string _projectPath = "";
+    public string ProjectPath { get => _projectPath; private set { this.RaiseAndSetIfChanged(ref _projectPath, value); this.RaisePropertyChanged(nameof(ProjectStatus)); } }
+    public bool HasProject { get => _hasProject; private set => this.RaiseAndSetIfChanged(ref _hasProject, value); }
+    private bool _hasProject;
+    public string ProjectStatus => _project is null
+        ? "No EQ project yet: run Auto-EQ on a 'before' measurement, or start an empty one."
+        : $"Project: {ProjectPath}" + (_project.HasMeasurement ? $"\nFitted to: {_project.MeasurementSource}" : "\nNo measurement attached (no measured/predicted plot).");
+
+    /// <summary>Where a project made by this session lives: &lt;session&gt;/eq/project.json.</summary>
+    private string SessionProjectPath => Path.Combine(_host.Service.Store.EnsureSession(), "eq", LiveTestService.LayersProjectName);
+
+    private string PreviewDir => Path.Combine(_host.Service.Store.EnsureSession(), "eq", "preview");
+
+    public async Task NewProjectAsync()
+    {
+        var path = SessionProjectPath;
+        if (File.Exists(path) && !await _host.Dialogs.ConfirmAsync("New EQ project",
+                $"Replace the EQ project\n  {path}\nwith an empty one (all three layers flat)?", "Replace"))
+            return;
+        var p = EqProject.New(bands: BandSet);
+        p.Save(path);
+        await LoadProjectAsync(path);
+    }
+
+    private async Task OpenProjectAsync()
+    {
+        var path = await _host.Dialogs.PickFileAsync("EQ project (curvegen-eq-project JSON)", "*.json");
+        if (path is not null) await LoadProjectAsync(path);
+    }
+
+    /// <summary>Open a project file; edits are saved back to it.</summary>
+    public async Task LoadProjectAsync(string path)
+    {
+        try { _project = EqProject.Load(path); }
+        catch (Exception ex) when (ex is IOException or System.Text.Json.JsonException or UnauthorizedAccessException)
+        {
+            Status = $"Cannot open {path}: {ex.Message}";
+            return;
+        }
+        ProjectPath = path;
+        HasProject = true;
+        Rebuild();
+        await RenderAsync();
+    }
+
+    // ── Layer 1: auto-EQ ────────────────────────────────────────────────────
+
+    public ObservableCollection<AutoFilterRow> AutoFilters { get; } = new();
+    public bool AutoEnabled { get => _autoEnabled; set => SetLayer(ref _autoEnabled, value, "auto"); }
+    private bool _autoEnabled = true;
+
+    public ObservableCollection<IrOption> IrOptions { get; } = new();
+    private IrOption? _selectedIr;
+    public IrOption? SelectedIr
+    {
+        get => _selectedIr;
+        set { this.RaiseAndSetIfChanged(ref _selectedIr, value); if (value is not null) IrPath = value.Path; }
+    }
+    private string _irPath = "";
+    private bool _irBrowsed;
+    public string IrPath { get => _irPath; set => this.RaiseAndSetIfChanged(ref _irPath, value); }
+    private int _autoFilterCount = 10;
+    public int AutoFilterCount { get => _autoFilterCount; set => this.RaiseAndSetIfChanged(ref _autoFilterCount, Math.Clamp(value, 1, 30)); }
+
+    private void RefreshIrOptions()
+    {
+        IrOptions.Clear();
+        foreach (var (label, path) in _host.BeforeIrs.OrderBy(kv => kv.Key, StringComparer.Ordinal))
+            IrOptions.Add(new IrOption($"before {label}: {Path.GetFileName(path)}", path));
+        // A newer 'before' replaces the fitted IR, unless the operator browsed for one.
+        if (!_irBrowsed && IrOptions.Count > 0) SelectedIr = IrOptions[0];
+    }
+
+    /// <summary>Fit layer 1 to the chosen IR (nothing plays). Layers 2 and 3 are kept.</summary>
+    public Task AutoEqAsync() => _host.RunBusy("Auto-EQ", async ct =>
+    {
+        var ir = IrPath.Trim();
+        if (ir.Length == 0 || !File.Exists(ir))
+        {
+            Status = "Choose an impulse response: measure 'before' in the Measure & Test tab, or Browse for a WAV.";
+            return;
+        }
+        var path = _project is null ? SessionProjectPath : ProjectPath;
+        if (_project is not null) SaveProject();
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        var run = await _host.Service.AutoEqAsync(ir, path, BandSet, AutoFilterCount, _host.MaxGainDb, _host.Harman,
+                                                  _host.MicCal, null, ct);
+        _host.AddRun(run);
+        if (run.Report.IsError) { Show(run); return; }
+        _project = EqProject.Load(path);
+        ProjectPath = path;
+        HasProject = true;
+        Rebuild();
+        Show(run);
+    });
+
+    // ── Layer 2: graphic EQ ─────────────────────────────────────────────────
+
+    public IReadOnlyList<string> BandSetNames { get; } = new[] { "10 bands (1/1 octave)", "15 bands (2/3 octave)", "31 bands (1/3 octave)" };
+    private int _bandSetIndex = 2;
+    public int BandSetIndex
+    {
+        get => _bandSetIndex;
+        set
+        {
+            value = Math.Clamp(value, 0, 2);
+            if (value == _bandSetIndex) return;
+            this.RaiseAndSetIfChanged(ref _bandSetIndex, value);
+            if (!_loading && _project is not null) _ = SwitchBandsAsync(EqProject.BandSets[value]);
+        }
+    }
+    public int BandSet => EqProject.BandSets[_bandSetIndex];
+    public ObservableCollection<BandRow> Bands { get; } = new();
+    public bool GraphicEnabled { get => _graphicEnabled; set => SetLayer(ref _graphicEnabled, value, "graphic"); }
+    private bool _graphicEnabled = true;
+
+    /// <summary>layers.py moves the curve onto the new band set (keeping its shape); then reload.</summary>
+    public async Task SwitchBandsAsync(int bands)
+    {
+        if (_project is null) return;
+        SaveProject();
+        await RenderAsync(bands);
+        try { _project = EqProject.Load(ProjectPath); }
+        catch (Exception ex) when (ex is IOException or System.Text.Json.JsonException) { Status = ex.Message; }
+        Rebuild();
+    }
+
+    private void ResetGraphic()
+    {
+        if (_project is null) return;
+        _project.ResetGraphic();
+        Rebuild();
+        Edited();
+    }
+
+    // ── Layer 3: user parametric ────────────────────────────────────────────
+
+    public ObservableCollection<UserFilterRow> UserFilters { get; } = new();
+    public bool UserEnabled { get => _userEnabled; set => SetLayer(ref _userEnabled, value, "user"); }
+    private bool _userEnabled = true;
+
+    private void AddUserFilter()
+    {
+        UserFilters.Add(new UserFilterRow(new EqFilter("PK", 1000, 1.0, 0.0), UserChanged));
+        UserChanged();
+    }
+
+    private void RemoveUserFilter(UserFilterRow row)
+    {
+        UserFilters.Remove(row);
+        UserChanged();
+    }
+
+    private void UserChanged()
+    {
+        if (_loading || _project is null) return;
+        _project.SetUserFilters(UserFilters.Select(r => r.ToFilter()));
+        Edited();
+    }
+
+    // ── Preamp ──────────────────────────────────────────────────────────────
+
+    private bool _preampAuto = true;
+    public bool PreampAuto
+    {
+        get => _preampAuto;
+        set { this.RaiseAndSetIfChanged(ref _preampAuto, value); PreampChanged(); }
+    }
+    private double _preampFixedDb;
+    public double PreampFixedDb
+    {
+        get => _preampFixedDb;
+        set { this.RaiseAndSetIfChanged(ref _preampFixedDb, Math.Clamp(value, -30, 6)); if (!_preampAuto) PreampChanged(); }
+    }
+
+    private void PreampChanged()
+    {
+        if (_loading || _project is null) return;
+        _project.PreampDb = _preampAuto ? null : _preampFixedDb;
+        Edited();
+    }
+
+    // ── Render / plot ───────────────────────────────────────────────────────
+
+    private IReadOnlyList<PlotSpec> _plots = new List<PlotSpec>();
+    public IReadOnlyList<PlotSpec> Plots { get => _plots; private set => this.RaiseAndSetIfChanged(ref _plots, value); }
+    private string _summary = "";
+    public string Summary { get => _summary; private set => this.RaiseAndSetIfChanged(ref _summary, value); }
+    private string _configText = "";
+    public string ConfigText { get => _configText; private set => this.RaiseAndSetIfChanged(ref _configText, value); }
+    private string _status = "Nothing plays from this tab. Apply writes live_test.txt only, through the test session.";
+    public string Status { get => _status; private set => this.RaiseAndSetIfChanged(ref _status, value); }
+
+    /// <summary>The last successful render's config (null when the project changed since, or failed).</summary>
+    public string? RenderedConfig { get; private set; }
+
+    /// <summary>Save, then <c>eq-curvegen layers</c> into the preview folder and redraw.</summary>
+    public async Task RenderAsync(int? bands = null)
+    {
+        if (_project is null) return;
+        await _renderGate.WaitAsync();
+        try
+        {
+            SaveProject();
+            var run = await _host.Service.RenderLayersAsync(ProjectPath, PreviewDir, bands, null, CancellationToken.None);
+            Show(run);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
+        {
+            Status = $"Render failed: {ex.Message}";
+        }
+        finally { _renderGate.Release(); }
+    }
+
+    private void Show(RunEntry run)
+    {
+        Plots = run.Report.Plots;
+        Summary = string.Join("\n", run.Report.Summary);
+        var cfg = run.Report.FilePath("config");
+        RenderedConfig = run.Report.IsError ? null : cfg;
+        ConfigText = cfg is not null && File.Exists(cfg) ? File.ReadAllText(cfg) : "";
+        Status = run.Report.IsError ? $"ERROR: {run.Report.Summary.FirstOrDefault()}" : $"Rendered {DateTime.Now:HH:mm:ss}.";
+    }
+
+    // ── Apply ───────────────────────────────────────────────────────────────
+
+    /// <summary>
+    /// Render into a new run folder (kept: config, project snapshot, plots),
+    /// confirm, and write that config to live_test.txt through the session.
+    /// </summary>
+    public Task ApplyAsync() => _host.RunBusy("Apply EQ layers", async ct =>
+    {
+        if (_project is null) return;
+        if (!_host.SessionActive)
+        {
+            Status = "Start the Equalizer APO test session in the Measure & Test tab first (it backs config.txt up).";
+            return;
+        }
+        SaveProject();
+        var run = await _host.Service.RenderLayersAsync(ProjectPath, _host.Service.Store.CreateRunDir("eq-apply"), null, null, ct);
+        _host.AddRun(run);
+        Show(run);
+        if (run.Report.IsError || run.Report.FilePath("config") is not { } cfg) return;
+        int filters = File.ReadLines(cfg).Count(l => l.StartsWith("Filter: ON", StringComparison.Ordinal));
+        var preamp = run.Report.DataNumber("preamp_db") is { } p ? $"{p:+0.00;-0.00} dB" : "?";
+        if (!await _host.Dialogs.ConfirmAsync("Apply EQ layers",
+                $"Write the combined EQ to live_test.txt?\n\n  preamp {preamp}, {filters} active filter(s)\n  {cfg}\n\n" +
+                "Equalizer APO applies it to everything this device plays. Nothing is played now.", "Apply"))
+        {
+            Status = "Not applied.";
+            return;
+        }
+        await _host.ApplyLayeredConfigAsync(cfg, ct);
+        Status = $"Applied {Path.GetFileName(Path.GetDirectoryName(cfg))}/{Path.GetFileName(cfg)}. " +
+                 "Use 'Measure AFTER + compare' in the Measure & Test tab to check it.";
+    });
+
+    // ── Plumbing ────────────────────────────────────────────────────────────
+
+    public ReactiveCommand<Unit, Unit> NewProjectCommand { get; }
+    public ReactiveCommand<Unit, Unit> OpenProjectCommand { get; }
+    public ReactiveCommand<Unit, Unit> AutoEqCommand { get; }
+    public ReactiveCommand<Unit, Unit> BrowseIrCommand { get; }
+    public ReactiveCommand<Unit, Unit> RenderCommand { get; }
+    public ReactiveCommand<Unit, Unit> ApplyCommand { get; }
+    public ReactiveCommand<Unit, Unit> AddUserFilterCommand { get; }
+    public ReactiveCommand<UserFilterRow, Unit> RemoveUserFilterCommand { get; }
+    public ReactiveCommand<Unit, Unit> ResetGraphicCommand { get; }
+
+    public MeasureViewModel Host => _host;
+
+    private void SetLayer(ref bool field, bool value, string layer)
+    {
+        if (field == value) return;
+        this.RaiseAndSetIfChanged(ref field, value);
+        if (_loading || _project is null) return;
+        _project.SetLayerEnabled(layer, value);
+        Edited();
+    }
+
+    /// <summary>Rebuild every row from the project (after load, auto-EQ or a band switch).</summary>
+    private void Rebuild()
+    {
+        if (_project is null) return;
+        _loading = true;
+        try
+        {
+            AutoFilters.Clear();
+            var auto = _project.Filters("auto");
+            for (int i = 0; i < auto.Count; i++)
+                AutoFilters.Add(new AutoFilterRow(i, auto[i], (k, on) => { _project?.SetAutoFilterEnabled(k, on); Edited(); }));
+            AutoEnabled = _project.IsLayerEnabled("auto");
+
+            BandSetIndex = Math.Max(0, Array.IndexOf(EqProject.BandSets, _project.Bands));
+            Bands.Clear();
+            var gains = _project.GraphicGains;
+            var hz = _project.BandHz;
+            for (int i = 0; i < hz.Length; i++)
+                Bands.Add(new BandRow(i, hz[i], i < gains.Length ? gains[i] : 0, (k, db) => { _project?.SetGraphicGain(k, db); Edited(); }));
+            GraphicEnabled = _project.IsLayerEnabled("graphic");
+
+            UserFilters.Clear();
+            foreach (var f in _project.Filters("user")) UserFilters.Add(new UserFilterRow(f, UserChanged));
+            UserEnabled = _project.IsLayerEnabled("user");
+
+            PreampAuto = _project.PreampDb is null;
+            PreampFixedDb = _project.PreampDb ?? 0;
+        }
+        finally { _loading = false; }
+        this.RaisePropertyChanged(nameof(ProjectStatus));
+    }
+
+    private void SaveProject()
+    {
+        if (_project is null) return;
+        _project.Gui["last_saved"] = DateTime.Now.ToString("s", CultureInfo.InvariantCulture);
+        _project.Save(ProjectPath);
+    }
+
+    /// <summary>An edit: save it now, re-render shortly (edits in a burst render once).</summary>
+    private void Edited()
+    {
+        if (_loading || _project is null) return;
+        RenderedConfig = null;
+        try { SaveProject(); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { Status = $"Cannot save the project: {ex.Message}"; return; }
+        if (AutoRenderDelay is not { } delay) { Status = "Edited; press Render to redraw."; return; }
+        _debounce?.Cancel();
+        var cts = _debounce = new CancellationTokenSource();
+        _ = DebouncedRenderAsync(delay, cts.Token);
+    }
+
+    private async Task DebouncedRenderAsync(TimeSpan delay, CancellationToken ct)
+    {
+        try { await Task.Delay(delay, ct); }
+        catch (OperationCanceledException) { return; }
+        _host.Post(() => _ = RenderAsync());
+    }
+}

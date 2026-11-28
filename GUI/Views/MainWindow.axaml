@@ -114,5 +114,12 @@
     <TabItem Header="Measure &amp; Test">
         <views:MeasureView DataContext="{Binding Measure}" Margin="8"/>
     </TabItem>
+
+    <!-- EQ layers: auto-EQ + ISO graphic + user parametric, one combined
+         Equalizer APO config. Plays nothing; Apply goes through the
+         Measure & Test tab's test session. -->
+    <TabItem Header="EQ">
+        <views:EqLayersView DataContext="{Binding Measure.Eq}" Margin="8"/>
+    </TabItem>
     </TabControl>
 </Window>

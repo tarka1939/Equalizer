@@ -215,6 +215,79 @@ public sealed class LiveTestService
                              Prepend(_paths().Loopback, args), _paths().ToolsDir, onLine, ct);
     }
 
+    // ── EQ layers (curvegen/layers.py) ───────────────────────────────────────
+
+    public const string LayersConfigName = "config.txt";
+    public const string LayersProjectName = "project.json";
+
+    /// <summary>
+    /// eq-curvegen autoeq: fit the auto layer of <paramref name="project"/> to
+    /// an IR (the graphic and user layers are kept), in a new run folder. The
+    /// folder gets the combined config, the report and a copy of the project
+    /// as it was fitted.
+    /// </summary>
+    public async Task<RunEntry> AutoEqAsync(string ir, string project, int bands, int filters, double maxGainDb,
+                                            bool harman, string? micCal, Action<string>? onLine, CancellationToken ct)
+    {
+        var p = _paths();
+        var dir = Store.CreateRunDir("autoeq");
+        var config = Path.Combine(dir, LayersConfigName);
+        var args = new List<string>
+        {
+            "-m", "curvegen.cli", "autoeq", "--ir", ir, "--project", project,
+            "--bands", bands.ToString(CultureInfo.InvariantCulture),
+            "--filters", filters.ToString(CultureInfo.InvariantCulture),
+            "--max-gain", F(maxGainDb), "--eqapo", config,
+        };
+        if (harman) args.Add("--harman");
+        if (!string.IsNullOrWhiteSpace(micCal)) args.AddRange(new[] { "--mic-cal", micCal });
+        var run = await RunInDirAsync(dir, "autoeq", "Auto-EQ", p.Python, args, p.CurveGenDir, onLine, ct);
+        return WithLayerFiles(run, project);
+    }
+
+    /// <summary>
+    /// eq-curvegen layers: render a project to the combined Equalizer APO
+    /// config and the layers plot, in <paramref name="dir"/> (a fixed preview
+    /// folder, or a new run folder when the result is to be kept).
+    /// <paramref name="bands"/> switches the graphic band set first, keeping
+    /// its shape, and saves the project.
+    /// </summary>
+    public async Task<RunEntry> RenderLayersAsync(string project, string dir, int? bands,
+                                                  Action<string>? onLine, CancellationToken ct)
+    {
+        var p = _paths();
+        Directory.CreateDirectory(dir);
+        var config = Path.Combine(dir, LayersConfigName);
+        if (File.Exists(config)) File.Delete(config);
+        var args = new List<string> { "-m", "curvegen.cli", "layers", "--project", project, "--eqapo", config };
+        if (bands is { } n) args.AddRange(new[] { "--bands", n.ToString(CultureInfo.InvariantCulture) });
+        var run = await RunInDirAsync(dir, "layers", "EQ layers", p.Python, args, p.CurveGenDir, onLine, ct);
+        return WithLayerFiles(run, project);
+    }
+
+    /// <summary>The layers report lists no files; record the config written and a project snapshot.</summary>
+    private static RunEntry WithLayerFiles(RunEntry run, string project)
+    {
+        if (run.Report.IsError) return run;
+        var config = Path.Combine(run.Folder, LayersConfigName);
+        if (!File.Exists(config))
+        {
+            run.Report.Verdict = "error";
+            run.Report.Summary.Insert(0, $"eq-curvegen wrote no {LayersConfigName}.");
+            return run;
+        }
+        run.Report.Files["config"] = config;
+        var snapshot = Path.Combine(run.Folder, LayersProjectName);
+        try
+        {
+            if (!string.Equals(Path.GetFullPath(project), Path.GetFullPath(snapshot), StringComparison.OrdinalIgnoreCase))
+                File.Copy(project, snapshot, overwrite: true);
+            run.Report.Files["project"] = snapshot;
+        }
+        catch (IOException) { /* the snapshot is a convenience; the config is what matters */ }
+        return run;
+    }
+
     // ── Plumbing ─────────────────────────────────────────────────────────────
 
     private static List<string> Prepend(string script, IEnumerable<string> args) => new[] { script }.Concat(args).ToList();

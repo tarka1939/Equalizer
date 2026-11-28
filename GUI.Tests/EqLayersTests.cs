@@ -1,0 +1,319 @@
+using System.Text.Json.Nodes;
+using EqualizerGUI.Models;
+using EqualizerGUI.Services;
+using EqualizerGUI.ViewModels;
+using Xunit;
+
+namespace EqualizerGUI.Tests;
+
+/// <summary>
+/// The EQ tab: project JSON editing, the eq-curvegen autoeq / layers calls it
+/// makes, and Apply going only through the test session. FakeRunner stands in
+/// for Python; nothing starts and nothing plays.
+/// </summary>
+public class EqLayersTests : IDisposable
+{
+    private readonly TempDir _t = new();
+    private readonly FakeRunner _runner = new();
+    private readonly FakeDialogs _dialogs = new();
+    private readonly string _apo, _results;
+
+    private const string FakeConfig = "Preamp: -3.00 dB\n\n# Auto-EQ (best fit to the measurement)\nFilter: ON PK Fc 120.00 Hz Gain -6.00 dB Q 2.00\n";
+
+    public EqLayersTests()
+    {
+        _apo = _t.Sub("apo");
+        _results = _t.Sub("results");
+        File.WriteAllText(Path.Combine(_apo, "config.txt"), "ORIGINAL\n");
+        new LiveTestSettings
+        {
+            PythonPath = "py.exe", CurveGenDir = _t.Sub("CurveGen"), ResultsRoot = _results, EqApoConfigDir = _apo,
+            OutputDevice = "Spk", InputDevice = "Mic", LoopbackDevice = "Spk",
+        }.Save(SettingsPath);
+        _runner.Behaviour = FakeCurveGen;
+    }
+
+    public void Dispose() => _t.Dispose();
+
+    private string SettingsPath => Path.Combine(_t.Path, "settings.json");
+
+    private MeasureViewModel Vm()
+    {
+        var vm = new MeasureViewModel(_dialogs, _runner, a => a(), SettingsPath) { ReloadDelay = TimeSpan.Zero };
+        vm.Eq.AutoRenderDelay = null;
+        return vm;
+    }
+
+    private static string Sub(ProcessRequest r) => r.Arguments.Count > 2 && r.Arguments[0] == "-m" ? r.Arguments[2] : "";
+
+    /// <summary>What eq-curvegen autoeq / layers would write, minus the maths.</summary>
+    private static ProcessResult FakeCurveGen(ProcessRequest r)
+    {
+        var project = FakeRunner.Arg(r, "--project")!;
+        if (Sub(r) == "autoeq")
+        {
+            var p = File.Exists(project) ? EqProject.Load(project) : EqProject.New(48000, int.Parse(FakeRunner.Arg(r, "--bands")!));
+            p.Root["auto"]!["filters"] = new JsonArray(
+                new JsonObject { ["type"] = "PK", ["fc"] = 120.0, ["q"] = 2.0, ["gain_db"] = -6.0, ["enabled"] = true },
+                new JsonObject { ["type"] = "PK", ["fc"] = 2500.0, ["q"] = 4.0, ["gain_db"] = 3.0, ["enabled"] = true });
+            p.Root["measurement"] = new JsonObject { ["ir"] = FakeRunner.Arg(r, "--ir"), ["freqs"] = new JsonArray(), ["magnitude_db"] = new JsonArray() };
+            p.Save(project);
+        }
+        else if (FakeRunner.Arg(r, "--bands") is { } b)
+        {
+            var p = EqProject.Load(project);
+            int n = int.Parse(b);
+            p.Root["graphic"]!["bands"] = n;
+            p.Root["graphic"]!["gains_db"] = new JsonArray(Enumerable.Range(0, n).Select(i => (JsonNode?)(i == 0 ? 2.5 : 0.0)).ToArray());
+            p.Save(project);
+        }
+        File.WriteAllText(FakeRunner.Arg(r, "--eqapo")!, FakeConfig);
+        return FakeRunner.WriteReport(r, "info", new { preamp_db = -3.0 });
+    }
+
+    private string Ir()
+    {
+        var p = Path.Combine(_t.Sub("irs"), "before_L_take1.wav");
+        File.WriteAllBytes(p, new byte[44]);
+        return p;
+    }
+
+    // ── EqProject ───────────────────────────────────────────────────────────
+
+    [Fact]
+    public void Project_KeepsUnknownKeysAndGuiState_AndClampsWhatItWrites()
+    {
+        var path = Path.Combine(_t.Path, "p.json");
+        var p = EqProject.New();
+        p.Root["future_field"] = new JsonObject { ["x"] = 1 };
+        p.Gui["note"] = "hello";
+        p.SetGraphicGain(0, 40);
+        p.SetUserFilters(new[] { new EqFilter("LSC", 1e9, -1, 99), new EqFilter("XX", 100, 1, -3) });
+        p.PreampDb = -4.567;
+        p.Save(path);
+
+        var q = EqProject.Load(path);
+        Assert.Equal(1, (int)q.Root["future_field"]!["x"]!);
+        Assert.Equal("hello", (string?)q.Gui["note"]);
+        Assert.Equal(31, q.Bands);
+        Assert.Equal(12.0, q.GraphicGains[0]);
+        var u = q.Filters("user");
+        Assert.Equal("LSC", u[0].Type);
+        Assert.True(u[0].Fc < 24000 && u[0].Q >= 0.1 && u[0].GainDb == 30);
+        Assert.Equal("PK", u[1].Type);
+        Assert.Equal(-4.57, q.PreampDb);
+        q.PreampDb = null;
+        Assert.Equal("auto", (string?)q.Root["preamp_db"]);
+        Assert.All(File.ReadAllText(path), c => Assert.True(c < 128));
+    }
+
+    [Fact]
+    public void Project_RejectsOtherJson()
+    {
+        Assert.Throws<InvalidDataException>(() => EqProject.Parse("{\"format\": \"something-else\"}"));
+        Assert.Throws<InvalidDataException>(() => EqProject.Parse("[1, 2]"));
+    }
+
+    // ── View model ──────────────────────────────────────────────────────────
+
+    [Fact]
+    public void Startup_RunsNothing_AndCreatesNoFolders()
+    {
+        var vm = Vm();
+        Assert.Empty(_runner.Calls);
+        Assert.False(vm.Eq.HasProject);
+        Assert.Empty(Directory.GetDirectories(_results));
+        Assert.Equal(31, vm.Eq.BandSet);
+    }
+
+    [Fact]
+    public async Task AutoEq_WithoutAnIr_RunsNothing()
+    {
+        var vm = Vm();
+        await vm.Eq.AutoEqAsync();
+        Assert.Empty(_runner.Calls);
+        Assert.Contains("impulse response", vm.Eq.Status);
+    }
+
+    [Fact]
+    public async Task AutoEq_FitsTheIr_IntoTheSessionProject_AndListsTheFilters()
+    {
+        var vm = Vm();
+        var ir = Ir();
+        vm.Eq.IrPath = ir;
+        await vm.Eq.AutoEqAsync();
+
+        var call = Assert.Single(_runner.Calls);
+        Assert.Equal("autoeq", Sub(call));
+        Assert.Equal(ir, FakeRunner.Arg(call, "--ir"));
+        Assert.Equal("31", FakeRunner.Arg(call, "--bands"));
+        Assert.Equal("10", FakeRunner.Arg(call, "--filters"));
+        Assert.NotNull(FakeRunner.Arg(call, "--max-gain"));
+        Assert.EndsWith(Path.Combine("eq", "project.json"), FakeRunner.Arg(call, "--project"));
+        Assert.DoesNotContain(call.Arguments, a => a.Contains("livetest") || a.Contains("capture"));
+
+        Assert.True(vm.Eq.HasProject);
+        Assert.Equal(2, vm.Eq.AutoFilters.Count);
+        Assert.Equal(31, vm.Eq.Bands.Count);
+        Assert.Contains("Filter: ON PK", vm.Eq.ConfigText);
+        Assert.Contains(vm.Runs, r => r.Manifest.Kind == "autoeq");
+    }
+
+    [Fact]
+    public async Task Edits_AreSavedToTheProject_AndRenderUsesLayers()
+    {
+        var vm = Vm();
+        vm.Eq.IrPath = Ir();
+        await vm.Eq.AutoEqAsync();
+        var path = vm.Eq.ProjectPath;
+        var before = EqProject.Load(path);
+        before.Root["future_field"] = 7;
+        before.Save(path);
+        await vm.Eq.LoadProjectAsync(path);
+        _runner.Calls.Clear();
+
+        vm.Eq.AutoFilters[1].Enabled = false;
+        vm.Eq.Bands[5].Gain = 30;              // clamped to the +/-12 dB the layer allows
+        vm.Eq.GraphicEnabled = false;
+        vm.Eq.AddUserFilterCommand.Execute().Subscribe();
+        vm.Eq.UserFilters[0].TypeIndex = 2;    // HSC
+        vm.Eq.UserFilters[0].Fc = 8000;
+        vm.Eq.UserFilters[0].GainDb = -3;
+        vm.Eq.PreampAuto = false;
+        vm.Eq.PreampFixedDb = -6;
+        Assert.Empty(_runner.Calls);           // no auto-render in tests
+
+        var p = EqProject.Load(path);
+        Assert.False(p.Filters("auto")[1].Enabled);
+        Assert.True(p.Filters("auto")[0].Enabled);
+        Assert.Equal(12.0, p.GraphicGains[5]);
+        Assert.False(p.IsLayerEnabled("graphic"));
+        Assert.Equal(new EqFilter("HSC", 8000, 1.0, -3), p.Filters("user")[0]);
+        Assert.Equal(-6.0, p.PreampDb);
+        Assert.Equal(7, (int)p.Root["future_field"]!);
+        Assert.NotNull(p.Gui["last_saved"]);
+
+        await vm.Eq.RenderAsync();
+        var call = Assert.Single(_runner.Calls);
+        Assert.Equal("layers", Sub(call));
+        Assert.Equal(path, FakeRunner.Arg(call, "--project"));
+        Assert.NotNull(FakeRunner.Arg(call, "--eqapo"));
+        Assert.NotNull(FakeRunner.Arg(call, "--json"));
+        Assert.Null(FakeRunner.Arg(call, "--bands"));
+        Assert.NotNull(vm.Eq.RenderedConfig);
+
+        vm.Eq.RemoveUserFilterCommand.Execute(vm.Eq.UserFilters[0]).Subscribe();
+        Assert.Empty(EqProject.Load(path).Filters("user"));
+    }
+
+    [Fact]
+    public async Task SwitchingBandSets_GoesThroughLayers_AndReloadsTheSliders()
+    {
+        var vm = Vm();
+        await vm.Eq.NewProjectAsync();
+        Assert.Equal(31, vm.Eq.Bands.Count);
+        _runner.Calls.Clear();
+
+        await vm.Eq.SwitchBandsAsync(15);
+        var call = Assert.Single(_runner.Calls);
+        Assert.Equal("layers", Sub(call));
+        Assert.Equal("15", FakeRunner.Arg(call, "--bands"));
+        Assert.Equal(15, vm.Eq.Bands.Count);
+        Assert.Equal(2.5, vm.Eq.Bands[0].Gain);
+        Assert.Equal(1, vm.Eq.BandSetIndex);
+        Assert.Equal("25", vm.Eq.Bands[0].Label);
+    }
+
+    [Fact]
+    public async Task Apply_NeedsATestSession_AndAConfirmation()
+    {
+        var vm = Vm();
+        vm.Eq.IrPath = Ir();
+        await vm.Eq.AutoEqAsync();
+        var live = Path.Combine(_apo, EqApoSession.TestName);
+
+        await vm.Eq.ApplyAsync();                       // no session: nothing written, nothing asked
+        Assert.False(File.Exists(live));
+        Assert.Empty(_dialogs.Asked);
+        Assert.Contains("test session", vm.Eq.Status);
+
+        _dialogs.Answer = true;
+        await vm.StartSessionAsync();
+        var bypass = File.ReadAllText(live);
+        Assert.DoesNotContain("Filter", bypass);
+
+        _dialogs.Answer = false;
+        await vm.Eq.ApplyAsync();
+        Assert.Equal(bypass, File.ReadAllText(live));      // declined
+        Assert.Contains("Apply EQ layers", _dialogs.Asked.Last().Title);
+        Assert.Contains("-3.00 dB", _dialogs.Asked.Last().Message);
+        Assert.Contains("1 active filter", _dialogs.Asked.Last().Message);
+
+        _dialogs.Answer = true;
+        await vm.Eq.ApplyAsync();
+        Assert.Equal(FakeConfig, File.ReadAllText(live).Replace("\r\n", "\n"));
+        Assert.Equal("ORIGINAL\n", File.ReadAllText(Path.Combine(_apo, EqApoSession.BackupName)));
+        Assert.Contains("layers", vm.CurveStatus);
+        var applied = vm.Runs.Last(r => r.Manifest.Kind == "layers");
+        Assert.True(File.Exists(Path.Combine(applied.Folder, LiveTestService.LayersProjectName)));
+        Assert.Contains("eq-apply", applied.Folder);
+    }
+
+    /// <summary>
+    /// The real eq-curvegen on a synthetic impulse (offline: nothing plays).
+    /// Runs only when EQGUI_PYTHON names the repo's .venv python and
+    /// EQGUI_CURVEGEN the CurveGen folder; otherwise it returns at once.
+    /// </summary>
+    [Fact]
+    public async Task RealCurveGen_ReadsWhatTheGuiWrites_WhenConfigured()
+    {
+        var py = Environment.GetEnvironmentVariable("EQGUI_PYTHON");
+        var cg = Environment.GetEnvironmentVariable("EQGUI_CURVEGEN");
+        if (string.IsNullOrEmpty(py) || string.IsNullOrEmpty(cg)) return;
+        new LiveTestSettings { PythonPath = py, CurveGenDir = cg, ResultsRoot = _results, EqApoConfigDir = _apo }.Save(SettingsPath);
+        var vm = new MeasureViewModel(_dialogs, new ProcessRunner(), a => a(), SettingsPath) { ReloadDelay = TimeSpan.Zero };
+        vm.Eq.AutoRenderDelay = null;
+
+        vm.Eq.IrPath = WriteImpulseWav(Path.Combine(_t.Sub("irs"), "impulse.wav"));
+        await vm.Eq.AutoEqAsync();
+        Assert.True(vm.Eq.HasProject, vm.Eq.Status + "\n" + vm.Eq.Summary);
+        Assert.Equal("100", vm.Eq.Bands[7].Label);
+        vm.Eq.Bands[7].Gain = 4;                             // 100 Hz on the 31-band set
+        vm.Eq.AddUserFilterCommand.Execute().Subscribe();
+        vm.Eq.UserFilters[0].TypeIndex = 1;                  // LSC
+        vm.Eq.UserFilters[0].Fc = 80;
+        vm.Eq.UserFilters[0].GainDb = 3;
+        vm.Eq.AutoFilters.ToList().ForEach(r => r.Enabled = false);
+        await vm.Eq.RenderAsync();
+        Assert.NotNull(vm.Eq.RenderedConfig);
+        Assert.True(vm.Eq.ConfigText.Contains("Filter: ON LSC Fc 80 Hz Gain 3.00 dB Q 1.00"), vm.Eq.ConfigText + vm.Eq.Status);
+        Assert.Contains("Filter: ON PK Fc 100 Hz Gain 4.00 dB Q 4.32", vm.Eq.ConfigText);
+        Assert.Contains(vm.Eq.Plots, p => p.Title == "EQ layers");
+
+        await vm.Eq.SwitchBandsAsync(10);
+        Assert.Equal(10, vm.Eq.Bands.Count);
+        Assert.True(vm.Eq.Bands[2].Gain > 0);                // 125 Hz picks up the 100 Hz boost
+    }
+
+    private static string WriteImpulseWav(string path, int sr = 48000, int n = 8192)
+    {
+        using var w = new BinaryWriter(File.Create(path));
+        w.Write("RIFF"u8); w.Write(36 + n * 2); w.Write("WAVE"u8);
+        w.Write("fmt "u8); w.Write(16); w.Write((short)1); w.Write((short)1); w.Write(sr); w.Write(sr * 2); w.Write((short)2); w.Write((short)16);
+        w.Write("data"u8); w.Write(n * 2);
+        for (int i = 0; i < n; i++) w.Write((short)(i == 100 ? 30000 : 0));
+        return path;
+    }
+
+    [Fact]
+    public async Task ARenderError_IsShown_AndCannotBeApplied()
+    {
+        var vm = Vm();
+        await vm.Eq.NewProjectAsync();
+        _runner.Behaviour = r => new ProcessResult(1, "", "ValueError: graphic band gains must be within +/-12 dB\n", false);
+        await vm.Eq.RenderAsync();
+        Assert.StartsWith("ERROR", vm.Eq.Status);
+        Assert.Null(vm.Eq.RenderedConfig);
+        Assert.Contains("ValueError", vm.Eq.Summary);
+    }
+}

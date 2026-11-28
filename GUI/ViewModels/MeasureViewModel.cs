@@ -116,7 +116,11 @@ public sealed class MeasureViewModel : ReactiveObject
         _selectedLoopback = OutputDevices.FirstOrDefault(d => d.Name == _loopbackDevice);
         _liveConfigLabel = ReadLiveConfigLabel();
         StatusLine = "Ready. Nothing plays until you press a measurement button and confirm.";
+        Eq = new EqLayersViewModel(this);
     }
+
+    /// <summary>The EQ layers tab (auto-EQ + graphic + user filters).</summary>
+    public EqLayersViewModel Eq { get; }
 
     // ── Setup ────────────────────────────────────────────────────────────────
 
@@ -505,7 +509,7 @@ public sealed class MeasureViewModel : ReactiveObject
         var cfg = CurveConfig;
         await SetLiveConfigAsync(() => Session.WriteTestConfigFrom(cfg), CurveLabel(cfg), ct);
         _appliedConfig = cfg;
-        _appliedMode = _curveMode;
+        _appliedMode = _curveMode == "graphic" ? "graphic" : "parametric";   // "layers" compares as parametric
     });
 
     public Task BypassAsync() => Busy("Bypass", async ct =>
@@ -588,6 +592,32 @@ public sealed class MeasureViewModel : ReactiveObject
         await SetLiveConfigAsync(() => Session.WriteTestConfigFrom(cfgPath), $"{test} ({label})", ct);
         Add(await _service.LoopbackAsync(test, SelectedLoopback.Name, config, LiveTestSafety.ToAmp(db), OnLine, ct));
     });
+
+    // ── Hooks for the EQ layers tab (EqLayersViewModel) ─────────────────────
+
+    internal LiveTestService Service => _service;
+    internal IDialogService Dialogs => _dialogs;
+    internal Action<Action> Post => _post;
+    internal string? MicCal => MicCalOrNull;
+    internal bool SessionActive => Session.IsActive;
+    internal Task RunBusy(string what, Func<CancellationToken, Task> body) => Busy(what, body);
+    internal void AddRun(RunEntry run) => Add(run);
+
+    /// <summary>
+    /// Write a combined EQ-layers config to live_test.txt (session required:
+    /// config.txt is already backed up) and make it the curve that
+    /// "Measure AFTER + compare" and the "curve" loopback check judge against.
+    /// Its filters have free Fc and Q, so it is compared as parametric.
+    /// </summary>
+    internal async Task ApplyLayeredConfigAsync(string config, CancellationToken ct)
+    {
+        if (!Session.IsActive) throw new InvalidOperationException("Start a test session first, so config.txt is backed up.");
+        await SetLiveConfigAsync(() => Session.WriteTestConfigFrom(config), CurveLabel(config), ct);
+        _curveMode = "layers";
+        CurveConfig = config;
+        _appliedConfig = config;
+        _appliedMode = "parametric";
+    }
 
     // ── Helpers ──────────────────────────────────────────────────────────────
 
