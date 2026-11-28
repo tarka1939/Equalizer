@@ -245,8 +245,13 @@ public sealed class EqLayersViewModel : ReactiveObject
         var path = _project is null ? SessionProjectPath : ProjectPath;
         if (_project is not null) SaveProject();
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        if (_host.Target is { } t && !File.Exists(t))
+        {
+            Status = $"Target file not found: {t} (Measure & Test tab, step 5).";
+            return;
+        }
         var run = await _host.Service.AutoEqAsync(ir, path, BandSet, AutoFilterCount, _host.MaxGainDb, _host.Harman,
-                                                  _host.MicCal, null, ct);
+                                                  _host.MicCal, null, ct, _host.Target);
         _host.AddRun(run);
         if (run.Report.IsError) { Show(run); return; }
         _project = EqProject.Load(path);

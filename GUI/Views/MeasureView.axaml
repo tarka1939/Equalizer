@@ -141,6 +141,13 @@
                     <NumericUpDown Grid.Column="1" Value="{Binding MaxGainDb}" Minimum="1" Maximum="20" Increment="1"/>
                 </Grid>
                 <CheckBox Content="Harman target (off = flat; L3 criteria assume flat)" IsChecked="{Binding Harman}"/>
+                <TextBlock Text="Target / house curve file (instead of flat or Harman)"/>
+                <Grid ColumnDefinitions="*,Auto,Auto">
+                    <TextBox Text="{Binding TargetPath}" Watermark="(none) .txt / .frd, 'Hz dB' per line (REW format)"/>
+                    <Button Grid.Column="1" Content="..." Command="{Binding BrowseTargetCommand}"/>
+                    <Button Grid.Column="2" Content="Clear" Command="{Binding ClearTargetCommand}"/>
+                </Grid>
+                <TextBlock Classes="Note" Text="{Binding TargetStatus}"/>
                 <CheckBox Content="Match channel levels (L+R only)" IsChecked="{Binding MatchChannels}"/>
                 <Button Content="Generate curve + predicted response" Command="{Binding GenerateCurveCommand}"/>
                 <TextBlock Classes="Note" Text="{Binding CurveStatus}"/>

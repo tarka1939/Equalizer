@@ -170,6 +170,25 @@ public class EqLayersTests : IDisposable
     }
 
     [Fact]
+    public async Task AutoEq_PassesTheTargetCurveFromTheMeasureTab()
+    {
+        var vm = Vm();
+        var target = Path.Combine(_t.Path, "house.txt");
+        File.WriteAllText(target, "20 4\n1000 0\n20000 -4\n");
+        vm.TargetPath = target;
+        vm.Eq.IrPath = Ir();
+        await vm.Eq.AutoEqAsync();
+        var call = Assert.Single(_runner.Calls);
+        Assert.Equal(target, FakeRunner.Arg(call, "--target"));
+
+        _runner.Calls.Clear();
+        vm.TargetPath = Path.Combine(_t.Path, "gone.txt");
+        await vm.Eq.AutoEqAsync();
+        Assert.Empty(_runner.Calls);
+        Assert.Contains("Target file not found", vm.Eq.Status);
+    }
+
+    [Fact]
     public async Task Edits_AreSavedToTheProject_AndRenderUsesLayers()
     {
         var vm = Vm();

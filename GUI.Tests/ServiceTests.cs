@@ -253,6 +253,36 @@ public class LiveTestServiceTests
     }
 
     [Fact]
+    public async Task GenerateCurve_WithATarget_PassesItToTheCurveAndThePrediction_NotHarman()
+    {
+        var (t, runner, svc) = Make();
+        using var _ = t;
+        runner.Behaviour = r =>
+        {
+            if (r.Arguments.Contains("curvegen.cli"))
+            {
+                File.WriteAllText(FakeRunner.Arg(r, "--output")!, "Filter: ON PK Fc 100 Hz Gain -3 dB Q 1\n");
+                return new ProcessResult(0, "", "", false);
+            }
+            return FakeRunner.WriteReport(r, "info", files: new() { ["config"] = FakeRunner.Arg(r, "--config")! });
+        };
+        var irs = new Dictionary<string, string> { ["L"] = "l.wav" };
+        await svc.GenerateCurveAsync(irs, new CurveOptions("parametric", true, 12, false, "house.txt"),
+                                     null, 6, null, CancellationToken.None);
+        Assert.Equal("house.txt", FakeRunner.Arg(runner.Calls[0], "--target"));
+        Assert.DoesNotContain("--harman", runner.Calls[0].Arguments);   // CurveGen refuses both
+        Assert.Equal("house.txt", FakeRunner.Arg(runner.Calls[1], "--target"));
+    }
+
+    [Fact]
+    public void TargetArgs_TargetWins_ThenHarman_ThenNothing()
+    {
+        Assert.Equal(new[] { "--target", "t.txt" }, LiveTestService.TargetArgs("t.txt", true));
+        Assert.Equal(new[] { "--harman" }, LiveTestService.TargetArgs(" ", true));
+        Assert.Empty(LiveTestService.TargetArgs(null, false));
+    }
+
+    [Fact]
     public async Task GenerateCurve_Failure_ShowsCurvegenStderr()
     {
         var (t, runner, svc) = Make();

@@ -59,7 +59,7 @@
                         <CheckBox IsChecked="{Binding AutoEnabled}"/>
                         <TextBlock Classes="Head" Text="Layer 1: Auto-EQ (best-fit parametric)"/>
                     </StackPanel>
-                    <TextBlock Classes="Note" Text="Fitted to a measured impulse response. Nothing plays: it uses a WAV already recorded. Re-fitting replaces this layer only; max boost and Harman come from the Measure &amp; Test tab."/>
+                    <TextBlock Classes="Note" Text="Fitted to a measured impulse response. Nothing plays: it uses a WAV already recorded. Re-fitting replaces this layer only; max boost, Harman and the target curve come from the Measure &amp; Test tab."/>
                     <ComboBox ItemsSource="{Binding IrOptions}" SelectedItem="{Binding SelectedIr}" HorizontalAlignment="Stretch"
                               PlaceholderText="(no 'before' measurement in this session)"/>
                     <Grid ColumnDefinitions="*,Auto">

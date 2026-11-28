@@ -19,7 +19,10 @@ public sealed record ToolPaths(string Python, string CurveGenDir)
     public string Loopback => Path.Combine(ToolsDir, "loopback.py");
 }
 
-public sealed record CurveOptions(string Mode, bool Harman, double MaxGainDb, bool MatchChannels);
+/// <param name="Target">A target / house curve file ('Hz dB' lines), or null for flat (or Harman).
+/// CurveGen refuses it together with Harman, so a target wins and Harman is not passed.</param>
+public sealed record CurveOptions(string Mode, bool Harman, double MaxGainDb, bool MatchChannels,
+                                  string? Target = null);
 
 /// <summary>How a capture excites the speaker: livetest.py --method / --noise / --mls-order / --noise-dur.</summary>
 public sealed record MethodOptions(string Method = "sweep", string Noise = "pink", int MlsOrder = 16, double NoiseDur = 10.0)
@@ -69,6 +72,13 @@ public sealed class LiveTestService
     public void UseStore(ResultsStore store) => Store = store;
 
     private static string F(double v) => v.ToString("0.#####", CultureInfo.InvariantCulture);
+
+    /// <summary>--target FILE, or --harman, or nothing (flat). Never both: CurveGen refuses that.</summary>
+    public static IEnumerable<string> TargetArgs(string? target, bool harman)
+    {
+        if (!string.IsNullOrWhiteSpace(target)) { yield return "--target"; yield return target; }
+        else if (harman) yield return "--harman";
+    }
 
     private static IEnumerable<string> CalArgs(string? micCal, int smoothing)
     {
@@ -149,7 +159,7 @@ public sealed class LiveTestService
                 cg.AddRange(new[] { "--channel-input", $"{label}={path}" });
             if (opt.MatchChannels) cg.Add("--match-channels");
         }
-        if (opt.Harman) cg.Add("--harman");
+        cg.AddRange(TargetArgs(opt.Target, opt.Harman));
         if (!string.IsNullOrWhiteSpace(micCal)) cg.AddRange(new[] { "--mic-cal", micCal });
 
         var started = DateTime.Now;
@@ -170,6 +180,7 @@ public sealed class LiveTestService
         foreach (var (label, path) in beforeIrs.OrderBy(kv => kv.Key, StringComparer.Ordinal))
             args.AddRange(new[] { "--channel-ir", $"{label}={path}" });
         args.AddRange(CalArgs(micCal, smoothing));
+        if (!string.IsNullOrWhiteSpace(opt.Target)) args.AddRange(new[] { "--target", opt.Target });
         return await RunInDirAsync(dir, "predict", $"Correction curve ({opt.Mode})", p.Python,
                                    Prepend(p.LiveTest, args), p.ToolsDir, onLine, ct, log.ToString());
     }
@@ -177,7 +188,8 @@ public sealed class LiveTestService
     public Task<RunEntry> CompareAsync(string config, IReadOnlyDictionary<string, string> before,
                                        IReadOnlyDictionary<string, string> after, string mode,
                                        IReadOnlyDictionary<string, double>? referenceRms,
-                                       string? micCal, int smoothing, Action<string>? onLine, CancellationToken ct)
+                                       string? micCal, int smoothing, Action<string>? onLine, CancellationToken ct,
+                                       string? target = null)
     {
         var args = new List<string> { "compare", "--config", config, "--mode", mode };
         foreach (var (label, path) in before.OrderBy(kv => kv.Key, StringComparer.Ordinal))
@@ -189,6 +201,7 @@ public sealed class LiveTestService
         foreach (var (label, rms) in referenceRms ?? new Dictionary<string, double>())
             args.AddRange(new[] { "--reference-rms", $"{label}={F(rms)}" });
         args.AddRange(CalArgs(micCal, smoothing));
+        if (!string.IsNullOrWhiteSpace(target)) args.AddRange(new[] { "--target", target });
         return LiveTestAsync("compare", $"Correction result ({mode})", args, onLine, ct);
     }
 
@@ -229,7 +242,8 @@ public sealed class LiveTestService
     /// as it was fitted.
     /// </summary>
     public async Task<RunEntry> AutoEqAsync(string ir, string project, int bands, int filters, double maxGainDb,
-                                            bool harman, string? micCal, Action<string>? onLine, CancellationToken ct)
+                                            bool harman, string? micCal, Action<string>? onLine, CancellationToken ct,
+                                            string? target = null)
     {
         var p = _paths();
         var dir = Store.CreateRunDir("autoeq");
@@ -241,7 +255,7 @@ public sealed class LiveTestService
             "--filters", filters.ToString(CultureInfo.InvariantCulture),
             "--max-gain", F(maxGainDb), "--eqapo", config,
         };
-        if (harman) args.Add("--harman");
+        args.AddRange(TargetArgs(target, harman));
         if (!string.IsNullOrWhiteSpace(micCal)) args.AddRange(new[] { "--mic-cal", micCal });
         var run = await RunInDirAsync(dir, "autoeq", "Auto-EQ", p.Python, args, p.CurveGenDir, onLine, ct);
         return WithLayerFiles(run, project);

@@ -229,6 +229,35 @@ public class MeasureViewModelTests : IDisposable
         Assert.Equal("graphic", vm.Mode);
     }
 
+    [Fact]
+    public async Task GenerateCurve_WithAMissingTargetFile_RunsNothing()
+    {
+        var vm = Vm();
+        vm.BeforeIrs["L"] = "before_L_take1.wav";
+        vm.TargetPath = Path.Combine(_t.Path, "nope.txt");
+        await vm.GenerateCurveAsync();
+        Assert.Empty(_runner.Calls);
+        Assert.Contains("not found", vm.TargetStatus);
+    }
+
+    [Fact]
+    public async Task GenerateCurve_UsesTheTargetFile_AndTheSettingIsRemembered()
+    {
+        var target = Path.Combine(_t.Path, "house.txt");
+        File.WriteAllText(target, "20 4\n1000 0\n20000 -4\n");
+        var vm = Vm();
+        vm.Harman = true;
+        vm.TargetPath = target;
+        Assert.Contains("Harman is ignored", vm.TargetStatus);
+        vm.BeforeIrs["L"] = "before_L_take1.wav";
+        await vm.GenerateCurveAsync();
+        Assert.Equal(target, FakeRunner.Arg(_runner.Calls[0], "--target"));
+        Assert.DoesNotContain("--harman", _runner.Calls[0].Arguments);
+
+        // Busy() saves the settings before every run.
+        Assert.Equal(target, Vm().TargetPath);
+    }
+
     private string WriteConfig(string name)
     {
         var p = Path.Combine(_t.Path, name);

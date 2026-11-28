@@ -55,6 +55,7 @@ public sealed class MeasureViewModel : ReactiveObject
         _resultsRoot = !string.IsNullOrWhiteSpace(_settings.ResultsRoot) ? _settings.ResultsRoot : ToolLocator.DefaultResultsRoot();
         _eqApoConfigDir = !string.IsNullOrWhiteSpace(_settings.EqApoConfigDir) ? _settings.EqApoConfigDir : ToolLocator.FindEqApoConfigDir();
         _micCalPath = _settings.MicCalPath;
+        _targetPath = _settings.TargetCurvePath;
         _outputDevice = _settings.OutputDevice;
         _inputDevice = _settings.InputDevice;
         _loopbackDevice = _settings.LoopbackDevice;
@@ -86,6 +87,12 @@ public sealed class MeasureViewModel : ReactiveObject
             if (p is not null) MicCalPath = p;
         });
         ClearMicCalCommand = ReactiveCommand.Create(() => { MicCalPath = ""; });
+        BrowseTargetCommand = ReactiveCommand.CreateFromTask(async () =>
+        {
+            var p = await _dialogs.PickFileAsync("Target / house curve file", "*.txt", "*.frd", "*.csv");
+            if (p is not null) TargetPath = p;
+        });
+        ClearTargetCommand = ReactiveCommand.Create(() => { TargetPath = ""; });
         BrowsePythonCommand = ReactiveCommand.CreateFromTask(async () =>
         {
             var p = await _dialogs.PickFileAsync("Python executable", "python*.exe", "python*");
@@ -152,6 +159,23 @@ public sealed class MeasureViewModel : ReactiveObject
         get => _micCalPath;
         set { this.RaiseAndSetIfChanged(ref _micCalPath, value); this.RaisePropertyChanged(nameof(MicCalStatus)); }
     }
+    private string _targetPath;
+    /// <summary>
+    /// A target / house curve ('Hz dB' lines, REW format): the response wanted
+    /// after correction instead of flat. Used by Generate curve, the EQ tab's
+    /// auto-EQ, and the after-measurement comparison (which then judges
+    /// closeness to it). Takes the place of the Harman option while set.
+    /// </summary>
+    public string TargetPath
+    {
+        get => _targetPath;
+        set { this.RaiseAndSetIfChanged(ref _targetPath, value); this.RaisePropertyChanged(nameof(TargetStatus)); }
+    }
+    public string TargetStatus => string.IsNullOrWhiteSpace(TargetPath)
+        ? (Harman ? "Target: Harman 2018 (blend 0.5)" : "Target: flat")
+        : File.Exists(TargetPath) ? $"Target: {Path.GetFileName(TargetPath)} (Harman is ignored while a target file is set)"
+        : $"Target file not found: {TargetPath}";
+
     public string MicCalStatus => string.IsNullOrWhiteSpace(MicCalPath)
         ? "No microphone calibration: results include the mic's own response."
         : File.Exists(MicCalPath) ? $"Calibration: {Path.GetFileName(MicCalPath)} (subtracted from every measurement)"
@@ -266,7 +290,11 @@ public sealed class MeasureViewModel : ReactiveObject
     public string Mode => ModeIds[Math.Clamp(ModeIndex, 0, ModeIds.Length - 1)];
     private bool _harman;
     /// <summary>Off by default: in a chamber the target for a speaker is flat, and L3's RMS criteria assume flat.</summary>
-    public bool Harman { get => _harman; set => this.RaiseAndSetIfChanged(ref _harman, value); }
+    public bool Harman
+    {
+        get => _harman;
+        set { this.RaiseAndSetIfChanged(ref _harman, value); this.RaisePropertyChanged(nameof(TargetStatus)); }
+    }
     private double _maxGainDb = 12.0;
     public double MaxGainDb { get => _maxGainDb; set => this.RaiseAndSetIfChanged(ref _maxGainDb, Math.Clamp(value, 1, 20)); }
     private bool _matchChannels;
@@ -278,6 +306,7 @@ public sealed class MeasureViewModel : ReactiveObject
     public string CurveStatus => CurveConfig is null ? "No curve generated yet." : $"Curve ({_curveMode}): {CurveConfig}";
 
     private string? _appliedConfig;
+    private string? _curveTarget, _appliedTarget;   // the target the curve was made for, and the applied one's
     private string _appliedMode = "parametric";
     /// <summary>L3.2's graphic RMS per channel, which L3.4's parametric run must beat.</summary>
     public Dictionary<string, double> GraphicRms { get; } = new();
@@ -359,6 +388,8 @@ public sealed class MeasureViewModel : ReactiveObject
     public ReactiveCommand<Unit, Unit> OpenRunFolderCommand { get; }
     public ReactiveCommand<Unit, Unit> BrowseMicCalCommand { get; }
     public ReactiveCommand<Unit, Unit> ClearMicCalCommand { get; }
+    public ReactiveCommand<Unit, Unit> BrowseTargetCommand { get; }
+    public ReactiveCommand<Unit, Unit> ClearTargetCommand { get; }
     public ReactiveCommand<Unit, Unit> BrowsePythonCommand { get; }
     public ReactiveCommand<Unit, Unit> BrowseCurveGenCommand { get; }
     public ReactiveCommand<Unit, Unit> BrowseResultsCommand { get; }
@@ -451,7 +482,7 @@ public sealed class MeasureViewModel : ReactiveObject
             if (common.Count == 0) return;
             var run = await _service.CompareAsync(_appliedConfig, common, AfterIrs, _appliedMode,
                                                   _appliedMode == "parametric" ? GraphicRms : null,
-                                                  MicCalOrNull, Smoothing, OnLine, ct);
+                                                  MicCalOrNull, Smoothing, OnLine, ct, _appliedTarget);
             Add(run);
             if (_appliedMode == "graphic" && !run.Report.IsError)
                 foreach (var ch in common.Keys)
@@ -479,12 +510,14 @@ public sealed class MeasureViewModel : ReactiveObject
             StatusLine = "Measure 'before' first: there is nothing to correct.";
             return;
         }
-        var opt = new CurveOptions(Mode, Harman, MaxGainDb, MatchChannels && BeforeIrs.Count > 1);
+        if (TargetOrNull is { } t && !File.Exists(t)) { StatusLine = $"Target file not found: {t}"; return; }
+        var opt = new CurveOptions(Mode, Harman, MaxGainDb, MatchChannels && BeforeIrs.Count > 1, TargetOrNull);
         var run = await _service.GenerateCurveAsync(BeforeIrs, opt, MicCalOrNull, Smoothing, OnLine, ct);
         Add(run);
         if (!run.Report.IsError && run.Report.FilePath("config") is { } cfg)
         {
             _curveMode = Mode;
+            _curveTarget = TargetOrNull;
             CurveConfig = cfg;
         }
     });
@@ -510,6 +543,7 @@ public sealed class MeasureViewModel : ReactiveObject
         await SetLiveConfigAsync(() => Session.WriteTestConfigFrom(cfg), CurveLabel(cfg), ct);
         _appliedConfig = cfg;
         _appliedMode = _curveMode == "graphic" ? "graphic" : "parametric";   // "layers" compares as parametric
+        _appliedTarget = _curveTarget;
     });
 
     public Task BypassAsync() => Busy("Bypass", async ct =>
@@ -599,6 +633,7 @@ public sealed class MeasureViewModel : ReactiveObject
     internal IDialogService Dialogs => _dialogs;
     internal Action<Action> Post => _post;
     internal string? MicCal => MicCalOrNull;
+    internal string? Target => TargetOrNull;
     internal bool SessionActive => Session.IsActive;
     internal Task RunBusy(string what, Func<CancellationToken, Task> body) => Busy(what, body);
     internal void AddRun(RunEntry run) => Add(run);
@@ -617,6 +652,7 @@ public sealed class MeasureViewModel : ReactiveObject
         CurveConfig = config;
         _appliedConfig = config;
         _appliedMode = "parametric";
+        _appliedTarget = _curveTarget = TargetOrNull;
     }
 
     // ── Helpers ──────────────────────────────────────────────────────────────
@@ -624,6 +660,7 @@ public sealed class MeasureViewModel : ReactiveObject
     private static string CurveLabel(string path) => $"curve {Path.GetFileName(Path.GetDirectoryName(path))}/{Path.GetFileName(path)}";
 
     private string? MicCalOrNull => string.IsNullOrWhiteSpace(MicCalPath) ? null : MicCalPath;
+    private string? TargetOrNull => string.IsNullOrWhiteSpace(TargetPath) ? null : TargetPath;
 
     private async Task SetLiveConfigAsync(Action write, string label, CancellationToken ct)
     {
@@ -775,6 +812,7 @@ public sealed class MeasureViewModel : ReactiveObject
         _settings.ResultsRoot = ResultsRoot;
         _settings.EqApoConfigDir = EqApoConfigDir;
         _settings.MicCalPath = MicCalPath;
+        _settings.TargetCurvePath = TargetPath;
         _settings.OutputDevice = _outputDevice;
         _settings.InputDevice = _inputDevice;
         _settings.LoopbackDevice = _loopbackDevice;

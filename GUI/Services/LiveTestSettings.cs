@@ -20,6 +20,7 @@ public sealed class LiveTestSettings
     public string InputDevice { get; set; } = "";
     public string LoopbackDevice { get; set; } = "";
     public string MicCalPath { get; set; } = "";
+    public string TargetCurvePath { get; set; } = "";
     public int Takes { get; set; } = 3;
     public int SmoothingIndex { get; set; } = 3;
 
