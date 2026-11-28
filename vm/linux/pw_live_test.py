@@ -411,6 +411,8 @@ def run(args):
                           lambda: set_filters_scenario(rig, fs, tol, record)),
                          ("L5.4j EQ project via layers --preset + send",
                           lambda: layers_e2e(rig, fs, tol, out, record)),
+                         ("L5.4k curve layer as a FIR via layers --preset + send",
+                          lambda: curve_layer_e2e(rig, fs, tol, out, record)),
                          ("L5.4h graph rate change to 44.1 kHz",
                           lambda: rate_change(rig, record, tol))):
             try:
@@ -548,6 +550,64 @@ def layers_e2e(rig, fs, tol, out, record):
            filters=len(filters), active=sum(f["enabled"] for f in filters), preamp_db=pre,
            max_err_vs_project_db=round(vs_drawn, 4), send_output=s.stdout.strip().splitlines(),
            channels=ch)
+
+
+def curve_layer_e2e(rig, fs, tol, out, record):
+    """The EQ project's curve layer (frequency / gain points) -> `layers
+    --preset` (a version-2 preset with a minimum-phase FIR) -> `send`
+    (set_filters + set_fir) -> the daemon, measured. Then the same project
+    at another rate: `send` must refuse it and leave the daemon alone."""
+    from curvegen import export, fir, layers
+    name = "L5.4k curve layer as a FIR via layers --preset + send"
+    points = [[20.0, 6.0], [60.0, 6.0], [100.0, -4.0], [200.0, 0.0], [1000.0, 0.0],
+              [3000.0, 3.0], [8000.0, -6.0], [16000.0, -10.0]]
+    p = layers.new_project(fs, 31)
+    p["user"]["filters"] = [layers.make_filter("PK", 1000, 2, 3.0)]
+    p["curve"] = {"enabled": True, "name": "vm-curve", "points": points}
+    proj, preset = out / "curve_project.json", out / "curve_engine.json"
+    layers.save_project(p, str(proj))
+    configure()
+    cli = [sys.executable, "-m", "curvegen.cli"]
+    env = dict(os.environ, PYTHONPATH=str(REPO / "CurveGen"))
+    r = subprocess.run([*cli, "layers", "--project", str(proj), "--preset", str(preset)],
+                       capture_output=True, text=True, env=env)
+    s = subprocess.run([*cli, "send", "--preset", str(preset)], capture_output=True, text=True, env=env)
+    if r.returncode or s.returncode:
+        record(name, False, stderr=(r.stderr + s.stderr)[-800:], stdout=s.stdout[-400:])
+        return
+    data = export.read_preset(str(preset))
+    filters, pre = export.preset_to_filters(data)
+    taps, fir_sr = export.preset_to_fir(data)
+    time.sleep(0.4)
+    state = ipc({"cmd": "get_state"})
+    sig = sweep_signal(fs)
+    rec = rig.measure(sig)
+    # Bit-level: the daemon runs exactly these taps and filters.
+    ch = compare(rec, sig, fs, lambda f: filters_db(f, fs, filters, pre) + fir.fir_response_db(taps, f, fs), tol)
+    # Design: those taps deliver the curve the EQ tab draws (the ideal
+    # log-f interpolation), to within the FIR's resolution at its corners.
+    grid = grid_for(fs)
+    drawn = layers.total_response_db(p, grid) + layers.preamp_db(p)
+    meas = transfer_db(rec[:, 0].astype(float), sig[:, 0].astype(float), fs, grid)
+    vs_drawn = float(np.max(np.abs(meas - drawn)))
+    design_tol = 0.3
+    # Wrong rate: the same project designed for another rate is refused, nothing changes.
+    other = 44100 if fs != 44100 else 48000
+    p["sample_rate"] = other
+    proj2, preset2 = out / "curve_project_other_rate.json", out / "curve_engine_other_rate.json"
+    layers.save_project(p, str(proj2))
+    configure()
+    r2 = subprocess.run([*cli, "layers", "--project", str(proj2), "--preset", str(preset2)],
+                        capture_output=True, text=True, env=env)
+    s2 = subprocess.run([*cli, "send", "--preset", str(preset2)], capture_output=True, text=True, env=env)
+    after = ipc({"cmd": "get_state"})
+    refused = r2.returncode == 0 and s2.returncode == 1 and after.get("fir_length") == 0         and after.get("curve") == "bands"
+    record(name, all(c["pass"] for c in ch) and vs_drawn <= design_tol and fir_sr == fs
+           and state.get("fir_length") == len(taps) and state.get("curve") == "filters" and refused,
+           taps=len(taps), fir_sample_rate=fir_sr, state_fir_length=state.get("fir_length"),
+           max_err_vs_project_db=round(vs_drawn, 4), design_tolerance_db=design_tol,
+           other_rate=other, other_rate_refused=refused, other_rate_send=s2.stdout.strip().splitlines(),
+           send_output=s.stdout.strip().splitlines(), channels=ch)
 
 
 def live_update(rig, fs, record):
