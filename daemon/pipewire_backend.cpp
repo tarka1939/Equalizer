@@ -4,7 +4,7 @@
  * Implements a PipeWire "filter" node that:
  *   1. Receives PCM audio from the graph (any application's output).
  *   2. Applies the FIR + biquad EQ chain (DSP::EqPipeline): either the
- *      10-band set_bands curve or a set_filters list of PK/LSC/HSC filters.
+ *      10-band set_bands curve or a set_filters list of PK/LSC/HSC/LP/HP/BP/NO/AP filters.
  *   3. Passes the processed audio back out to the hardware sink.
  *
  * See pipewire_backend.h for the three-thread split; the short version is
@@ -58,6 +58,17 @@ static constexpr uint32_t kFilterChannels = 2;
 // it must be the engine's own.
 static_assert(kMaxFilters == DSP::FilterBank::kMaxFilters,
               "eq::kMaxFilters must equal DSP::FilterBank::kMaxFilters");
+
+// FilterKind is cast straight to DSP::FilterType below.
+static_assert(static_cast<int>(FilterKind::PK) == static_cast<int>(DSP::FilterType::Peaking)
+           && static_cast<int>(FilterKind::LSC) == static_cast<int>(DSP::FilterType::LowShelf)
+           && static_cast<int>(FilterKind::HSC) == static_cast<int>(DSP::FilterType::HighShelf)
+           && static_cast<int>(FilterKind::LP) == static_cast<int>(DSP::FilterType::LowPass)
+           && static_cast<int>(FilterKind::HP) == static_cast<int>(DSP::FilterType::HighPass)
+           && static_cast<int>(FilterKind::BP) == static_cast<int>(DSP::FilterType::BandPass)
+           && static_cast<int>(FilterKind::NO) == static_cast<int>(DSP::FilterType::Notch)
+           && static_cast<int>(FilterKind::AP) == static_cast<int>(DSP::FilterType::AllPass),
+              "eq::FilterKind must list DSP::FilterType's types in its order");
 
 // Upper bound on frames per callback that the interleave buffer is sized for.
 // The buffer is allocated once (non-RT) at this size and the RT path clamps

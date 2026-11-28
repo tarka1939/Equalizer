@@ -24,7 +24,7 @@ namespace ApoDsp
     //
     // RT-safe: no allocation, no locking, no blocking calls.
     //
-    // The APO runs a DSP::FilterBank (any list of PK / LSC / HSC biquads,
+    // The APO runs a DSP::FilterBank (any list of PK, LSC, HSC, LP, HP, BP, NO and AP biquads,
     // the same engine the daemon uses); the Equalizer10Band overload is the
     // same pipeline for the fixed 10 bands.
     uint32_t ProcessBlock(const float* in, float* out, uint32_t frameCount,

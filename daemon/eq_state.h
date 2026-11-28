@@ -24,8 +24,10 @@ static constexpr float kDefaultGainDb[kBandCount] = {
 /// header-only eq_state/wasapi tests do not link.
 static constexpr uint32_t kMaxFilters = 128;
 
-/// Filter types, in DSP::FilterType's order: PK, LSC, HSC.
-enum class FilterKind : uint8_t { PK = 0, LSC = 1, HSC = 2 };
+/// Filter types, in DSP::FilterType's order (pipewire_backend.cpp casts one
+/// to the other and static_asserts the order). Gain matters to PK, LSC and
+/// HSC only.
+enum class FilterKind : uint8_t { PK = 0, LSC = 1, HSC = 2, LP = 3, HP = 4, BP = 5, NO = 6, AP = 7 };
 
 /// One filter of a `set_filters` curve, as the IPC layer validated it.
 struct Filter {

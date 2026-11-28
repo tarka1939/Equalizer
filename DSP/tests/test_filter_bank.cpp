@@ -1,10 +1,15 @@
 /*
  * test_filter_bank.cpp -- Unit tests for DSP::FilterBank, the arbitrary
- * PK/LSC/HSC biquad list that replaces the fixed 10-band cascade.
+ * biquad list (PK, LSC, HSC, LP, HP, BP, NO, AP) that replaced the fixed
+ * 10-band cascade.
  *
- * Two kinds of check:
- *   - bit-exact against Equalizer10Band for a 10-band peaking curve, so the
- *     legacy path is unchanged by the switch;
+ * Three kinds of check:
+ *   - sample by sample against a double-precision reference written out
+ *     here from Equalizer APO's BiQuad.cpp, for every type and at 48, 96 and
+ *     192 kHz, so the engine is Equalizer APO's biquad;
+ *   - close to Equalizer10Band for a 10-band peaking curve: not bit-exact
+ *     any more, since FilterBank went to double coefficients and history
+ *     and the old engine is float, but within float rounding;
  *   - measured with sines against the magnitudes CurveGen's own model
  *     (curvegen/layers.py::filter_response_db) predicts, so the engine and
  *     the EQ project agree on what a filter list sounds like.
@@ -63,13 +68,14 @@ std::vector<float> Noise(uint32_t frames, uint32_t channels, uint32_t seed) {
 
 // Gain in dB the bank applies to a sine at `hz`: one second of stereo sine,
 // RMS of the second half (an integer number of cycles for the frequencies
-// used here) against the input's.
-double MeasureDb(FilterBank& bank, double hz) {
-    const uint32_t frames = static_cast<uint32_t>(kSr);
+// used here) against the input's. `sr` must be the rate the bank was
+// prepared at.
+double MeasureDb(FilterBank& bank, double hz, float sr = kSr) {
+    const uint32_t frames = static_cast<uint32_t>(sr);
     std::vector<float> buf(static_cast<size_t>(frames) * kCh);
     const double pi = 3.14159265358979323846;
     for (uint32_t i = 0; i < frames; ++i) {
-        const float x = static_cast<float>(0.25 * std::sin(2.0 * pi * hz * i / kSr));
+        const float x = static_cast<float>(0.25 * std::sin(2.0 * pi * hz * i / sr));
         buf[i * kCh] = x;
         buf[i * kCh + 1] = x;
     }
@@ -83,6 +89,54 @@ double MeasureDb(FilterBank& bank, double hz) {
     }
     return 10.0 * std::log10(eOut / eIn);
 }
+
+// Equalizer APO's BiQuad (filters/BiQuad.cpp, GPL v2+, Jonas Thedering),
+// written out independently of FilterBank.cpp: double coefficients, Direct
+// Form I in double, the Q form of alpha. One channel.
+struct RefBiquad {
+    double b0, b1, b2, a1, a2, x1 = 0, x2 = 0, y1 = 0, y2 = 0;
+    RefBiquad(FilterType type, double dbGain, double freq, double srate, double q) {
+        const double pi = 3.14159265358979323846;
+        const bool shelfOrPeak = type == FilterType::Peaking || type == FilterType::LowShelf
+                              || type == FilterType::HighShelf;
+        const double A = std::pow(10.0, dbGain / (shelfOrPeak ? 40.0 : 20.0));
+        const double omega = 2 * pi * freq / srate;
+        const double sn = std::sin(omega), cs = std::cos(omega);
+        const double alpha = sn / (2 * q);
+        const double beta = 2 * std::sqrt(A) * alpha;
+        double B0 = 1, B1 = 0, B2 = 0, A0 = 1, A1 = 0, A2 = 0;
+        switch (type) {
+        case FilterType::LowPass:
+            B0 = (1 - cs) / 2; B1 = 1 - cs; B2 = (1 - cs) / 2; A0 = 1 + alpha; A1 = -2 * cs; A2 = 1 - alpha; break;
+        case FilterType::HighPass:
+            B0 = (1 + cs) / 2; B1 = -(1 + cs); B2 = (1 + cs) / 2; A0 = 1 + alpha; A1 = -2 * cs; A2 = 1 - alpha; break;
+        case FilterType::BandPass:
+            B0 = alpha; B1 = 0; B2 = -alpha; A0 = 1 + alpha; A1 = -2 * cs; A2 = 1 - alpha; break;
+        case FilterType::Notch:
+            B0 = 1; B1 = -2 * cs; B2 = 1; A0 = 1 + alpha; A1 = -2 * cs; A2 = 1 - alpha; break;
+        case FilterType::AllPass:
+            B0 = 1 - alpha; B1 = -2 * cs; B2 = 1 + alpha; A0 = 1 + alpha; A1 = -2 * cs; A2 = 1 - alpha; break;
+        case FilterType::Peaking:
+            B0 = 1 + alpha * A; B1 = -2 * cs; B2 = 1 - alpha * A;
+            A0 = 1 + alpha / A; A1 = -2 * cs; A2 = 1 - alpha / A; break;
+        case FilterType::LowShelf:
+            B0 = A * ((A + 1) - (A - 1) * cs + beta); B1 = 2 * A * ((A - 1) - (A + 1) * cs);
+            B2 = A * ((A + 1) - (A - 1) * cs - beta); A0 = (A + 1) + (A - 1) * cs + beta;
+            A1 = -2 * ((A - 1) + (A + 1) * cs); A2 = (A + 1) + (A - 1) * cs - beta; break;
+        case FilterType::HighShelf:
+            B0 = A * ((A + 1) + (A - 1) * cs + beta); B1 = -2 * A * ((A - 1) + (A + 1) * cs);
+            B2 = A * ((A + 1) + (A - 1) * cs - beta); A0 = (A + 1) - (A - 1) * cs + beta;
+            A1 = 2 * ((A - 1) - (A + 1) * cs); A2 = (A + 1) - (A - 1) * cs - beta; break;
+        }
+        b0 = B0 / A0; b1 = B1 / A0; b2 = B2 / A0; a1 = A1 / A0; a2 = A2 / A0;
+    }
+    float Process(float in) {
+        const double x = in;
+        const double y = b0 * x + b1 * x1 + b2 * x2 - a1 * y1 - a2 * y2;
+        x2 = x1; x1 = x; y2 = y1; y1 = y;
+        return static_cast<float>(y);
+    }
+};
 
 // ── Tests ─────────────────────────────────────────────────────────────────
 
@@ -106,7 +160,7 @@ void Empty_IsPassthrough() {
     for (size_t i = 0; i < in.size(); ++i) CHECK(out[i] == in[i]);
 }
 
-void PeakingBands_BitIdenticalToEqualizer10Band() {
+void PeakingBands_MatchEqualizer10BandWithinFloatRounding() {
     const std::array<float, 10> centres = { 31, 62, 125, 250, 500, 1000, 2000, 4000, 8000, 16000 };
     const std::array<float, 10> gains = { 3, -2, 1.5f, 0, -4, 2, 0.5f, -1, 6, -3 };
 
@@ -118,11 +172,119 @@ void PeakingBands_BitIdenticalToEqualizer10Band() {
     ref.Prepare(kSr, kCh);
     ref.SetBandsPeaking(centres, gains, 0.9f);
 
+    // FilterBank is double inside, Equalizer10Band float. On +/-0.5 noise
+    // they differ by about 1.3e-4 (-72 dB), and that difference is the old
+    // engine's float error: against a double cascade of the same ten
+    // filters, FilterBank is far closer.
     auto in = Noise(777, kCh, 3);
     std::vector<float> a(in.size()), b(in.size());
     bank.Process(in.data(), a.data(), 777, kCh);
     ref.Process(in.data(), b.data(), 777, kCh);
-    for (size_t i = 0; i < in.size(); ++i) CHECK(a[i] == b[i]);
+
+    std::vector<RefBiquad> exact;
+    for (uint32_t ch = 0; ch < kCh; ++ch)
+        for (size_t k = 0; k < centres.size(); ++k)
+            exact.emplace_back(FilterType::Peaking, gains[k], centres[k], kSr, 0.9);
+    double vsOld = 0.0, bankErr = 0.0, oldErr = 0.0;
+    for (size_t i = 0; i < in.size(); ++i) {
+        float x = in[i];
+        const size_t ch = i % kCh;
+        for (size_t k = 0; k < centres.size(); ++k)
+            x = exact[ch * centres.size() + k].Process(x);
+        vsOld = std::fmax(vsOld, std::fabs(a[i] - b[i]));
+        bankErr = std::fmax(bankErr, std::fabs(a[i] - x));
+        oldErr = std::fmax(oldErr, std::fabs(b[i] - x));
+    }
+    CHECK(vsOld < 5e-4);
+    CHECK(bankErr < 1e-6);
+    CHECK(bankErr * 10.0 < oldErr);
+}
+
+void EveryType_IsEqualizerApoBiquad_AtEveryRate() {
+    // Sample by sample against RefBiquad. The engine rounds to float only at
+    // its output, as the reference does, so the two agree to float rounding.
+    struct Case { FilterType t; float fc, q, g; };
+    const Case cases[] = {
+        { FilterType::Peaking, 31, 4, 6 },      { FilterType::LowShelf, 25, 0.7f, -6 },
+        { FilterType::HighShelf, 9000, 0.7f, 4 }, { FilterType::LowPass, 20, 0.7071f, 0 },
+        { FilterType::LowPass, 8000, 2, 5 },     { FilterType::HighPass, 20, 0.7071f, 0 },
+        { FilterType::HighPass, 80, 0.5f, -3 },  { FilterType::BandPass, 1000, 0.1f, 0 },
+        { FilterType::Notch, 800, 30, 0 },       { FilterType::AllPass, 900, 0.707f, 0 },
+    };
+    for (float sr : { 48000.0f, 96000.0f, 192000.0f }) {
+        for (const auto& c : cases) {
+            FilterBank bank;
+            bank.Prepare(sr, 1);
+            const FilterSpec s = Spec(c.t, c.fc, c.q, c.g);
+            CHECK(bank.SetFilters(&s, 1));
+            RefBiquad ref(c.t, c.g, c.fc, sr, c.q);
+            auto in = Noise(2000, 1, 11);
+            std::vector<float> out(in.size());
+            bank.Process(in.data(), out.data(), 2000, 1);
+            double worst = 0.0;
+            for (size_t i = 0; i < in.size(); ++i)
+                worst = std::fmax(worst, std::fabs(out[i] - ref.Process(in[i])));
+            CHECK(worst < 1e-6);
+        }
+    }
+}
+
+void NewTypes_HaveTheirShape() {
+    FilterBank lp, hp, bp, no, ap;
+    for (FilterBank* b : { &lp, &hp, &bp, &no, &ap }) b->Prepare(kSr, kCh);
+    const FilterSpec l = Spec(FilterType::LowPass, 1000, 0.70710678f, 0);
+    const FilterSpec h = Spec(FilterType::HighPass, 1000, 0.70710678f, 0);
+    const FilterSpec p = Spec(FilterType::BandPass, 1000, 2, 0);
+    const FilterSpec n = Spec(FilterType::Notch, 1000, 30, 0);
+    const FilterSpec a = Spec(FilterType::AllPass, 1000, 0.7f, 0);
+    CHECK(lp.SetFilters(&l, 1)); CHECK(hp.SetFilters(&h, 1)); CHECK(bp.SetFilters(&p, 1));
+    CHECK(no.SetFilters(&n, 1)); CHECK(ap.SetFilters(&a, 1));
+    // Butterworth: -3.01 dB at Fc, 12 dB/oct beyond it.
+    CHECK_NEAR(MeasureDb(lp, 1000), -3.0103, 0.01);
+    CHECK_NEAR(MeasureDb(lp, 100), 0.0, 0.01);
+    CHECK_NEAR(MeasureDb(lp, 8000) - MeasureDb(lp, 4000), -12.0, 1.5);   // bilinear warp steepens it
+    CHECK_NEAR(MeasureDb(hp, 1000), -3.0103, 0.01);
+    CHECK_NEAR(MeasureDb(hp, 10000), 0.0, 0.01);
+    CHECK_NEAR(MeasureDb(hp, 125) - MeasureDb(hp, 250), -12.0, 0.2);
+    // Band-pass: 0 dB at Fc, falling either side.
+    CHECK_NEAR(MeasureDb(bp, 1000), 0.0, 0.01);
+    CHECK(MeasureDb(bp, 250) < -10.0);
+    CHECK(MeasureDb(bp, 4000) < -10.0);
+    // Notch: deep at Fc, flat an octave away.
+    CHECK(MeasureDb(no, 1000) < -40.0);
+    CHECK_NEAR(MeasureDb(no, 500), 0.0, 0.05);
+    CHECK_NEAR(MeasureDb(no, 2000), 0.0, 0.05);
+    // All-pass: flat everywhere.
+    for (double hz : { 50.0, 500.0, 1000.0, 2000.0, 12000.0 })
+        CHECK_NEAR(MeasureDb(ap, hz), 0.0, 0.01);
+}
+
+void PassFilters_IgnoreTheGain() {
+    // As in Equalizer APO: only PK and the shelves use Gain.
+    for (FilterType t : { FilterType::LowPass, FilterType::HighPass, FilterType::BandPass,
+                          FilterType::Notch, FilterType::AllPass }) {
+        FilterBank a, b;
+        a.Prepare(kSr, 1); b.Prepare(kSr, 1);
+        const FilterSpec s0 = Spec(t, 700, 0.9f, 0), s1 = Spec(t, 700, 0.9f, 12);
+        CHECK(a.SetFilters(&s0, 1)); CHECK(b.SetFilters(&s1, 1));
+        auto in = Noise(300, 1, 12);
+        std::vector<float> x(in.size()), y(in.size());
+        a.Process(in.data(), x.data(), 300, 1);
+        b.Process(in.data(), y.data(), 300, 1);
+        for (size_t i = 0; i < in.size(); ++i) CHECK(x[i] == y[i]);
+    }
+}
+
+void LowCornerAtHighRate_IsAccurate() {
+    // The reason the coefficients are double: a 20 Hz Butterworth high-pass
+    // at 192 kHz. With float coefficients it was 0.7 dB off.
+    const float sr = 192000.0f;
+    FilterBank bank;
+    bank.Prepare(sr, kCh);
+    const FilterSpec s = Spec(FilterType::HighPass, 20, 0.70710678f, 0);
+    CHECK(bank.SetFilters(&s, 1));
+    CHECK_NEAR(MeasureDb(bank, 20, sr), -3.0103, 0.02);
+    CHECK_NEAR(MeasureDb(bank, 1000, sr), 0.0, 0.01);
 }
 
 void InPlace_MatchesOutOfPlace() {
@@ -205,7 +367,9 @@ void InvalidLists_AreRejectedAndChangeNothing() {
         Spec(FilterType::Peaking, -5, 1, 1),
         Spec(FilterType::LowShelf, 100, 0, 1),
         Spec(FilterType::HighShelf, 100, -1, 1),
-        Spec(static_cast<FilterType>(7), 100, 1, 1),
+        Spec(static_cast<FilterType>(99), 100, 1, 1),
+        Spec(FilterType::Notch, 100, 0, 0),
+        Spec(FilterType::LowPass, nan, 0.7f, 0),
         Spec(FilterType::Peaking, 100, 1, 1e6f),   // pow overflows
     };
     for (const auto& b : bad) {
@@ -285,9 +449,10 @@ void Channels_AreFilteredIndependently() {
 }
 
 void DesignBiquad_PeakingMatchesBiquadSetPeaking() {
-    // Same coefficients as Biquad::SetPeaking, including its clamps: probe
+    // Same filter as Biquad::SetPeaking, including its clamps: probe
     // through a one-filter bank against a Biquad at an Fc past Nyquist and
-    // a tiny Q.
+    // a tiny Q. Biquad is float and FilterBank double, so they agree to
+    // rounding rather than bit for bit.
     const float cases[][3] = { { 1000, 1, 6 }, { 30000, 2, -3 }, { 0.5f, 0.0001f, 2 } };
     for (const auto& c : cases) {
         DSP::Biquad bq;
@@ -301,7 +466,7 @@ void DesignBiquad_PeakingMatchesBiquadSetPeaking() {
         std::vector<float> a(100), b(100);
         bank.Process(in.data(), a.data(), 100, 1);
         bq.Process(in.data(), b.data(), 100, 1);
-        for (int i = 0; i < 100; ++i) CHECK(a[i] == b[i]);
+        for (int i = 0; i < 100; ++i) CHECK(std::fabs(a[i] - b[i]) < 1e-4f);
     }
 }
 
@@ -310,7 +475,11 @@ void DesignBiquad_PeakingMatchesBiquadSetPeaking() {
 int main() {
     RUN_TEST(Unprepared_IsPassthrough);
     RUN_TEST(Empty_IsPassthrough);
-    RUN_TEST(PeakingBands_BitIdenticalToEqualizer10Band);
+    RUN_TEST(PeakingBands_MatchEqualizer10BandWithinFloatRounding);
+    RUN_TEST(EveryType_IsEqualizerApoBiquad_AtEveryRate);
+    RUN_TEST(NewTypes_HaveTheirShape);
+    RUN_TEST(PassFilters_IgnoreTheGain);
+    RUN_TEST(LowCornerAtHighRate_IsAccurate);
     RUN_TEST(InPlace_MatchesOutOfPlace);
     RUN_TEST(Response_MatchesCurveGenModel);
     RUN_TEST(Shelves_ReachTheirGainAwayFromFc);

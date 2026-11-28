@@ -9,14 +9,33 @@
 
 namespace DSP
 {
-    // The filter types the engine carries. They are the same three
-    // CurveGen's EQ layers write (curvegen/layers.py) and Equalizer APO reads:
-    // PK, LSC and HSC, all RBJ Audio EQ Cookbook biquads, shelves with Q.
+    // The filter types the engine carries: every biquad Equalizer APO's
+    // "Filter:" command has (its BiQuad.cpp), so a CurveGen EQ project
+    // (curvegen/layers.py) means the same thing on both hosts. All are RBJ
+    // Audio EQ Cookbook biquads with a Q. Equalizer APO's other spellings
+    // (corner-frequency "LS 12dB" shelves, "LSC x dB" slopes, "BW Oct") are
+    // the same biquads with a converted Fc or Q; CurveGen converts them
+    // before they reach the engine. Gain matters only to PK, LSC and HSC.
     enum class FilterType : uint8_t
     {
         Peaking = 0,   // "PK"
         LowShelf = 1,  // "LSC"
         HighShelf = 2, // "HSC"
+        LowPass = 3,   // "LP"  (12 dB/oct; Q 0.7071 is Butterworth)
+        HighPass = 4,  // "HP"
+        BandPass = 5,  // "BP"  (0 dB at Fc, constant peak gain)
+        Notch = 6,     // "NO"
+        AllPass = 7,   // "AP"  (flat magnitude, phase turns 360 degrees at Fc)
+    };
+
+    // Biquad coefficients, normalised to a0 = 1, in double. Single precision
+    // is not enough for a low corner at a high rate: a 20 Hz high-pass with
+    // float coefficients is 0.15 dB off at 96 kHz and 0.7 dB at 192 kHz,
+    // because its poles sit that close to z = 1. Equalizer APO designs and
+    // runs its biquads in double for the same reason.
+    struct BiquadCoeffs
+    {
+        double b0 = 1.0, b1 = 0.0, b2 = 0.0, a1 = 0.0, a2 = 0.0;
     };
 
     // One filter as the user (or CurveGen) specifies it.
@@ -29,17 +48,18 @@ namespace DSP
         bool enabled = true;
     };
 
-    // RBJ cookbook coefficients for `spec` at `sampleRate`, normalised to
-    // a0 = 1. The formulas are the ones curvegen/layers.py::_coeffs uses, so
-    // the engine and CurveGen's prediction agree. Fc is clamped to
-    // [1 Hz, 0.99 * Nyquist] and Q to >= 0.001, exactly as Biquad::SetPeaking
-    // does, so a peaking spec gives bit-identical coefficients to it.
-    // Returns false (and leaves `out` untouched) if an argument or a result
-    // is non-finite. Non-RT (sin/cos/pow).
-    bool DesignBiquad(const FilterSpec& spec, float sampleRate, Biquad::Coeffs& out) noexcept;
+    // RBJ cookbook coefficients for `spec` at `sampleRate`, in double. The
+    // formulas are Equalizer APO's (BiQuad.cpp) and the ones
+    // curvegen/layers.py::_coeffs uses, so the engine, Equalizer APO and
+    // CurveGen's prediction agree. Fc is clamped to [1 Hz, 0.99 * Nyquist]
+    // and Q to >= 0.001, as Biquad::SetPeaking does. Returns false (and
+    // leaves `out` untouched) if an argument or a result is non-finite or the
+    // type is unknown. Non-RT (sin/cos/pow).
+    bool DesignBiquad(const FilterSpec& spec, float sampleRate, BiquadCoeffs& out) noexcept;
 
     // An arbitrary list of up to kMaxFilters biquads, cascaded: the engine
-    // that replaces the fixed 10-band Equalizer10Band.
+    // that replaced the fixed 10-band Equalizer10Band. Coefficients and
+    // filter history are double; samples go in and out as float.
     //
     // RT-safety:
     //   - Prepare() is non-RT (allocates the per-channel filter history) and
@@ -105,12 +125,12 @@ namespace DSP
     private:
         struct ChannelState
         {
-            float x1, x2, y1, y2;
+            double x1, x2, y1, y2;
         };
 
         struct Table
         {
-            std::array<Biquad::Coeffs, kMaxFilters> coeffs;
+            std::array<BiquadCoeffs, kMaxFilters> coeffs;
             uint32_t count;
         };
 

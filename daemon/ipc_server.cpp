@@ -200,16 +200,17 @@ bool JsonHasKey(const std::string& json, const std::string& key) {
     return pos < json.size() && json[pos] == ':';
 }
 
+/// set_filters' type names, indexed by FilterKind.
+const char* const kFilterKindNames[] = { "PK", "LSC", "HSC", "LP", "HP", "BP", "NO", "AP" };
+
 const char* FilterKindName(FilterKind k) {
-    switch (k) {
-        case FilterKind::LSC: return "LSC";
-        case FilterKind::HSC: return "HSC";
-        default:              return "PK";
-    }
+    const auto i = static_cast<size_t>(k);
+    return i < sizeof(kFilterKindNames) / sizeof(kFilterKindNames[0]) ? kFilterKindNames[i] : "PK";
 }
 
 /// Parse set_filters' "filters": [ {...}, ... ] into `out`. Each object needs
-/// "type" ("PK", "LSC" or "HSC"), "fc", "q" and "gain_db"; "enabled" is
+/// "type" (PK, LSC, HSC, LP, HP, BP, NO or AP), "fc", "q" and "gain_db"
+/// (which only PK, LSC and HSC use); "enabled" is
 /// optional (default true). Values are range-checked against what
 /// DSP::FilterBank and CurveGen (curvegen/layers.py::validate_filter) accept:
 /// 0 < fc < Nyquist of `sampleRate`, 0 < q <= kMaxFilterQ, |gain_db| <=
@@ -241,10 +242,15 @@ bool JsonGetFilters(const std::string& json, float sampleRate,
 
         Filter f;
         const std::string type = JsonGetString(obj, "type");
-        if (type == "PK")       f.type = FilterKind::PK;
-        else if (type == "LSC") f.type = FilterKind::LSC;
-        else if (type == "HSC") f.type = FilterKind::HSC;
-        else { error = idx + "type must be PK, LSC or HSC"; return false; }
+        bool known = false;
+        for (size_t k = 0; k < sizeof(kFilterKindNames) / sizeof(kFilterKindNames[0]); ++k) {
+            if (type == kFilterKindNames[k]) {
+                f.type = static_cast<FilterKind>(k);
+                known = true;
+                break;
+            }
+        }
+        if (!known) { error = idx + "type must be PK, LSC, HSC, LP, HP, BP, NO or AP"; return false; }
         for (const char* key : { "fc", "q", "gain_db" }) {
             if (!JsonHasKey(obj, key)) { error = idx + "missing " + key; return false; }
         }

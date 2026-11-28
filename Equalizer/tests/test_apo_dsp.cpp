@@ -161,10 +161,12 @@ void ProcessBlock_MultiChannelInterleavedFrameCount() {
         CHECK_NEAR(out[i], in[i], 1e-6f);
 }
 
-void ProcessBlock_FilterBankMatchesTheTenBandEqBitExactly() {
+void ProcessBlock_FilterBankMatchesTheTenBandEqWithinRounding() {
     // The APO switched from Equalizer10Band to FilterBank (Equalizer::m_eq).
     // On the same 10-band curve the whole block pipeline -- gain, EQ, clamp
-    // -- must give the same samples, so nothing the APO outputs changed.
+    // -- gives the same samples to within the old engine's float rounding.
+    // (Bit for bit until FilterBank's coefficients and history went to
+    // double: test_filter_bank.cpp shows the difference is the old error.)
     const std::array<float, 10> centres{31, 62, 125, 250, 500, 1000, 2000, 4000, 8000, 16000};
     const std::array<float, 10> gains{4, 3, 0, -2, 0, 0, 1, -3, 5, 2};
     const uint32_t frames = 2048, channels = 2;
@@ -186,10 +188,10 @@ void ProcessBlock_FilterBankMatchesTheTenBandEqBitExactly() {
         ApoDsp::ProcessBlock(in.data() + blk * channels, a.data() + blk * channels, 512, channels, 0.9f, ten);
         ApoDsp::ProcessBlock(in.data() + blk * channels, b.data() + blk * channels, 512, channels, 0.9f, bank);
     }
-    size_t mismatches = 0;
+    float worst = 0.0f;
     for (size_t i = 0; i < in.size(); ++i)
-        mismatches += (a[i] != b[i]);
-    CHECK(mismatches == 0);
+        worst = std::fmax(worst, std::fabs(a[i] - b[i]));
+    CHECK(worst < 1e-3f);   // measured 5.0e-4 on this 0.6 chirp: -62 dB
 }
 
 void ProcessBlock_UnpreparedFilterBankIsPassthrough() {
@@ -212,7 +214,7 @@ int main() {
     RUN_TEST(ProcessBlock_ClampsNegativeOverrange);
     RUN_TEST(ProcessBlock_InPlaceMatchesOutOfPlace);
     RUN_TEST(ProcessBlock_MultiChannelInterleavedFrameCount);
-    RUN_TEST(ProcessBlock_FilterBankMatchesTheTenBandEqBitExactly);
+    RUN_TEST(ProcessBlock_FilterBankMatchesTheTenBandEqWithinRounding);
     RUN_TEST(ProcessBlock_UnpreparedFilterBankIsPassthrough);
 
     std::printf("\n%d checks, %d failures\n", g_checks, g_failures);

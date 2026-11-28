@@ -408,12 +408,14 @@ void ApoProcess_AppliesTheCurveConfiguredByLockForProcess() {
     CHECK(bassPeak > 0.30f);
 }
 
-void ApoProcess_OutputIsBitExactWithTheTenBandEngineItReplaced() {
+void ApoProcess_OutputMatchesTheTenBandEngineItReplaced() {
     // Equalizer::m_eq became a DSP::FilterBank (was DSP::Equalizer10Band).
     // Drive the real LockForProcess() -> APOProcess() path on a stereo
-    // chirp and compare with the old engine set to the same default curve:
-    // every sample must be identical, so the L4 results on real hardware
-    // (LIVE_TEST_PLAN.md) still describe this DLL.
+    // chirp and compare with the old engine set to the same default curve.
+    // Every sample was identical until FilterBank went to double
+    // coefficients and history; now they agree to the old engine's float
+    // rounding (well under the 0.25 dB L4 judged by), so the L4 results on
+    // real hardware (LIVE_TEST_PLAN.md) still describe this DLL.
     const DWORD  sr       = 48000;
     const WORD   channels = 2;
     const UINT32 frames   = 4096;
@@ -462,10 +464,10 @@ void ApoProcess_OutputIsBitExactWithTheTenBandEngineItReplaced() {
     std::vector<float> ref(in.size());
     ApoDsp::ProcessBlock(in.data(), ref.data(), frames, channels, 1.0f, ten);
 
-    size_t mismatches = 0;
+    float worst = 0.0f;
     for (size_t i = 0; i < ref.size(); ++i)
-        mismatches += (out[i] != ref[i]);
-    CHECK(mismatches == 0);
+        worst = std::fmax(worst, std::fabs(out[i] - ref[i]));
+    CHECK(worst < 1e-3f);   // -60 dB below full scale; the signal is 0.3
     CHECK(out[2 * (frames - 1) + 1] != in[2 * (frames - 1) + 1]);   // and the curve is not flat
 }
 
@@ -525,7 +527,7 @@ int main() {
     RUN_TEST(DllCanUnloadNow_TracksLocksAndLiveObjects);
     RUN_TEST(ApoProcess_WithoutLockForProcessLeavesOutputUntouched);
     RUN_TEST(ApoProcess_AppliesTheCurveConfiguredByLockForProcess);
-    RUN_TEST(ApoProcess_OutputIsBitExactWithTheTenBandEngineItReplaced);
+    RUN_TEST(ApoProcess_OutputMatchesTheTenBandEngineItReplaced);
     RUN_TEST(ApoProcess_ZeroInputConnectionsIsNoOp);
     RUN_TEST(ApoProcess_ZeroFrameCountSetsOutputFrameCountToZero);
 

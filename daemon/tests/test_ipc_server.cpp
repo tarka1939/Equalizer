@@ -172,6 +172,39 @@ void IpcServer_SetFiltersValidUpdatesStateAndAcks() {
     server.Stop();
 }
 
+void IpcServer_SetFiltersTakesEveryType() {
+    // All eight engine types, in FilterKind order, reported back by name.
+    eq::EqState state;
+    eq::IpcServer server(&state);
+    CHECK(server.Start());
+    TestClient client;
+    CHECK(client.Connect(eq::IpcServer::kSocketPath));
+
+    const char* names[] = { "PK", "LSC", "HSC", "LP", "HP", "BP", "NO", "AP" };
+    std::string cmd = R"({"cmd":"set_filters","filters":[)";
+    for (int i = 0; i < 8; ++i) {
+        if (i) cmd += ",";
+        cmd += std::string(R"({"type":")") + names[i] + R"(","fc":)" + std::to_string(100 * (i + 1))
+             + R"(,"q":0.7,"gain_db":0})";
+    }
+    cmd += "]}";
+    std::string resp = client.SendCommand(cmd);
+    CHECK(resp.find("\"ok\":true") != std::string::npos);
+
+    std::array<eq::Filter, eq::kMaxFilters> out{};
+    uint32_t n = 0;
+    CHECK(state.ConsumePendingFilters(out, n));
+    CHECK(n == 8u);
+    for (uint32_t i = 0; i < n && i < 8; ++i)
+        CHECK(static_cast<int>(out[i].type) == static_cast<int>(i));
+
+    const std::string st = client.SendCommand(R"({"cmd":"get_state"})");
+    for (int i = 0; i < 8; ++i)
+        CHECK(st.find(std::string(R"({"type":")") + names[i] + R"(","fc":)" + std::to_string(100 * (i + 1)))
+              != std::string::npos);
+    server.Stop();
+}
+
 void IpcServer_SetFiltersEmptyListClearsCurve() {
     eq::EqState state;
     eq::IpcServer server(&state);
@@ -198,7 +231,9 @@ void IpcServer_SetFiltersRejectsBadFilters() {
     const char* bad[] = {
         R"({"cmd":"set_filters"})",                                                   // no array
         R"({"cmd":"set_filters","filters":[1,2]})",                                   // not objects
-        R"({"cmd":"set_filters","filters":[{"type":"BP","fc":100,"q":1,"gain_db":1}]})",
+        R"({"cmd":"set_filters","filters":[{"type":"XX","fc":100,"q":1,"gain_db":1}]})",
+        R"({"cmd":"set_filters","filters":[{"type":"lp","fc":100,"q":1,"gain_db":0}]})",  // case matters
+        R"({"cmd":"set_filters","filters":[{"type":"LPQ","fc":100,"q":1,"gain_db":0}]})", // Equalizer APO spelling: CurveGen converts it
         R"({"cmd":"set_filters","filters":[{"type":"PK","q":1,"gain_db":1}]})",       // no fc
         R"({"cmd":"set_filters","filters":[{"type":"PK","fc":100,"gain_db":1}]})",    // no q
         R"({"cmd":"set_filters","filters":[{"type":"PK","fc":100,"q":1}]})",          // no gain
@@ -649,6 +684,7 @@ void IpcServer_StopJoinsIdleClientsAndIsIdempotent() {
 int main() {
     RUN_TEST(IpcServer_SetBandsValidUpdatesStateAndAcks);
     RUN_TEST(IpcServer_SetFiltersValidUpdatesStateAndAcks);
+    RUN_TEST(IpcServer_SetFiltersTakesEveryType);
     RUN_TEST(IpcServer_SetFiltersEmptyListClearsCurve);
     RUN_TEST(IpcServer_SetFiltersRejectsBadFilters);
     RUN_TEST(IpcServer_SetBandsWrongLengthIsRejected);

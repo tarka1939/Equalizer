@@ -128,10 +128,12 @@ private:
     UINT32 m_channels = 0;
 
     // The EQ this APO instance runs audio through: a DSP::FilterBank (any
-    // list of up to 128 PK / LSC / HSC biquads, the daemon's engine too).
-    // LockForProcess() gives it the default 10-band curve -- designed exactly
-    // as Equalizer10Band did (DSP/tests/test_filter_bank.cpp pins that
-    // bit-exact), so what the APO outputs did not change with the switch.
+    // list of up to 128 biquads, PK, LSC, HSC, LP, HP, BP, NO and AP, the daemon's engine
+    // too). LockForProcess() gives it the default 10-band curve, the same
+    // filters Equalizer10Band ran. The output matched that engine bit for bit
+    // until FilterBank went to double coefficients and history; it now
+    // differs by the old engine's float rounding only (-60 dB,
+    // ApoProcess_OutputMatchesTheTenBandEngineItReplaced).
     //
     // This used to be two *separate* function-local `static
     // DSP::Equalizer10Band s_eq` objects -- one in LockForProcess(), one in

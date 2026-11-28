@@ -25,7 +25,7 @@ For deeper architectural context (data flow, RT-safety model, IPC protocol, know
 Equalizer/
 ├── CMakeLists.txt          # Root build: DSP lib + daemon + WavEqTest
 ├── DSP/                    # Platform-agnostic biquad / 10-band EQ (C++)
-│   ├── FilterBank.{h,cpp}  # The IIR engine every host runs: up to 128 PK/LSC/HSC filters, RT-safe swap
+│   ├── FilterBank.{h,cpp}  # The IIR engine every host runs: up to 128 biquads (Equalizer APO's 8 types), double, RT-safe swap
 │   ├── EqPipeline.{h,cpp}  # FIR (OverlapAdd) then FilterBank; what the PipeWire backend drives
 │   └── OverlapAdd.{h,cpp}  # FFT block-convolution engine (the FIR stage of EqPipeline)
 ├── daemon/                 # Cross-platform audio daemon (C++)
@@ -251,7 +251,7 @@ English paths below; every file has a Polish twin under `docs/pl/`.
 - **A parametric curve goes to Equalizer APO or, as a filter list, to the
   daemon — nowhere else.** `curvegen/parametric.py` chooses each filter's
   centre frequency and Q, not just its gain. Since 2026-11-28 the engine is
-  widened: `DSP::FilterBank` runs any list of up to 128 PK/LSC/HSC filters,
+  widened: `DSP::FilterBank` runs any list of up to 128 PK/LSC/HSC/LP/HP/BP/NO/AP filters,
   the daemon takes it as `set_filters`, the preset schema has a version 2
   (`filters`), and `layers --preset` / `autoeq --preset` write it for `send`
   and the GUI's **Apply to eq-daemon**. What did *not* widen: `measure` and
@@ -370,8 +370,21 @@ English paths below; every file has a Polish twin under `docs/pl/`.
 - **OverlapAdd is wired into the live signal path** via `DSP::EqPipeline`
   (`DSP/EqPipeline.{h,cpp}`), which the PipeWire backend drives. The Windows
   APO (`Equalizer/`) still does not use it — it runs a bare `DSP::FilterBank`,
-  IIR-only, bit-exact with the `Equalizer10Band` it replaced on its default
-  curve (`ApoProcess_OutputIsBitExactWithTheTenBandEngineItReplaced`).
+  IIR-only. On its default curve it matched the `Equalizer10Band` it
+  replaced bit for bit until `FilterBank` went to double; now it differs by
+  the old engine's float rounding only
+  (`ApoProcess_OutputMatchesTheTenBandEngineItReplaced`).
+- **`FilterBank` is Equalizer APO's biquad, in double — keep both.** Its
+  eight types and their formulas are transcribed from Equalizer APO's
+  `BiQuad.cpp`, and `EveryType_IsEqualizerApoBiquad_AtEveryRate` checks it
+  sample by sample against a reference written from that file. Don't take
+  the coefficients or the filter history back to `float`: a 20 Hz high-pass
+  with float coefficients is 0.15 dB off at 96 kHz and 0.7 dB at 192 kHz
+  (`LowCornerAtHighRate_IsAccurate`). Equalizer APO's other spellings
+  (`LS 12dB` corner shelves, `LSC x dB`, `BW Oct`, `LPQ`) never reach the
+  engine: CurveGen converts them to these eight. `daemon/eq_state.h`'s
+  `FilterKind` is cast straight to `DSP::FilterType`, so the two must list
+  the types in the same order (a `static_assert` in `pipewire_backend.cpp`).
 - **MSVC and the Windows SDK *are* available on this machine** — Visual Studio
   2026 Community (`C:\Program Files\Microsoft Visual Studio\18\Community`),
   MSVC 14.51, Windows Kits 10, plus a CMake and Ninja bundled under

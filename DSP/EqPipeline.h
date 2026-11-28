@@ -10,7 +10,7 @@
 namespace DSP
 {
     // Combines the FIR engine (OverlapAdd) and the IIR engine
-    // (FilterBank: any list of PK/LSC/HSC biquads) into the single execution pipeline that actually
+    // (FilterBank: any list of PK/LSC/HSC/LP/HP/BP/NO/AP biquads) into the single execution pipeline that actually
     // processes audio, deciding at runtime which stage(s) to run:
     //
     //   - Only IIR band gains configured (nonzero)  -> IIR only.
@@ -97,7 +97,7 @@ namespace DSP
             float Q) noexcept;
 
         // Non-RT. Installs an arbitrary filter list (up to
-        // FilterBank::kMaxFilters PK/LSC/HSC biquads, each with its own Fc,
+        // FilterBank::kMaxFilters biquads (PK/LSC/HSC/LP/HP/BP/NO/AP), each with its own Fc,
         // Q and gain) as the IIR stage, replacing whatever SetBandsPeaking()
         // or an earlier SetFilters() installed. IIR becomes active iff at
         // least one enabled filter has a nonzero gain. Returns false, and
