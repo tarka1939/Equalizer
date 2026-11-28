@@ -472,6 +472,115 @@ void DesignBiquad_PeakingMatchesBiquadSetPeaking() {
 
 } // namespace
 
+// Level change (dB) of channel `ch` for a sine at `hz` played on both channels.
+double MeasureChannelDb(FilterBank& bank, double hz, uint32_t ch) {
+    const uint32_t frames = static_cast<uint32_t>(kSr);
+    std::vector<float> buf(static_cast<size_t>(frames) * kCh);
+    const double pi = 3.14159265358979323846;
+    for (uint32_t i = 0; i < frames; ++i)
+        buf[i * kCh] = buf[i * kCh + 1] = static_cast<float>(0.25 * std::sin(2.0 * pi * hz * i / kSr));
+    std::vector<float> in = buf;
+    bank.Reset();
+    bank.Process(buf.data(), buf.data(), frames, kCh);
+    double eIn = 0.0, eOut = 0.0;
+    for (uint32_t i = frames / 2; i < frames; ++i) {
+        eIn += static_cast<double>(in[i * kCh + ch]) * in[i * kCh + ch];
+        eOut += static_cast<double>(buf[i * kCh + ch]) * buf[i * kCh + ch];
+    }
+    return 10.0 * std::log10(eOut / eIn);
+}
+
+void ChannelMask_ScopesAFilterToItsChannels() {
+    // Equalizer APO's "Channel: L" then a filter: the right channel passes
+    // through it bit for bit.
+    FilterBank bank;
+    bank.Prepare(kSr, kCh);
+    FilterSpec specs[2] = { Spec(FilterType::Peaking, 1000.0f, 2.0f, 6.0f),
+                            Spec(FilterType::Peaking, 100.0f, 1.0f, -4.0f) };
+    specs[0].channelMask = 1u;        // L only
+    specs[1].channelMask = 2u;        // R only
+    CHECK(bank.SetFilters(specs, 2));
+    CHECK_NEAR(MeasureChannelDb(bank, 1000.0, 0), 6.0, 0.02);
+    CHECK_NEAR(MeasureChannelDb(bank, 1000.0, 1), 0.0, 0.05);
+    CHECK_NEAR(MeasureChannelDb(bank, 100.0, 1), -4.0, 0.02);
+    CHECK_NEAR(MeasureChannelDb(bank, 100.0, 0), 0.0, 0.05);
+
+    specs[1].channelMask = 1u;        // both on L: R is now untouched exactly
+    CHECK(bank.SetFilters(specs, 2));
+    std::vector<float> in = Noise(512, kCh, 7), out(in.size());
+    bank.Reset();
+    bank.Process(in.data(), out.data(), 512, kCh);
+    bool rightExact = true, leftChanged = false;
+    for (uint32_t i = 0; i < 512; ++i) {
+        rightExact = rightExact && out[i * kCh + 1] == in[i * kCh + 1];
+        leftChanged = leftChanged || out[i * kCh] != in[i * kCh];
+    }
+    CHECK(rightExact);
+    CHECK(leftChanged);
+    CHECK(bank.GetFilters()[0].channelMask == 1u);
+}
+
+void ChannelGains_FollowTheFilters_AndAreReplacedWithThem() {
+    FilterBank bank;
+    bank.Prepare(kSr, kCh);
+    const FilterSpec pk = Spec(FilterType::Peaking, 1000.0f, 2.0f, 6.0f);
+    const float gains[2] = { -3.0f, 0.0f };
+    CHECK(bank.SetFilters(&pk, 1, gains, 2));
+    CHECK(bank.GetChannelGainCount() == 2 && bank.GetChannelGainsDb()[0] == -3.0f);
+    CHECK_NEAR(MeasureChannelDb(bank, 1000.0, 0), 3.0, 0.02);    // +6 then -3
+    CHECK_NEAR(MeasureChannelDb(bank, 1000.0, 1), 6.0, 0.02);
+    CHECK_NEAR(MeasureChannelDb(bank, 100.0, 0), -3.0 + 0.0, 0.1);
+
+    // Gains alone, no filters, out of place: a channel past the list is copied.
+    const float one[1] = { -6.0f };
+    CHECK(bank.SetFilters(nullptr, 0, one, 1));
+    std::vector<float> in = Noise(256, kCh, 3), out(in.size(), 99.0f);
+    bank.Process(in.data(), out.data(), 256, kCh);
+    const float g = static_cast<float>(std::pow(10.0, -6.0 / 20.0));
+    bool ok = true;
+    for (uint32_t i = 0; i < 256; ++i)
+        ok = ok && out[i * kCh] == in[i * kCh] * g && out[i * kCh + 1] == in[i * kCh + 1];
+    CHECK(ok);
+
+    // The next list without gains has none; so does SetPeakingBands.
+    CHECK(bank.SetFilters(&pk, 1));
+    CHECK(bank.GetChannelGainCount() == 0);
+    CHECK_NEAR(MeasureChannelDb(bank, 1000.0, 0), 6.0, 0.02);
+    CHECK(bank.SetFilters(&pk, 1, gains, 2));
+    const float c[1] = { 1000.0f }, gg[1] = { 0.0f };
+    CHECK(bank.SetPeakingBands(c, gg, 1, 1.0f));
+    CHECK(bank.GetChannelGainCount() == 0);
+}
+
+void ChannelGains_AllZero_AreNoStage() {
+    // 0 dB everywhere costs nothing and changes nothing.
+    FilterBank bank;
+    bank.Prepare(kSr, kCh);
+    const float zero[2] = { 0.0f, 0.0f };
+    CHECK(bank.SetFilters(nullptr, 0, zero, 2));
+    std::vector<float> in = Noise(64, kCh, 5), out(in.size());
+    bank.Process(in.data(), out.data(), 64, kCh);
+    CHECK(out == in);
+}
+
+void ChannelScoping_BadValues_AreRejectedAndChangeNothing() {
+    FilterBank bank;
+    bank.Prepare(kSr, kCh);
+    const FilterSpec pk = Spec(FilterType::Peaking, 1000.0f, 2.0f, 6.0f);
+    CHECK(bank.SetFilters(&pk, 1));
+    FilterSpec none = pk;
+    none.channelMask = 0u;
+    CHECK(!bank.SetFilters(&none, 1));
+    const float nan[1] = { std::nanf("") }, big[1] = { 61.0f };
+    const float nine[9] = {};
+    CHECK(!bank.SetFilters(&pk, 1, nan, 1));
+    CHECK(!bank.SetFilters(&pk, 1, big, 1));
+    CHECK(!bank.SetFilters(&pk, 1, nine, 9));
+    CHECK(!bank.SetFilters(&pk, 1, nullptr, 1));
+    CHECK(bank.GetFilterCount() == 1 && bank.GetChannelGainCount() == 0);
+    CHECK_NEAR(MeasureChannelDb(bank, 1000.0, 1), 6.0, 0.02);
+}
+
 int main() {
     RUN_TEST(Unprepared_IsPassthrough);
     RUN_TEST(Empty_IsPassthrough);
@@ -490,6 +599,10 @@ int main() {
     RUN_TEST(RePrepare_RedesignsForTheNewRate);
     RUN_TEST(Channels_AreFilteredIndependently);
     RUN_TEST(DesignBiquad_PeakingMatchesBiquadSetPeaking);
+    RUN_TEST(ChannelMask_ScopesAFilterToItsChannels);
+    RUN_TEST(ChannelGains_FollowTheFilters_AndAreReplacedWithThem);
+    RUN_TEST(ChannelGains_AllZero_AreNoStage);
+    RUN_TEST(ChannelScoping_BadValues_AreRejectedAndChangeNothing);
 
     std::printf("%d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;

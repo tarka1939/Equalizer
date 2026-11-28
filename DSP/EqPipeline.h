@@ -99,11 +99,15 @@ namespace DSP
         // Non-RT. Installs an arbitrary filter list (up to
         // FilterBank::kMaxFilters biquads (PK/LSC/HSC/LP/HP/BP/NO/AP), each with its own Fc,
         // Q and gain) as the IIR stage, replacing whatever SetBandsPeaking()
-        // or an earlier SetFilters() installed. IIR becomes active iff at
-        // least one enabled filter has a nonzero gain. Returns false, and
-        // changes nothing, if FilterBank::SetFilters() rejects the list.
-        // Safe to call concurrently with Process().
-        bool SetFilters(const FilterSpec* specs, uint32_t count) noexcept;
+        // or an earlier SetFilters() installed. `channelGainsDb` /
+        // `gainCount` are FilterBank's per-channel gains (see there). IIR
+        // becomes active iff some enabled filter changes the signal -- a
+        // PK / LSC / HSC with a nonzero gain, or any LP / HP / BP / NO / AP,
+        // whose gain is unused -- or some channel gain is nonzero. Returns
+        // false, and changes nothing, if FilterBank::SetFilters() rejects the
+        // list. Safe to call concurrently with Process().
+        bool SetFilters(const FilterSpec* specs, uint32_t count,
+                        const float* channelGainsDb = nullptr, uint32_t gainCount = 0) noexcept;
 
         // Control-thread side: the IIR filter list currently installed
         // (SetBandsPeaking() shows up here as 10 peaking filters).

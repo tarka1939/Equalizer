@@ -143,6 +143,27 @@ void EqState_SetFiltersStoresPendingOnce() {
     CHECK(state.current_is_filters == false);
 }
 
+void EqState_ChannelScopingTravelsWithTheFilters() {
+    eq::EqState state;
+    eq::Filter f = MakeFilter(eq::FilterKind::PK, 1000, 2, 6);
+    f.channels = 2u;   // R only
+    const float gains[2] = { -1.5f, 0.0f };
+    state.SetFilters(&f, 1, gains, 2);
+
+    std::array<eq::Filter, eq::kMaxFilters> out{};
+    std::array<float, eq::kMaxChannelGains> g{};
+    uint32_t n = 0, gn = 0;
+    CHECK(state.ConsumePendingFilters(out, n, g, gn));
+    CHECK(n == 1u && out[0].channels == 2u);
+    CHECK(gn == 2u && g[0] == -1.5f && g[1] == 0.0f);
+
+    // The next list without gains has none.
+    state.SetFilters(&f, 1);
+    CHECK(state.ConsumePendingFilters(out, n, g, gn));
+    CHECK(gn == 0u);
+    CHECK(eq::Filter{}.channels == eq::kAllChannels);
+}
+
 void EqState_LastOfBandsAndFiltersWins() {
     // A curve is either 10 bands or a filter list; whichever was sent last
     // is the one the control thread sees, and only that one.
@@ -272,6 +293,7 @@ int main() {
     RUN_TEST(EqState_ConsumePendingReturnsTrueOnceThenFalse);
     RUN_TEST(EqState_SecondSetGainsOverwritesFirstBeforeConsume);
     RUN_TEST(EqState_SetFiltersStoresPendingOnce);
+    RUN_TEST(EqState_ChannelScopingTravelsWithTheFilters);
     RUN_TEST(EqState_LastOfBandsAndFiltersWins);
     RUN_TEST(EqState_SetFiltersClampsAndAcceptsEmpty);
     RUN_TEST(EqState_FirDefaultsAreSane);

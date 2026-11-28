@@ -24,6 +24,15 @@ static constexpr float kDefaultGainDb[kBandCount] = {
 /// header-only eq_state/wasapi tests do not link.
 static constexpr uint32_t kMaxFilters = 128;
 
+/// Per-channel gains a `set_filters` curve can carry, and their bound in dB.
+/// Equal to DSP::FilterBank::kMaxChannelGains / kMaxChannelGainDb
+/// (pipewire_backend.cpp static_asserts both).
+static constexpr uint32_t kMaxChannelGains = 8;
+static constexpr float    kMaxChannelGainDb = 60.f;
+
+/// Filter::channels meaning "every channel" (DSP::kAllChannels).
+static constexpr uint32_t kAllChannels = 0xFFFFFFFFu;
+
 /// Filter types, in DSP::FilterType's order (pipewire_backend.cpp casts one
 /// to the other and static_asserts the order). Gain matters to PK, LSC and
 /// HSC only.
@@ -36,6 +45,9 @@ struct Filter {
     float      q       = 1.f;
     float      gain_db = 0.f;
     bool       enabled = true;
+    /// Channel mask: bit c = channel c (0 = left, 1 = right, ...).
+    /// kAllChannels unless the filter came with a "channels" list.
+    uint32_t   channels = kAllChannels;
 };
 
 /// Shared state between the IPC server and the audio backend.
@@ -83,6 +95,10 @@ struct EqState {
     std::array<Filter, kMaxFilters> pending_filters{};         // guarded by `mutex`
     uint32_t                        pending_filter_count{0};   // guarded by `mutex`
     std::atomic<bool>               pending_filters_dirty{false};
+    // The list's per-channel gains (set_filters' "channel_gains_db"); they
+    // travel with the filters and are replaced with them.
+    std::array<float, kMaxChannelGains> pending_channel_gains{};   // guarded by `mutex`
+    uint32_t                            pending_channel_gain_count{0};   // guarded by `mutex`
 
     // For get_state (IPC thread only; ipc_server.cpp keeps them current).
     // current_is_filters says which of current_gains / current_filters is
@@ -90,6 +106,8 @@ struct EqState {
     std::array<Filter, kMaxFilters> current_filters{};
     uint32_t                        current_filter_count{0};
     bool                            current_is_filters{false};
+    std::array<float, kMaxChannelGains> current_channel_gains{};
+    uint32_t                            current_channel_gain_count{0};
 
     // For IPC state queries. current_gains is IPC-thread-only; the format
     // fields are written by the audio backend's format-change callback and
@@ -117,13 +135,21 @@ struct EqState {
     /// Publish a filter list (set_filters). Called from the IPC handler
     /// thread; `count` is clamped to kMaxFilters as a backstop -- the IPC
     /// layer rejects longer lists itself.
-    void SetFilters(const Filter* filters, uint32_t count) {
+    /// `channelGains` / `gainCount` (clamped to kMaxChannelGains) are the
+    /// list's per-channel gains in dB; none given means none.
+    void SetFilters(const Filter* filters, uint32_t count,
+                    const float* channelGains = nullptr, uint32_t gainCount = 0) {
         const uint32_t n = count > kMaxFilters ? kMaxFilters : count;
+        const uint32_t g = channelGains == nullptr ? 0
+                         : (gainCount > kMaxChannelGains ? kMaxChannelGains : gainCount);
         {
             std::lock_guard<std::mutex> lock(mutex);
             if (n > 0 && filters != nullptr)
                 std::copy(filters, filters + n, pending_filters.begin());
             pending_filter_count = (filters != nullptr) ? n : 0;
+            if (g > 0)
+                std::copy(channelGains, channelGains + g, pending_channel_gains.begin());
+            pending_channel_gain_count = g;
             pending_dirty.store(false, std::memory_order_release);
             pending_filters_dirty.store(true, std::memory_order_release);
         }
@@ -133,6 +159,14 @@ struct EqState {
     /// Consume a pending filter list if dirty. Same once-then-false contract
     /// as ConsumePending(). Called from the control thread (non-RT).
     bool ConsumePendingFilters(std::array<Filter, kMaxFilters>& out, uint32_t& outCount) {
+        std::array<float, kMaxChannelGains> gains{};
+        uint32_t gainCount = 0;
+        return ConsumePendingFilters(out, outCount, gains, gainCount);
+    }
+
+    /// The same, with the list's per-channel gains.
+    bool ConsumePendingFilters(std::array<Filter, kMaxFilters>& out, uint32_t& outCount,
+                               std::array<float, kMaxChannelGains>& gainsOut, uint32_t& gainCount) {
         if (!pending_filters_dirty.load(std::memory_order_acquire))
             return false;
         std::lock_guard<std::mutex> lock(mutex);
@@ -142,6 +176,8 @@ struct EqState {
         pending_filters_dirty.store(false, std::memory_order_release);
         out = pending_filters;
         outCount = pending_filter_count;
+        gainsOut = pending_channel_gains;
+        gainCount = pending_channel_gain_count;
         return true;
     }
 

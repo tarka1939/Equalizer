@@ -38,6 +38,11 @@ namespace DSP
         double b0 = 1.0, b1 = 0.0, b2 = 0.0, a1 = 0.0, a2 = 0.0;
     };
 
+    // FilterSpec::channelMask meaning "every channel". Bit c selects channel
+    // c (0 = left, 1 = right, then Equalizer APO's order); channels from 32
+    // up are only reached by this value.
+    constexpr uint32_t kAllChannels = 0xFFFFFFFFu;
+
     // One filter as the user (or CurveGen) specifies it.
     struct FilterSpec
     {
@@ -46,6 +51,10 @@ namespace DSP
         float q = 1.0f;
         float gainDb = 0.0f;
         bool enabled = true;
+        // The channels it applies to: Equalizer APO's "Channel:" scoping,
+        // which a filter inherits from the selection it was written under.
+        // Other channels pass through it untouched. 0 is invalid.
+        uint32_t channelMask = kAllChannels;
     };
 
     // RBJ cookbook coefficients for `spec` at `sampleRate`, in double. The
@@ -86,6 +95,10 @@ namespace DSP
     {
     public:
         static constexpr uint32_t kMaxFilters = 128;
+        // Channels a per-channel gain can be given for (7.1).
+        static constexpr uint32_t kMaxChannelGains = 8;
+        // Largest per-channel gain magnitude SetFilters() accepts, in dB.
+        static constexpr float kMaxChannelGainDb = 60.0f;
 
         FilterBank() noexcept;
 
@@ -100,8 +113,18 @@ namespace DSP
         // spec list (GetFilters() returns them) but not processed. Rejects
         // the whole list -- and changes nothing -- if count > kMaxFilters,
         // specs is null with count > 0, or any spec has a non-finite field,
-        // a non-positive Fc or Q, or an unknown type.
-        bool SetFilters(const FilterSpec* specs, uint32_t count) noexcept;
+        // a non-positive Fc or Q, an unknown type or an empty channel mask.
+        //
+        // `channelGainsDb` (optional, `gainCount` <= kMaxChannelGains values)
+        // is a gain per channel applied after the filters -- Equalizer APO's
+        // "Preamp:" under a "Channel:" selection, e.g. CurveGen's
+        // --match-channels trim. Channels past `gainCount` get 0 dB. It is
+        // part of the curve: published with the filters in the same table,
+        // replaced by the next SetFilters() (none given means none), and
+        // rejected with them if any value is non-finite or beyond
+        // +/-kMaxChannelGainDb.
+        bool SetFilters(const FilterSpec* specs, uint32_t count,
+                        const float* channelGainsDb = nullptr, uint32_t gainCount = 0) noexcept;
 
         // Non-RT convenience for the legacy 10-band curve: `count` peaking
         // filters at the given centres and gains, all with the same Q (a
@@ -112,6 +135,9 @@ namespace DSP
         // Control-thread side: the spec list last installed.
         uint32_t GetFilterCount() const noexcept { return m_specCount; }
         const FilterSpec* GetFilters() const noexcept { return m_specs.data(); }
+        // Control-thread side: the per-channel gains last installed.
+        uint32_t GetChannelGainCount() const noexcept { return m_gainCount; }
+        const float* GetChannelGainsDb() const noexcept { return m_gainsDb.data(); }
 
         // Number of biquads Process() currently runs (enabled filters).
         uint32_t GetActiveCount() const noexcept;
@@ -131,7 +157,10 @@ namespace DSP
         struct Table
         {
             std::array<BiquadCoeffs, kMaxFilters> coeffs;
+            std::array<uint32_t, kMaxFilters> masks;
             uint32_t count;
+            std::array<float, kMaxChannelGains> gains;   // linear
+            uint32_t gainCount;                          // 0: no gain stage
         };
 
         // Designs m_specs into the inactive table and publishes it.
@@ -143,6 +172,8 @@ namespace DSP
         // Control-thread side.
         std::array<FilterSpec, kMaxFilters> m_specs{};
         uint32_t m_specCount = 0;
+        std::array<float, kMaxChannelGains> m_gainsDb{};
+        uint32_t m_gainCount = 0;
 
         // Shared with the RT thread.
         Table m_tables[2];

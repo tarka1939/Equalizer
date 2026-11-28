@@ -436,6 +436,41 @@ void EqPipeline_NonFiniteTapsAreRejected() {
 
 }  // namespace
 
+// A list of filters that take no gain (here a lone low-pass) is a real
+// curve: it used to leave the IIR stage inactive, i.e. passthrough.
+void EqPipeline_GainlessFiltersAndChannelGainsActivateIir() {
+    DSP::EqPipeline pipeline;
+    CHECK(pipeline.Prepare(kSampleRate, kChannels, kFirBlockSize, kMaxImpulse));
+    DSP::FilterSpec lp;
+    lp.type = DSP::FilterType::LowPass;
+    lp.fc = 1000.0f;
+    lp.q = 0.7071f;
+    CHECK(pipeline.SetFilters(&lp, 1));
+    CHECK(pipeline.IsIirActive());
+
+    DSP::FilterBank ref;
+    ref.Prepare(kSampleRate, kChannels);
+    CHECK(ref.SetFilters(&lp, 1));
+    auto input = GenerateTestSignal(256, kChannels, 11);
+    std::vector<float> a(input.size()), b(input.size());
+    pipeline.Process(input.data(), a.data(), 256, kChannels);
+    ref.Process(input.data(), b.data(), 256, kChannels);
+    CHECK(a == b);
+    CHECK(a != input);
+
+    // A zero-gain peaking filter is still nothing; a channel gain is not.
+    DSP::FilterSpec pk;
+    pk.gainDb = 0.0f;
+    CHECK(pipeline.SetFilters(&pk, 1));
+    CHECK(!pipeline.IsIirActive());
+    const float gains[2] = { 0.0f, -2.0f };
+    CHECK(pipeline.SetFilters(&pk, 1, gains, 2));
+    CHECK(pipeline.IsIirActive());
+    lp.enabled = false;
+    CHECK(pipeline.SetFilters(&lp, 1));
+    CHECK(!pipeline.IsIirActive());
+}
+
 int main() {
     RUN_TEST(EqPipeline_DefaultsToPassthrough);
     RUN_TEST(EqPipeline_UnpreparedIsPassthrough);
@@ -452,6 +487,7 @@ int main() {
     RUN_TEST(EqPipeline_ChannelMismatchInPlaceLeavesDataIntact);
     RUN_TEST(EqPipeline_NullBuffersAreIgnored);
     RUN_TEST(EqPipeline_NonFiniteTapsAreRejected);
+    RUN_TEST(EqPipeline_GainlessFiltersAndChannelGainsActivateIir);
 
     std::printf("\n%d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;

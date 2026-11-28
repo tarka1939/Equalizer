@@ -211,11 +211,14 @@ const char* FilterKindName(FilterKind k) {
 /// Parse set_filters' "filters": [ {...}, ... ] into `out`. Each object needs
 /// "type" (PK, LSC, HSC, LP, HP, BP, NO or AP), "fc", "q" and "gain_db"
 /// (which only PK, LSC and HSC use); "enabled" is
-/// optional (default true). Values are range-checked against what
+/// optional (default true), and so is "channels", a non-empty array of
+/// 0-based channel indices below 32 the filter is limited to (default: all
+/// channels -- Equalizer APO's Channel: scoping). Values are range-checked against what
 /// DSP::FilterBank and CurveGen (curvegen/layers.py::validate_filter) accept:
 /// 0 < fc < Nyquist of `sampleRate`, 0 < q <= kMaxFilterQ, |gain_db| <=
 /// kMaxFilterGainDb. On failure `error` says which filter and why. Objects
-/// must be flat (no nested braces) -- the filter format has none.
+/// must be flat (no nested braces) -- the filter format has none; the
+/// "channels" array holds numbers only, so the first '}' still ends one.
 bool JsonGetFilters(const std::string& json, float sampleRate,
                     std::vector<Filter>& out, std::string& error) {
     out.clear();
@@ -259,6 +262,21 @@ bool JsonGetFilters(const std::string& json, float sampleRate,
         f.q = JsonGetFloat(obj, "q", nan);
         f.gain_db = JsonGetFloat(obj, "gain_db", nan);
         f.enabled = JsonGetBool(obj, "enabled", true);
+        if (JsonHasKey(obj, "channels")) {
+            std::vector<float> chans;
+            if (!JsonGetFloatArray(obj, "channels", chans, 32) || chans.empty() || chans.size() > 32) {
+                error = idx + "channels must be a non-empty array of channel indices";
+                return false;
+            }
+            f.channels = 0;
+            for (float c : chans) {
+                if (!(c >= 0.f && c < 32.f) || c != std::floor(c)) {
+                    error = idx + "channels must hold whole numbers from 0 to 31";
+                    return false;
+                }
+                f.channels |= 1u << static_cast<uint32_t>(c);
+            }
+        }
         if (!std::isfinite(f.fc) || !std::isfinite(f.q) || !std::isfinite(f.gain_db)) {
             error = idx + "fc, q and gain_db must be finite numbers";
             return false;
@@ -568,10 +586,24 @@ std::string IpcServer::ProcessCommand(const std::string& line) {
         std::string error;
         if (!JsonGetFilters(line, m_state->sample_rate.load(), filters, error))
             return ErrResponse(error);
+        std::vector<float> gains;
+        if (JsonHasKey(line, "channel_gains_db")) {
+            if (!JsonGetFloatArray(line, "channel_gains_db", gains, kMaxChannelGains)
+                || gains.size() > kMaxChannelGains)
+                return ErrResponse("channel_gains_db must be an array of at most "
+                                   + std::to_string(kMaxChannelGains) + " numbers");
+            for (float g : gains)
+                if (!std::isfinite(g) || std::fabs(g) > kMaxChannelGainDb)
+                    return ErrResponse("channel_gains_db values must be finite and within +/-"
+                                       + std::to_string(static_cast<int>(kMaxChannelGainDb)) + " dB");
+        }
         const uint32_t n = static_cast<uint32_t>(filters.size());
-        m_state->SetFilters(filters.data(), n);
+        const uint32_t g = static_cast<uint32_t>(gains.size());
+        m_state->SetFilters(filters.data(), n, gains.data(), g);
         std::copy(filters.begin(), filters.end(), m_state->current_filters.begin());
         m_state->current_filter_count = n;
+        std::copy(gains.begin(), gains.end(), m_state->current_channel_gains.begin());
+        m_state->current_channel_gain_count = g;
         m_state->current_is_filters = true;
         std::cout << "[IPC] set_filters applied (" << n << " filters)\n";
         return OkResponse();
@@ -645,7 +677,26 @@ std::string IpcServer::ProcessCommand(const std::string& line) {
                 ss << "{\"type\":\"" << FilterKindName(f.type) << "\""
                    << ",\"fc\":" << f.fc << ",\"q\":" << f.q
                    << ",\"gain_db\":" << f.gain_db
-                   << ",\"enabled\":" << (f.enabled ? "true" : "false") << "}";
+                   << ",\"enabled\":" << (f.enabled ? "true" : "false");
+                if (f.channels != kAllChannels) {
+                    ss << ",\"channels\":[";
+                    bool first = true;
+                    for (uint32_t c = 0; c < 32; ++c) {
+                        if (!((f.channels >> c) & 1u)) continue;
+                        if (!first) ss << ",";
+                        ss << c;
+                        first = false;
+                    }
+                    ss << "]";
+                }
+                ss << "}";
+            }
+        }
+        ss << "],\"channel_gains_db\":[";
+        if (m_state->current_is_filters) {
+            for (uint32_t c = 0; c < m_state->current_channel_gain_count; ++c) {
+                if (c) ss << ",";
+                ss << m_state->current_channel_gains[c];
             }
         }
         ss << "]}\n";

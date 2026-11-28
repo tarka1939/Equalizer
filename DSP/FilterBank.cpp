@@ -37,7 +37,7 @@ namespace DSP
         {
             if (!std::isfinite(s.fc) || !std::isfinite(s.q) || !std::isfinite(s.gainDb))
                 return false;
-            if (s.fc <= 0.0f || s.q <= 0.0f)
+            if (s.fc <= 0.0f || s.q <= 0.0f || s.channelMask == 0)
                 return false;
             return IsKnownType(s.type);
         }
@@ -156,6 +156,8 @@ namespace DSP
     {
         m_tables[0].count = 0;
         m_tables[1].count = 0;
+        m_tables[0].gainCount = 0;
+        m_tables[1].gainCount = 0;
     }
 
     void FilterBank::Prepare(float sampleRate, uint32_t channels) noexcept
@@ -173,10 +175,16 @@ namespace DSP
             s.x1 = s.x2 = s.y1 = s.y2 = 0.0;
     }
 
-    bool FilterBank::SetFilters(const FilterSpec* specs, uint32_t count) noexcept
+    bool FilterBank::SetFilters(const FilterSpec* specs, uint32_t count,
+                                const float* channelGainsDb, uint32_t gainCount) noexcept
     {
         if (count > kMaxFilters || (count > 0 && specs == nullptr))
             return false;
+        if (gainCount > kMaxChannelGains || (gainCount > 0 && channelGainsDb == nullptr))
+            return false;
+        for (uint32_t c = 0; c < gainCount; ++c)
+            if (!std::isfinite(channelGainsDb[c]) || std::fabs(channelGainsDb[c]) > kMaxChannelGainDb)
+                return false;
         for (uint32_t i = 0; i < count; ++i)
         {
             if (!IsValidSpec(specs[i]))
@@ -192,6 +200,9 @@ namespace DSP
         for (uint32_t i = 0; i < count; ++i)
             m_specs[i] = specs[i];
         m_specCount = count;
+        for (uint32_t c = 0; c < gainCount; ++c)
+            m_gainsDb[c] = channelGainsDb[c];
+        m_gainCount = gainCount;
         Publish();
         return true;
     }
@@ -230,9 +241,21 @@ namespace DSP
                 continue;
             BiquadCoeffs c;
             if (DesignBiquad(m_specs[i], m_sampleRate, c))
+            {
+                t.masks[n] = m_specs[i].channelMask;
                 t.coeffs[n++] = c;
+            }
         }
         t.count = n;
+        // A gain stage only if some channel's gain is not 0 dB.
+        uint32_t g = 0;
+        for (uint32_t c = 0; c < m_gainCount; ++c)
+        {
+            t.gains[c] = static_cast<float>(std::pow(10.0, m_gainsDb[c] / 20.0));
+            if (m_gainsDb[c] != 0.0f)
+                g = m_gainCount;
+        }
+        t.gainCount = g;
         m_active.store(inactive, std::memory_order_release);
     }
 
@@ -244,7 +267,7 @@ namespace DSP
         const Table& t = m_tables[m_active.load(std::memory_order_acquire)];
         const uint32_t n = t.count;
 
-        if (m_channels == 0 || n == 0)
+        if (m_channels == 0 || (n == 0 && t.gainCount == 0))
         {
             if (output != input)
             {
@@ -258,18 +281,25 @@ namespace DSP
         // Filter-major, then frame, then channel: Direct Form I in double,
         // the sample rounded to float between filters (as Equalizer APO does
         // between its BiQuadFilters). A channel count above the prepared one
-        // wraps onto the prepared histories, as Biquad did.
+        // wraps onto the prepared histories, as Biquad did. A channel outside
+        // a filter's mask passes through it, its history untouched.
         const float* src = input;
         for (uint32_t f = 0; f < n; ++f)
         {
             const BiquadCoeffs c = t.coeffs[f];
+            const uint32_t mask = t.masks[f];
             ChannelState* states = &m_states[static_cast<size_t>(f) * m_channels];
             for (uint32_t frame = 0; frame < frames; ++frame)
             {
                 for (uint32_t ch = 0; ch < channels; ++ch)
                 {
-                    ChannelState& st = states[ch < m_channels ? ch : ch % m_channels];
                     const uint32_t pos = frame * channels + ch;
+                    if (mask != kAllChannels && (ch >= 32 || !((mask >> ch) & 1u)))
+                    {
+                        output[pos] = src[pos];
+                        continue;
+                    }
+                    ChannelState& st = states[ch < m_channels ? ch : ch % m_channels];
                     const double x = src[pos];
                     const double y = c.b0 * x
                         + c.b1 * st.x1
@@ -284,6 +314,22 @@ namespace DSP
                 }
             }
             src = output;
+        }
+
+        // Per-channel gains (Equalizer APO's Preamp under a Channel: line).
+        if (t.gainCount > 0)
+        {
+            for (uint32_t frame = 0; frame < frames; ++frame)
+            {
+                for (uint32_t ch = 0; ch < channels && ch < t.gainCount; ++ch)
+                {
+                    const uint32_t pos = frame * channels + ch;
+                    output[pos] = src[pos] * t.gains[ch];
+                }
+                if (src != output)   // no filters ran: copy the channels without a gain
+                    for (uint32_t ch = t.gainCount; ch < channels; ++ch)
+                        output[frame * channels + ch] = src[frame * channels + ch];
+            }
         }
     }
 } // namespace DSP

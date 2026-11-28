@@ -58,6 +58,10 @@ static constexpr uint32_t kFilterChannels = 2;
 // it must be the engine's own.
 static_assert(kMaxFilters == DSP::FilterBank::kMaxFilters,
               "eq::kMaxFilters must equal DSP::FilterBank::kMaxFilters");
+static_assert(kMaxChannelGains == DSP::FilterBank::kMaxChannelGains
+           && kMaxChannelGainDb == DSP::FilterBank::kMaxChannelGainDb
+           && kAllChannels == DSP::kAllChannels,
+              "eq_state.h's channel limits must equal DSP::FilterBank's");
 
 // FilterKind is cast straight to DSP::FilterType below.
 static_assert(static_cast<int>(FilterKind::PK) == static_cast<int>(DSP::FilterType::Peaking)
@@ -234,7 +238,9 @@ void PipeWireBackend::ControlLoop() {
             m_eq->gains = newGains;
         }
         uint32_t filterCount = 0;
-        if (m_state->ConsumePendingFilters(filterBuf, filterCount)) {
+        std::array<float, kMaxChannelGains> channelGains{};
+        uint32_t channelGainCount = 0;
+        if (m_state->ConsumePendingFilters(filterBuf, filterCount, channelGains, channelGainCount)) {
             std::array<DSP::FilterSpec, kMaxFilters> specs{};
             for (uint32_t i = 0; i < filterCount; ++i) {
                 specs[i].type    = static_cast<DSP::FilterType>(filterBuf[i].type);
@@ -242,8 +248,10 @@ void PipeWireBackend::ControlLoop() {
                 specs[i].q       = filterBuf[i].q;
                 specs[i].gainDb  = filterBuf[i].gain_db;
                 specs[i].enabled = filterBuf[i].enabled;
+                specs[i].channelMask = filterBuf[i].channels;
             }
-            if (!m_eq->eq.SetFilters(specs.data(), filterCount)) {
+            if (!m_eq->eq.SetFilters(specs.data(), filterCount,
+                                     channelGains.data(), channelGainCount)) {
                 std::cerr << "[PipeWire] Rejected filter list ("
                           << filterCount << " filters)\n";
             }

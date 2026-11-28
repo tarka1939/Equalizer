@@ -65,21 +65,28 @@ namespace DSP
         m_iirActive.store(anyNonZero, std::memory_order_release);
     }
 
-    bool EqPipeline::SetFilters(const FilterSpec* specs, uint32_t count) noexcept
+    bool EqPipeline::SetFilters(const FilterSpec* specs, uint32_t count,
+                                const float* channelGainsDb, uint32_t gainCount) noexcept
     {
-        if (!m_iir.SetFilters(specs, count))
+        if (!m_iir.SetFilters(specs, count, channelGainsDb, gainCount))
             return false;
 
-        bool anyNonZero = false;
-        for (uint32_t i = 0; i < count; ++i)
+        // A pass / band / notch / all-pass filter ignores its gain, so "gain
+        // 0" does not make it a no-op (it once did: a list of only those was
+        // skipped as passthrough).
+        bool active = false;
+        for (uint32_t i = 0; i < count && !active; ++i)
         {
-            if (specs[i].enabled && specs[i].gainDb != 0.0f)
-            {
-                anyNonZero = true;
-                break;
-            }
+            if (!specs[i].enabled)
+                continue;
+            const bool usesGain = specs[i].type == FilterType::Peaking
+                || specs[i].type == FilterType::LowShelf
+                || specs[i].type == FilterType::HighShelf;
+            active = !usesGain || specs[i].gainDb != 0.0f;
         }
-        m_iirActive.store(anyNonZero, std::memory_order_release);
+        for (uint32_t c = 0; c < gainCount && !active; ++c)
+            active = channelGainsDb[c] != 0.0f;
+        m_iirActive.store(active, std::memory_order_release);
         return true;
     }
 
