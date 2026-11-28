@@ -12,6 +12,8 @@ Commands
   autoeq      Best-fit auto-EQ from an impulse response -> EQ project + Equalizer APO config
   layers      Render an EQ project (auto-EQ + ISO graphic + user filters) to an
               Equalizer APO config and a plot report (see layers.py)
+  import      Read an Equalizer APO config or a REW filter export into an EQ
+              project's user filters and curve layer (see eqapo_import.py)
 
 Examples
 --------
@@ -29,6 +31,8 @@ Examples
   eq-curvegen layers     --project eq.json --preset engine.json   (then: send --preset engine.json)
   eq-curvegen autoeq     --ir before_L.wav --mic-cal umik.txt --project eq.json --eqapo config.txt
   eq-curvegen layers     --project eq.json --bands 15 --eqapo config.txt --json plot.json
+  eq-curvegen import     --input rew_filters.txt --project eq.json --preset engine.json
+  eq-curvegen import     --input config.txt --channel L --replace --project eq.json
 """
 from __future__ import annotations
 
@@ -39,7 +43,7 @@ import sys
 from pathlib import Path
 
 from curvegen import (measurement, flatten, export, visualize, eqapo_export,
-                      parametric, channels, layers)
+                      parametric, channels, layers, eqapo_import)
 from curvegen import target as target_mod
 
 
@@ -605,6 +609,62 @@ def cmd_layers(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_import(args: argparse.Namespace) -> int:
+    if Path(args.project).exists():
+        project = layers.load_project(args.project)
+        if args.sample_rate and int(args.sample_rate) != int(project["sample_rate"]):
+            print(f"[curvegen] error: {args.project} is a {project['sample_rate']} Hz project; "
+                  f"--sample-rate is only for a new one", file=sys.stderr)
+            return 2
+    else:
+        project = layers.new_project(args.sample_rate or layers.DEFAULT_SAMPLE_RATE)
+    try:
+        got = eqapo_import.import_into(project, args.input, channel=args.channel,
+                                       replace=args.replace, use_preamp=args.use_preamp,
+                                       stream_channels=args.stream_channels)
+    except ValueError as e:
+        print(f"[curvegen] error: {e}", file=sys.stderr)
+        print("[curvegen] Nothing was imported; the project is unchanged.", file=sys.stderr)
+        return 1
+    fl = got["filters"]
+    on = sum(1 for f in fl if f["enabled"])
+    print(f"[curvegen] Imported {args.input}"
+          + (f" (channel {args.channel})" if args.channel else ""))
+    print(f"  Filters:  {len(fl)} to the user layer ({on} on, {len(fl) - on} off)")
+    for i, f in enumerate(fl, start=1):
+        print(f"  {i:>6}   {f['type']:<3}  {f['fc']:>8.1f} Hz   Q {f['q']:>6.3f}   "
+              f"{f['gain_db']:>+7.2f} dB" + ("" if f["enabled"] else "   (off)"))
+    if got["curve"]:
+        print(f"  Curve:    {len(got['curve'])} GraphicEQ points to the curve layer"
+              + ("  (resampled to fit)" if got["curve_thinned"] else ""))
+    if got["preamp_db"]:
+        if args.use_preamp:
+            print(f"  Preamp:   {got['preamp_db']:+.2f} dB, now the project's preamp")
+        else:
+            print(f"  Preamp:   {got['preamp_db']:+.2f} dB in the file, not used (project preamp: "
+                  f"{project['preamp_db']}; --use-preamp takes the file's)")
+    if args.replace:
+        print("  Replaced the user layer and curve layer.")
+    layers.save_project(project, args.project)
+    print(f"[curvegen] EQ project written: {args.project}")
+    json_path, args.json = args.json, None
+    _project_outputs(args, project)
+    if json_path:
+        # The plot report, led by what came in (the GUI shows its summary).
+        report = layers.plot_report(project)
+        report["kind"], report["title"] = "import", "Import"
+        report["summary"][:0] = [
+            f"Imported {Path(args.input).name}" + (f", channel {args.channel}" if args.channel else "")
+            + f": {len(fl)} filter(s) to the user layer ({len(fl) - on} off)"
+            + (f", {len(got['curve'])} curve point(s)" if got["curve"] else "")
+            + (f"; the file's preamp {got['preamp_db']:+.2f} dB "
+               + ("is the project's now" if args.use_preamp else "is not used")
+               if got["preamp_db"] else "") + "."]
+        layers.write_report(report, json_path)
+        print(f"[curvegen] Plot report written: {json_path}")
+    return 0
+
+
 def main(argv: "list[str] | None" = None) -> None:
     # Output must never kill a run. On Windows a redirected stdout (the GUI's
     # pipe, a file, a scheduled task) is encoded in the ANSI code page --
@@ -805,6 +865,33 @@ def main(argv: "list[str] | None" = None) -> None:
     g_curve.add_argument("--clear-curve", action="store_true",
                          help="Empty the curve layer and save the project")
 
+    p_imp = sub.add_parser(
+        "import", help="Read an Equalizer APO config or a REW filter export into an EQ project")
+    p_imp.add_argument("--input", required=True,
+                       help="Equalizer APO config (config.txt or an included file) or a Room EQ "
+                            "Wizard filter export ('Filter Settings file')")
+    p_imp.add_argument("--project", required=True,
+                       help="EQ project JSON to import into (created if missing)")
+    p_imp.add_argument("--channel", default=None,
+                       help="Take this channel's chain (an Equalizer APO label such as L or R, or "
+                            "a 1-based number). Needed when the file treats channels differently")
+    p_imp.add_argument("--stream-channels", type=int, default=2,
+                       help="Channels in the playback stream that must agree without --channel "
+                            "(default 2)")
+    p_imp.add_argument("--replace", action="store_true",
+                       help="Replace the project's user filters and curve layer instead of adding "
+                            "to them")
+    p_imp.add_argument("--use-preamp", action="store_true",
+                       help="Make the file's Preamp the project's preamp (default: keep the "
+                            "project's, normally \"auto\")")
+    p_imp.add_argument("--sample-rate", type=int, default=None,
+                       help="Sample rate of a new project (default 48000)")
+    p_imp.add_argument("--eqapo", default=None, help="Also write the combined Equalizer APO config")
+    p_imp.add_argument("--json", default=None, help="Also write the plot report (GUI)")
+    p_imp.add_argument("--preset", default=None,
+                       help="Also write the combined chain as a version-2 filter preset "
+                            "(eq-curvegen send)")
+
     args = parser.parse_args(argv)
 
     handlers = {
@@ -815,6 +902,7 @@ def main(argv: "list[str] | None" = None) -> None:
         "send":      cmd_send,
         "autoeq":    cmd_autoeq,
         "layers":    cmd_layers,
+        "import":    cmd_import,
     }
     sys.exit(handlers[args.command](args))
 
