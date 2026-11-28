@@ -1,5 +1,7 @@
 # Test VMs
 
+*English · [Polski](../pl/vm.md)*
+
 Two disposable VirtualBox VMs that run the parts of [`LIVE_TEST_PLAN.md`](LIVE_TEST_PLAN.md)
 which should not touch the development machine's own audio setup. Every run
 starts from the same snapshot, so a result never depends on what an earlier run

@@ -1,4 +1,6 @@
-﻿# Local testing guide (install / enable / verify / disable / uninstall)
+# Local testing guide (install / enable / verify / disable / uninstall)
+
+*English · [Polski](../pl/LOCAL_TEST_GUIDE.md)*
 
 > **Before doing any of this by hand:** two automated test projects now cover
 > part of what this guide otherwise checks manually — `Equalizer/tests/EqualizerRegistryUtilTests.vcxproj`

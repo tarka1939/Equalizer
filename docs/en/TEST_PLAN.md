@@ -1,5 +1,7 @@
 # Test plan
 
+*English · [Polski](../pl/TEST_PLAN.md)*
+
 End-to-end verification plan for System Equalizer, from a cold checkout through
 a real acoustic room-correction loop.
 

@@ -1,5 +1,7 @@
 # IPC Protocol — Equalizer Daemon
 
+*English · [Polski](../pl/ipc_protocol.md)*
+
 The daemon exposes a JSON-line protocol over:
 - **Linux**: Unix domain socket at `/tmp/eq-daemon.sock`
 - **Windows**: Named pipe `\\.\pipe\eq-daemon`

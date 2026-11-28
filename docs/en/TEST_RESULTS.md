@@ -1,5 +1,7 @@
 # Test results
 
+*English · [Polski](../pl/TEST_RESULTS.md)*
+
 Records of executed test runs. The procedure being followed is
 [`TEST_PLAN.md`](TEST_PLAN.md); this file records what actually happened when it
 was run, including the numbers.

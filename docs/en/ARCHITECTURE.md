@@ -1,5 +1,7 @@
 # Architecture
 
+*English · [Polski](../pl/ARCHITECTURE.md)*
+
 This document describes how System Equalizer actually works internally: the
 data flow through each module, the concurrency/RT-safety model, the IPC
 protocol, and the build/test setup. It's aimed at someone who has never seen

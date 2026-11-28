@@ -1,5 +1,7 @@
 # Live-environment test plan
 
+*English · [Polski](../pl/LIVE_TEST_PLAN.md)*
+
 How to verify System Equalizer **on a real machine's audio stack** — the
 running Windows audio engine, real endpoints, real APOs — rather than in unit
 tests. [`TEST_PLAN.md`](TEST_PLAN.md) proves the code builds and the math is

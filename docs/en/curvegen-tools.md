@@ -1,5 +1,7 @@
 # Measurement capture tooling
 
+*English · [Polski](../pl/curvegen-tools.md)*
+
 Exponential-sine-sweep (Farina) capture and deconvolution: play a log sweep,
 record it, and recover an impulse response that `eq-curvegen ... --ir` can read.
 

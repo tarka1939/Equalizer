@@ -1,4 +1,6 @@
-﻿# APO installation attempts report (Win11 + Realtek UAPO stack)
+# APO installation attempts report (Win11 + Realtek UAPO stack)
+
+*English · [Polski](../pl/REPORT_APO_INSTALL_ATTEMPTS.md)*
 
 ## Goal
 Implement a custom 10‑band equalizer as a Windows Audio Processing Object (APO) and install it so it processes audio system‑wide without relying on third‑party audio processing tools.

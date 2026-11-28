@@ -1,5 +1,7 @@
 # Live tests from the GUI — operator checklist
 
+*English · [Polski](../pl/GUI_LIVE_TESTS.md)*
+
 The **Measure & Test** and **EQ** tabs of the GUI run
 [`LIVE_TEST_PLAN.md`](LIVE_TEST_PLAN.md) L2 (digital loopback) and L3
 (acoustic loop) from buttons. They do it through the same Python tools as the
