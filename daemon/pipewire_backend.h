@@ -38,7 +38,7 @@
  * between pw_filter_get_dsp_buffer() and the pw_filter_dequeue_buffer() API.
  *
  * The first real compile (Ubuntu 24.04, PipeWire 1.0.5, GCC 13, in the
- * eq-linux test VM -- see vm/README.md) still failed, on three things a
+ * eq-linux test VM -- see docs/en/vm.md) still failed, on three things a
  * reading had missed:
  *   - `struct spa_pod` was forward-declared *inside* namespace eq, which
  *     declares a new type eq::spa_pod, so OnParamChanged's signature matched

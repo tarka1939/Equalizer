@@ -146,7 +146,7 @@ for %C in (Release Debug) do for %P in (x64 Win32) do msbuild Equalizer\Equalize
 > header in `<ClCompile>` produced an `Equalizer.obj` that collided with the
 > real one and made the link fail **intermittently**. And both `.vcxproj` files
 > need `<LanguageStandard>stdcpp17</LanguageStandard>` plus `runtimeobject.lib`.
-> See the gotchas in [`CLAUDE.md`](CLAUDE.md).
+> See the gotchas in [`CLAUDE.md`](../../CLAUDE.md).
 
 ### 1.3 Windows-only test suites
 
@@ -400,7 +400,7 @@ The second argument is playback amplitude. `capture.py` prints input peak and
 SNR per take and flags clipping — aim for a peak near −6 dBFS. Run a short
 ladder (0.06 / 0.10 / 0.13) and keep the best. If nothing gives both adequate
 peak and SNR, the room is too noisy; measure later rather than pushing the
-level. See [`CurveGen/tools/README.md`](CurveGen/tools/README.md).
+level. See [`curvegen-tools.md`](curvegen-tools.md).
 
 **Expected (either option):** a WAV whose peak is clearly visible near the
 start. Any peak position is fine — the loader centres it internally before

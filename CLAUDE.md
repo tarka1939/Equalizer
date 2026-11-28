@@ -17,7 +17,7 @@ On Linux, the daemon runs as a PipeWire filter node. On Windows, WASAPI backend 
 The project goal is creating of audio processing sopftware that would allow for automated room correction curve generation, applying it and refining, in one swift package.
 It is targeted for audiophiles and music enjoyers that want to enhance their music listening experience. 
 
-For deeper architectural context (data flow, RT-safety model, IPC protocol, known gaps), see [`ARCHITECTURE.md`](ARCHITECTURE.md).
+For deeper architectural context (data flow, RT-safety model, IPC protocol, known gaps), see [`docs/en/ARCHITECTURE.md`](docs/en/ARCHITECTURE.md).
 
 ## Repository map
 
@@ -65,12 +65,15 @@ Equalizer/
 │   └── tests/              # test_band_equalizer.cpp / test_apo_dsp.cpp (CMake, cross-platform)
 │                            # live/host_l4.ps1 (+ _restore): L4 on the real DC04U, elevated, self-undoing
 │                            # test_registry_util.cpp / test_com_exports.cpp (Windows-only .vcxproj, in Equalizer.sln)
+├── docs/
+│   ├── en/                 # All documentation, English (README, ARCHITECTURE, test plans/results, ipc_protocol, vm, curvegen-tools, ...)
+│   ├── pl/                 # The same files in Polish -- keep in step with en/
+│   └── diagrams/           # SVGs the docs embed
 ├── installer/                # Windows INF files
 ├── shared/
-│   ├── preset_schema.json  # JSON Schema for preset files
-│   └── ipc_protocol.md     # IPC command reference
+│   └── preset_schema.json  # JSON Schema for preset files
 ├── Tools/WavEqTest.cpp     # Standalone WAV processor
-└── vm/                      # Disposable VirtualBox test VMs (see vm/README.md)
+└── vm/                      # Disposable VirtualBox test VMs (see docs/en/vm.md)
     ├── linux/              # eq-linux: build + ctest + pytest + daemon in a live PipeWire graph (L5)
     └── windows/            # eq-win: Equalizer APO + in-repo APO in audiodg, measured by WASAPI loopback (L2, L4)
 ```
@@ -105,7 +108,7 @@ confirmation, start at −30 dBFS (capped at −6), and touch Equalizer APO's
 `GUI.Tests` pins all of that — keep it so. Tests must not start real tools or
 use the real Equalizer APO folder: point settings at a temp dir. One test runs
 the real `eq-curvegen` offline when `EQGUI_PYTHON` and `EQGUI_CURVEGEN` are set.
-Operator checklist: [`GUI_LIVE_TESTS.md`](GUI_LIVE_TESTS.md).
+Operator checklist: [`docs/en/GUI_LIVE_TESTS.md`](docs/en/GUI_LIVE_TESTS.md).
 
 ### CurveGen (Python)
 ```bash
@@ -131,34 +134,42 @@ This repo should be kept clean and current:
 - Push working versions (i.e. don't push code that fails the build/test commands above) to `origin/main`. [TODO: confirm branch/PR policy — direct push to main, or feature branches + PR?]
 - Before committing, run the relevant build/test command(s) from above for whatever module changed.
 - Keep documentation in sync with code changes in the same commit where practical:
-  - `README.md` — quick start, build instructions, project structure overview
-  - `ARCHITECTURE.md` — data flow, RT-safety model, IPC protocol, known gaps
-  - `shared/ipc_protocol.md` — IPC command reference (update when the protocol changes)
+  - All docs live in `docs/en/` (English) and `docs/pl/` (Polish), same file
+    names in both. **Change both in the same commit** — a Polish file that
+    lags its English twin is worse than none. Only `CLAUDE.md` (Claude Code
+    loads it from the root; English only) and a short landing `README.md`
+    (GitHub shows it; links both languages) stay at the root; `vm/` and
+    `CurveGen/tools/` keep one-line READMEs pointing into `docs/`.
+  - `docs/*/README.md` — quick start, build instructions, project structure overview
+  - `docs/*/ARCHITECTURE.md` — data flow, RT-safety model, IPC protocol, known gaps
+  - `docs/*/ipc_protocol.md` — IPC command reference (update when the protocol changes)
   - `CLAUDE.md` (this file) — update when project structure, commands, or conventions change
 - `.gitignore` already excludes build artifacts, WAV test fixtures, and IDE files — don't commit generated binaries (`*.exe`, `*.obj`, `*.dll`, `build/`, `bin/`, `obj/`, `x64/`).
 
 
 ## Key docs index
 
-- [`README.md`](README.md) — quick start, build, project structure
-- [`ARCHITECTURE.md`](ARCHITECTURE.md) — deep architecture reference
-- [`LOCAL_TEST_GUIDE.md`](LOCAL_TEST_GUIDE.md) — Guide to conducting tests
-- [`TEST_PLAN.md`](TEST_PLAN.md) — end-to-end verification procedure, cold
+English paths below; every file has a Polish twin under `docs/pl/`.
+
+- [`docs/en/README.md`](docs/en/README.md) — quick start, build, project structure
+- [`docs/en/ARCHITECTURE.md`](docs/en/ARCHITECTURE.md) — deep architecture reference
+- [`docs/en/LOCAL_TEST_GUIDE.md`](docs/en/LOCAL_TEST_GUIDE.md) — Guide to conducting tests
+- [`docs/en/TEST_PLAN.md`](docs/en/TEST_PLAN.md) — end-to-end verification procedure, cold
   checkout through a real acoustic room-correction loop (phases 0–5)
-- [`GUI_LIVE_TESTS.md`](GUI_LIVE_TESTS.md) — operator checklist for running
+- [`docs/en/GUI_LIVE_TESTS.md`](docs/en/GUI_LIVE_TESTS.md) — operator checklist for running
   L2/L3 and the EQ layers from the GUI, with its safety rules
-- [`LIVE_TEST_PLAN.md`](LIVE_TEST_PLAN.md) — verification against the running
+- [`docs/en/LIVE_TEST_PLAN.md`](docs/en/LIVE_TEST_PLAN.md) — verification against the running
   Windows audio engine (L0–L6): digital loopback first, then acoustic, then the
   in-repo APO and the Linux daemon. Its §1 and findings table record what is
   actually installed and active on the test machine — re-run L0 before
   trusting either.
-- [`TEST_RESULTS.md`](TEST_RESULTS.md) — what happened when it was run, with
+- [`docs/en/TEST_RESULTS.md`](docs/en/TEST_RESULTS.md) — what happened when it was run, with
   the numbers. Read this before claiming any part of the system works.
-- [`vm/README.md`](vm/README.md) — the disposable test VMs: what each one
+- [`docs/en/vm.md`](docs/en/vm.md) — the disposable test VMs: what each one
   runs, the images and their checksums, disk/memory needs, how to build and
   run them.
-- [`REPORT_APO_INSTALL_ATTEMPTS.md`](REPORT_APO_INSTALL_ATTEMPTS.md) — Description of past problems with installation of APO on Windows machine
-- [`shared/ipc_protocol.md`](shared/ipc_protocol.md) — IPC command reference
+- [`docs/en/REPORT_APO_INSTALL_ATTEMPTS.md`](docs/en/REPORT_APO_INSTALL_ATTEMPTS.md) — Description of past problems with installation of APO on Windows machine
+- [`docs/en/ipc_protocol.md`](docs/en/ipc_protocol.md) — IPC command reference
 
 ## What to avoid / gotchas
 
@@ -340,7 +351,7 @@ This repo should be kept clean and current:
   Windows-only test projects (`EqualizerRegistryUtilTests` 28 checks,
   `EqualizerComExportsTests` 34 checks, 0 failures). PipeWire dev headers
   are absent on *this* host; `pipewire_backend.cpp` is built and run in the
-  `eq-linux` VM instead — see the entry above and `vm/README.md`.
+  `eq-linux` VM instead — see the entry above and `docs/en/vm.md`.
 - **Both Windows `.vcxproj` files need `<LanguageStandard>stdcpp17</LanguageStandard>`
   and `runtimeobject.lib`.** MSVC defaults to C++14, so without the first the
   build dies on `Diagnostics.h`'s `inline` variables (`error C7525`); without

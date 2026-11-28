@@ -61,7 +61,7 @@ one-lining the toolchain activation silently discards it).
 
 Phase 3.1 specifies capturing an impulse response with REW. REW is not
 installed on this machine, so **sweep capture and deconvolution were built for
-this run** (now committed at [`CurveGen/tools/`](CurveGen/tools/)) rather than
+this run** (now committed at [`CurveGen/tools/`](../../CurveGen/tools)) rather than
 using the documented tool.
 
 Two further deviations, both accepted deliberately:
@@ -289,7 +289,7 @@ placement makes overlap more significant, not less.
 
 ### Reproduction
 
-Phase 3 as run here needs [`CurveGen/tools/`](CurveGen/tools/), `sounddevice`
+Phase 3 as run here needs [`CurveGen/tools/`](../../CurveGen/tools), `sounddevice`
 (`pip install sounddevice`), and device indices from
 `python -c "import sounddevice; print(sounddevice.query_devices())"`.
 
@@ -364,8 +364,8 @@ install` in WSL), L6.
 ## Run 3 — 2026-11-11/12, test VMs: L1 and L5 in `eq-linux`
 
 **Procedure:** [`LIVE_TEST_PLAN.md`](LIVE_TEST_PLAN.md) L1 and L5, run by
-[`vm/linux/run_tests.py`](vm/linux/run_tests.py) in a disposable VirtualBox VM
-restored from a clean snapshot every time ([`vm/README.md`](vm/README.md)).
+[`vm/linux/run_tests.py`](../../vm/linux/run_tests.py) in a disposable VirtualBox VM
+restored from a clean snapshot every time ([`vm.md`](vm.md)).
 **Commit:** `b76b15e` (results in `D:/VMs/results/linux-20261112-001431/`).
 **Outcome:** the Linux daemon builds, passes every unit test and processes
 audio correctly inside a live PipeWire graph: **12/12 scenarios pass, and
@@ -487,8 +487,8 @@ the DC04U again.
 ## Run 4 — 2026-11-12 to 2026-11-27, test VM: L2.2–L2.4 and L4 in `eq-win`
 
 **Procedure:** [`LIVE_TEST_PLAN.md`](LIVE_TEST_PLAN.md) L2.2–L2.4 and L4, run by
-[`vm/windows/run_tests.py`](vm/windows/run_tests.py) in a disposable VirtualBox
-VM restored from a clean snapshot every time ([`vm/README.md`](vm/README.md)).
+[`vm/windows/run_tests.py`](../../vm/windows/run_tests.py) in a disposable VirtualBox
+VM restored from a clean snapshot every time ([`vm.md`](vm.md)).
 **Commits:** L2: `bf20ada` (`D:/VMs/results/windows-20261127-154038/`). L4: `50be99b`
 (`D:/VMs/results/windows-20261113-045157/`); no APO source has changed since.
 **Outcome:** **every L2 and L4 check passes in the VM**, all at 0.000 dB
@@ -694,7 +694,7 @@ inside the engine, before the device, and the bypass take is bit-exact.
 
 **Procedure:** [`LIVE_TEST_PLAN.md`](LIVE_TEST_PLAN.md) L4 layout A (legacy
 `,5` only), run by the user, elevated, with
-[`Equalizer/tests/live/host_l4.ps1`](Equalizer/tests/live/host_l4.ps1).
+[`Equalizer/tests/live/host_l4.ps1`](../../Equalizer/tests/live/host_l4.ps1).
 **Commit:** `6961152`; `Equalizer.dll` Release x64 rebuilt from `95bf953`
 (SHA-256 `09898C84…3666FB`). Results:
 `Equalizer/tests/live/results/host-l4-20261128-130052/` (git-ignored).
@@ -741,9 +741,9 @@ now reset `PSModulePath` under 5.1 and pause on any unexpected error.
 ## Appendix — capture tooling
 
 Written for this run and **now part of the repo**, at
-[`CurveGen/tools/`](CurveGen/tools/) — `sweep.py` (sweep generation and Farina
+[`CurveGen/tools/`](../../CurveGen/tools) — `sweep.py` (sweep generation and Farina
 deconvolution) and `capture.py` (play, record, write the IR). See
-[`CurveGen/tools/README.md`](CurveGen/tools/README.md) for requirements, usage,
+[`curvegen-tools.md`](curvegen-tools.md) for requirements, usage,
 and the offline validation numbers.
 
 It lived only in this appendix for a while. That is why it is committed now: the

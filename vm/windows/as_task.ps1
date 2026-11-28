@@ -72,7 +72,7 @@ try {
     # A guard against a task that never gets a process: if no wrapper process
     # exists after a while, say so and start the task again. It was added for
     # a task that seemed to wait 14.5 minutes to start in the eq-win VM; that
-    # turned out to be the whole VM frozen by its host (vm/README.md, "Host
+    # turned out to be the whole VM frozen by its host (docs/en/vm.md, "Host
     # requirements"), which no restart helps, and the guard has not fired
     # since. (Not the marker alone: in that VM PowerShell itself took over a
     # minute to start.)
