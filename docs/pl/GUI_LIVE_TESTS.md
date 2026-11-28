@@ -1,0 +1,143 @@
+# Testy na żywo z GUI — lista kontrolna operatora
+
+*[English](../en/GUI_LIVE_TESTS.md) · Polski*
+
+Zakładki **Measure & Test** i **EQ** w GUI uruchamiają z przycisków L2
+(cyfrowy loopback) i L3 (pętla akustyczna) z
+[`LIVE_TEST_PLAN.md`](LIVE_TEST_PLAN.md). Robią to tymi samymi narzędziami
+Pythona co wiersz poleceń (`CurveGen/tools/livetest.py`, `loopback.py`,
+`eq-curvegen`). Każdy werdykt, kryterium i wykres pochodzi z raportu JSON
+narzędzia (`--json`). GUI samo niczego nie ocenia.
+
+```
+cd GUI
+dotnet run
+```
+
+## Zasady bezpieczeństwa
+
+GUI ich pilnuje, a `GUI.Tests` je utrwala:
+
+- **Nic nie gra przy starcie.** Start nawet nie wypisuje urządzeń.
+- **Nic nie gra bez kliknięcia i potwierdzenia.** Okno dialogowe podaje
+  urządzenie, kanał, metodę, czas trwania i poziom. Anuluj nie odtwarza
+  niczego.
+- **Poziom.** Testy akustyczne zaczynają się od **−30 dBFS szczytu** za
+  każdym otwarciem GUI, niezależnie od tego, czego użyto ostatnio. Suwak
+  zatrzymuje się na −6 dBFS, a `livetest.py` jeszcze raz odmawia wszystkiego
+  powyżej −6 dBFS. Powyżej −20 dBFS potwierdzenie jest oznaczone jako głośne.
+  Dla MLS i szumu poziom też jest szczytowy. Szum jest ciągły i brzmi głośniej
+  niż sweep o tym samym szczycie.
+- **Poziomy loopbacku są stałe dla każdego testu.** L2.1 działa przy
+  −40 dBFS. L2.2 i L2.3 przy −26 dBFS. L2.4 działa przy **0 dBFS** i prosi
+  najpierw o **odłączenie głośnika/wzmacniacza**.
+- **Loopback gra przez to, co jest podłączone.** Loopback odbiera sygnał
+  wewnątrz Windows, ale i tak gra przez DAC i wszystko, co jest do niego
+  podłączone. W komorze oznacza to głośnik.
+- **config.txt jest dotykany tylko w sesji testowej.**
+  - **Start test session** kopiuje `config.txt` do `config.txt.pre-live-test`
+    i zamienia `config.txt` na jedną linię `Include: live_test.txt`. Plik
+    dołączany zaczyna jako bypass.
+  - Każde Apply albo krok loopbacku zapisuje tylko `live_test.txt`, a potem
+    czeka 3 s, aż Equalizer APO go przeładuje.
+  - **Restore config.txt** przywraca oryginał.
+  - **Zawsze naciśnij Restore przed wyjściem.**
+- **Cancel / stop** (prawy dolny róg) zabija działające narzędzie, a z nim
+  odtwarzanie.
+
+## Przed wyjazdem (w domu, po cichu)
+
+1. `dotnet build GUI` powinien zgłosić 0 błędów. Potem uruchom
+   `dotnet test GUI.Tests`.
+2. `cd CurveGen` i `pytest tests/`. Wszystkie testy powinny przejść.
+3. Otwórz GUI, potem **Measure & Test → 0. Setup**:
+   - **Python**: `.venv\Scripts\python.exe` z repozytorium. GUI szuka
+     `.venv` obok folderu `CurveGen`; ustaw ręcznie, jeśli leży gdzie
+     indziej.
+   - **CurveGen folder**: ten, który zawiera `tools\livetest.py`.
+   - **Results folder**: domyślnie `Documents\SystemEqualizer\LiveTests`.
+   - **Equalizer APO config folder**: odczytywany z rejestru, w przeciwnym
+     razie `C:\Program Files\EqualizerAPO\config`.
+   - Ustawienia są zapamiętywane w
+     `%APPDATA%\SystemEqualizer\livetest-settings.json`. Poziom nigdy nie jest
+     zapamiętywany.
+4. Skopiuj na laptopa plik kalibracji mikrofonu pomiarowego.
+
+## W komorze
+
+| # | Krok | Przycisk | Na co patrzeć |
+|---|---|---|---|
+| 1 | Urządzenia | **Refresh devices** (nic nie gra) | Wybierz urządzenie odtwarzające (DAC), mikrofon i urządzenie loopbacku. Pokazane są częstotliwości miksu; wyjście i mikrofon powinny mieć te same. |
+| 2 | Kalibracja mikrofonu | **...** obok *Mic calibration* | Status pokazuje liczbę punktów. Komora bezechowa usuwa pomieszczenie, a nie mikrofon: bez kalibracji wynik koryguje mikrofon + głośnik. |
+| 3 | Poziom | Suwak na −30, potem **Level check** | Szczyt i SNR. Podnoś poziom małymi krokami, tylko jeśli SNR jest słaby. Najpierw sprawdź wzmocnienie wzmacniacza. |
+| 4 | Sesja | **Start test session** | Status pokazuje `live_test.txt: bypass`. |
+| 5 | L3.1 Przed | Kanał *L then R*, nagrania 3, **Measure BEFORE** | Powtarzalność PASS: rozrzut ≤ 0,1 dB powyżej 100 Hz. Przestaw mikrofon, gdy GUI o to poprosi. |
+| 6 | (opcjonalnie) Metody | **Compare methods**: sweep / MLS / szum | Nałożenie, różnica od sweepu i koherencja dla szumu. Tylko informacyjnie: bez progu zaliczenia. |
+| 7 | Krzywa | Tryb **Auto-EQ** (domyślny), **Generate curve + predicted response** | Wykres przewidywany i RMS. Dla L3.2 i L3.4 uruchom to też raz w trybie **Graphic**. |
+| 8 | Zastosowanie | **Apply curve** | `live_test.txt: curve ...`. |
+| 9 | Kontrola L2.2 (opcjonalnie) | **Generated curve** (wiersz loopbacku) | Maks. błąd ≤ 0,25 dB: krzywa naprawdę jest w torze audio. |
+| 10 | L3.2–L3.5 Po | **Measure AFTER + compare** | Tabela kryteriów. L3.4 porównuje z ostatnim wynikiem graficznym, więc najpierw wykonaj kroki 7–10 w trybie graficznym. |
+| 11 | Zakładka EQ (opcjonalnie) | zob. niżej | Dostrajanie na ucho na wierzchu auto-EQ. |
+| 12 | Koniec | **Restore config.txt** | Status mówi, że sesja jest nieaktywna. |
+
+Przyciski loopbacku (L2.1–L2.4) też potrzebują sesji testowej. L2.3n to
+kontrola negatywna i **ma nie przejść**.
+
+## Zakładka EQ
+
+Zakładka EQ ma trzy warstwy sumowane w jedną konfigurację Equalizer APO.
+Niczego nie odtwarza.
+
+- **Warstwa 1: Auto-EQ.**
+  - Wybierz pomiar „przed” albo wskaż plik WAV, potem naciśnij
+    **Auto-EQ from this IR**.
+  - Filtry są tylko do odczytu. Każdy ma pole włącz/wyłącz.
+  - Ponowne dopasowanie zastępuje tylko tę warstwę.
+- **Warstwa 2: Korektor graficzny.**
+  - Pasma ISO, 10, 15 lub 31 (domyślnie 31). Każdy suwak obejmuje ±12 dB.
+  - Zmiana zestawu pasm zachowuje kształt krzywej. **Flat** zeruje warstwę.
+- **Warstwa 3: Parametryczny EQ użytkownika.**
+  - Wiersze filtrów PK, LSC lub HSC z Fc, Q i wzmocnieniem.
+  - **Add filter** i **Remove** zmieniają listę.
+- **Preamp.** Auto (minus największe podbicie sumy) albo stała wartość.
+
+Po każdej edycji GUI zapisuje projekt i ok. 0,5 s później uruchamia
+`eq-curvegen layers`. Wykres i pokazany tekst konfiguracji to dokładnie to,
+co zostałoby zapisane. **Apply to Equalizer APO** potrzebuje sesji testowej,
+renderuje do numerowanego folderu przebiegu `eq-apply`, prosi o
+potwierdzenie i zapisuje `live_test.txt`. **Measure AFTER + compare** ocenia
+potem tę konfigurację.
+
+Pliki projektu:
+
+- Projekt utworzony tutaj leży w `<sesja>\eq\project.json`.
+- **Open project...** edytuje w miejscu inny plik projektu.
+- Nieznane klucze są zachowywane. Własne klucze GUI trafiają pod `"gui"`.
+
+## Wyniki
+
+- Pierwszy przebieg po starcie GUI i **New session** tworzą folder sesji ze
+  znacznikiem czasu w folderze wyników.
+- Każdy przebieg dostaje numerowany podfolder z plikami WAV, konfiguracjami,
+  `report.json`, `run.json` (wiersz poleceń, kod wyjścia, werdykt) i
+  `log.txt` (stdout i stderr).
+- **Open past session...** wczytuje z powrotem wykresy i werdykty każdego
+  przebiegu.
+- **Export PNG** zapisuje wykresy wybranego przebiegu do jego folderu, a
+  **Folder** otwiera ten folder.
+- Gdy narzędzie zawiedzie, koniec jego stderr jest pokazany w podsumowaniu, a
+  pełne wyjście jest w `log.txt`.
+
+## Znane ograniczenia
+
+- **Generowanie krzywej używa nagrania 1** z pomiaru „przed”.
+- **Pliki kalibracji mikrofonu** są czytane jako pary częstotliwość/dB.
+  Przecinki liczą się jako separatory, a linia nagłówka z czułością jest
+  ignorowana.
+- **Próg L3.2 (1,61 dB) to bazowa wartość pomieszczenia z przebiegu 1.** W
+  komorze bezechowej może niewiele znaczyć, więc czytaj liczby, a nie tylko
+  werdykt.
+- **Kryteria „powyżej 100 Hz”** zakładają, że komora jest bezechowa do
+  100 Hz. Sprawdź dolną częstotliwość graniczną komory.
+- **Werdykt loopbacku nie przechodzi też, gdy poziom tła przed sygnałem jest
+  powyżej −90 dBFS.** Zaszumiony DAC może oblać L2 tylko z tego powodu.
