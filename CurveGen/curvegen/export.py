@@ -7,7 +7,7 @@ Two versions, both read everywhere:
   what ``eq-curvegen measure`` writes. The daemon applies it with
   ``set_bands`` (10 peaking filters, one shared Q).
 * version 2 -- any list of up to MAX_FILTERS filters (``filters``: the
-  FILTER dicts of curvegen/layers.py, PK / LSC / HSC with their own Fc, Q
+  FILTER dicts of curvegen/layers.py, PK LSC HSC LP HP BP NO AP with their own Fc, Q
   and gain), what ``eq-curvegen layers --preset`` / ``autoeq --preset``
   write. The daemon applies it with ``set_filters``. It may also carry
   ``fir``: ``{"sample_rate": Hz, "taps": [...]}``, at most
@@ -89,15 +89,16 @@ def write_filter_preset(
     fir_taps: Optional[Sequence[float]] = None,
     fir_sample_rate: Optional[int] = None,
 ) -> None:
-    """Write a version-2 preset: a list of PK / LSC / HSC filters.
+    """Write a version-2 preset: a list of engine biquads (PK LSC HSC LP HP BP NO AP).
 
-    ``filters`` are FILTER dicts as in curvegen/layers.py (``type``, ``fc``,
-    ``q``, ``gain_db``, optional ``enabled``); each is validated with
-    ``layers.validate_filter`` and there may be at most MAX_FILTERS.
+    ``filters`` are engine FILTER dicts as ``layers.engine_filters`` returns
+    them (``type``, ``fc``, ``q``, ``gain_db``, optional ``enabled``; a
+    project's LS / HS and steep LP / HP already expanded); each is validated
+    with ``layers.validate_engine_filter`` and there may be at most MAX_FILTERS.
     ``fir_taps`` (with the ``fir_sample_rate`` they were designed for) adds
     the optional FIR stage.
     """
-    from .layers import validate_filter
+    from .layers import validate_engine_filter as validate_filter
 
     filters = list(filters)
     if len(filters) > MAX_FILTERS:
@@ -163,7 +164,7 @@ def read_preset(path: str) -> dict:
 
     version = data.get("version")
     if version == FILTER_SCHEMA_VERSION:
-        from .layers import validate_filter
+        from .layers import validate_engine_filter as validate_filter
 
         required = {"version", "name", "preamp_db", "filters"}
         missing = required - data.keys()

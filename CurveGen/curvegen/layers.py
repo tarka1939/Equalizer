@@ -75,13 +75,12 @@ from typing import Dict, List, Optional, Sequence
 
 import numpy as np
 
-from . import fir, measurement, parametric
+from . import filters, fir, measurement, parametric
 from .target import TargetCurve, deviation_db
 from .eqapo_export import _comment_lines, _format_hz
 
 FORMAT = "curvegen-eq-project"
 VERSION = 1
-FILTER_TYPES = ("PK", "LSC", "HSC")
 DEFAULT_SAMPLE_RATE = 48000
 DEFAULT_ISO_BANDS = 31
 GRAPHIC_LIMIT_DB = 12.0
@@ -109,54 +108,46 @@ ISO_Q: Dict[int, float] = {n: _q_for_bandwidth(b) for n, b in _BANDWIDTH_OCT.ite
 
 
 # -- Filters -----------------------------------------------------------------
+# The types, their biquads and their Equalizer APO spelling live in
+# curvegen/filters.py; these are the names the rest of CurveGen uses.
+
+#: Single biquads: what the engine (DSP::FilterBank, set_filters) runs.
+ENGINE_TYPES = filters.ENGINE_TYPES
+#: What a project filter may be: the engine types plus corner shelves LS / HS.
+FILTER_TYPES = filters.PROJECT_TYPES
+
 
 def _coeffs(ftype: str, fc: float, q: float, gain_db: float, sr: float):
-    """RBJ Audio EQ Cookbook biquad, normalised to a0 = 1."""
-    A = 10.0 ** (gain_db / 40.0)
-    w0 = 2.0 * math.pi * fc / sr
-    cw, sw = math.cos(w0), math.sin(w0)
-    alpha = sw / (2.0 * q)
-    if ftype == "PK":
-        b0, b1, b2 = 1 + alpha * A, -2 * cw, 1 - alpha * A
-        a0, a1, a2 = 1 + alpha / A, -2 * cw, 1 - alpha / A
-    elif ftype == "LSC":
-        s = 2 * math.sqrt(A) * alpha
-        b0 = A * ((A + 1) - (A - 1) * cw + s)
-        b1 = 2 * A * ((A - 1) - (A + 1) * cw)
-        b2 = A * ((A + 1) - (A - 1) * cw - s)
-        a0 = (A + 1) + (A - 1) * cw + s
-        a1 = -2 * ((A - 1) + (A + 1) * cw)
-        a2 = (A + 1) + (A - 1) * cw - s
-    elif ftype == "HSC":
-        s = 2 * math.sqrt(A) * alpha
-        b0 = A * ((A + 1) + (A - 1) * cw + s)
-        b1 = -2 * A * ((A - 1) + (A + 1) * cw)
-        b2 = A * ((A + 1) + (A - 1) * cw - s)
-        a0 = (A + 1) - (A - 1) * cw + s
-        a1 = 2 * ((A - 1) - (A + 1) * cw)
-        a2 = (A + 1) - (A - 1) * cw - s
-    else:
-        raise ValueError(f"filter type must be one of {FILTER_TYPES}, got {ftype!r}")
-    return b0 / a0, b1 / a0, b2 / a0, a1 / a0, a2 / a0
+    """One engine biquad, normalised to a0 = 1 (curvegen.filters.coeffs)."""
+    return filters.coeffs(ftype, fc, q, gain_db, sr)
 
 
 def filter_response_db(freqs: Sequence[float], f: Dict, sr: float) -> np.ndarray:
-    """Magnitude (dB) of one FILTER dict at `freqs`; 0 if it is disabled."""
-    freqs = np.asarray(freqs, dtype=float)
-    if not f.get("enabled", True) or float(f["gain_db"]) == 0.0:
-        return np.zeros_like(freqs)
-    b0, b1, b2, a1, a2 = _coeffs(f["type"], float(f["fc"]), float(f["q"]),
-                                 float(f["gain_db"]), sr)
-    z = np.exp(-1j * 2 * np.pi * freqs / sr)
-    h = (b0 + b1 * z + b2 * z * z) / (1 + a1 * z + a2 * z * z)
-    return 20 * np.log10(np.maximum(np.abs(h), 1e-12))
+    """Magnitude (dB) of one FILTER dict at `freqs`; 0 if it is disabled.
+
+    A steep LP / HP or a corner shelf is the cascade it expands to.
+    """
+    return filters.response_db(freqs, f, sr)
 
 
-def make_filter(ftype: str, fc: float, q: float, gain_db: float, enabled: bool = True) -> Dict:
+def make_filter(ftype: str, fc: float, q: float = filters.BUTTERWORTH_Q, gain_db: float = 0.0,
+                enabled: bool = True, slope_db: Optional[float] = None) -> Dict:
     f = {"type": str(ftype).upper(), "fc": float(fc), "q": float(q),
          "gain_db": float(gain_db), "enabled": bool(enabled)}
+    if slope_db is not None:
+        f["slope_db"] = float(slope_db)
     validate_filter(f)
     return f
+
+
+def validate_engine_filter(f: Dict, sr: float = DEFAULT_SAMPLE_RATE) -> None:
+    """validate_filter for a single biquad (a preset, set_filters): engine types only."""
+    if f.get("type") not in ENGINE_TYPES:
+        raise ValueError(f"engine filter type must be one of {ENGINE_TYPES}, got {f.get('type')!r}"
+                         f" (LS / HS and steep LP / HP are expanded first: layers.engine_filters)")
+    if "slope_db" in f:
+        raise ValueError("an engine filter has no slope_db (expand it first: layers.engine_filters)")
+    validate_filter(f, sr)
 
 
 def validate_filter(f: Dict, sr: float = DEFAULT_SAMPLE_RATE) -> None:
@@ -169,6 +160,11 @@ def validate_filter(f: Dict, sr: float = DEFAULT_SAMPLE_RATE) -> None:
         raise ValueError(f"filter Q must be > 0, got {q:g}")
     if not math.isfinite(g) or abs(g) > 30:
         raise ValueError(f"filter gain must be within +/-30 dB, got {g:g}")
+    filters.validate_slope(f)
+    for e in filters.expand(f):
+        if not e["fc"] < sr / 2:
+            raise ValueError(f"{f['type']} at {fc:g} Hz, {g:g} dB has its centre at "
+                             f"{e['fc']:.0f} Hz, past Nyquist ({sr / 2:g} Hz)")
 
 
 # -- Project -----------------------------------------------------------------
@@ -415,10 +411,9 @@ def display_grid(sr: float, points: int = 400) -> np.ndarray:
 
 # -- Export ------------------------------------------------------------------
 
-def _filter_line(f: Dict) -> str:
-    state = "ON" if f.get("enabled", True) else "OFF"
-    return (f"Filter: {state} {f['type']} Fc {_format_hz(f['fc'])} Hz "
-            f"Gain {float(f['gain_db']):.2f} dB Q {float(f['q']):.2f}")
+def _filter_lines(f: Dict) -> List[str]:
+    """Equalizer APO line(s) for one filter, in its own spelling (curvegen.filters.eqapo_lines)."""
+    return filters.eqapo_lines(f, _format_hz)
 
 
 def _graphiceq_line(points: Sequence[Sequence[float]]) -> str:
@@ -455,7 +450,8 @@ def render_eqapo(project: Dict, comment: str = "") -> str:
             continue
         lines.append("")
         lines.append(f"# {titles[name]}")
-        lines.extend(_filter_line(f) for f in fl)
+        for f in fl:
+            lines.extend(_filter_lines(f))
     return "\n".join(lines) + "\n"
 
 
@@ -466,7 +462,10 @@ MAX_ENGINE_FILTERS = 128
 def engine_filters(project: Dict) -> List[Dict]:
     """The combined chain as one flat filter list, for this project's engine.
 
-    The same filters, in the same order, as ``render_eqapo`` writes: disabled
+    Every filter is an engine biquad: a corner shelf (LS / HS) becomes the
+    LSC / HSC it is and a steep LP / HP its Butterworth sections, exactly as
+    Equalizer APO builds them. The same filters, in the same order, as
+    ``render_eqapo`` writes: disabled
     layers are left out, a disabled filter inside an enabled auto/user layer
     stays in the list with ``enabled: false``, and graphic bands at 0 dB are
     not included. Raises if the list is longer than MAX_ENGINE_FILTERS.
@@ -478,9 +477,8 @@ def engine_filters(project: Dict) -> List[Dict]:
         if name == "curve" or not layer.get("enabled", True):
             continue
         fl = graphic_filters(project) if name == "graphic" else layer["filters"]
-        out.extend({"type": f["type"], "fc": float(f["fc"]), "q": float(f["q"]),
-                    "gain_db": float(f["gain_db"]), "enabled": bool(f.get("enabled", True))}
-                   for f in fl)
+        for f in fl:
+            out.extend(filters.expand(f))
     if len(out) > MAX_ENGINE_FILTERS:
         raise ValueError(f"the project has {len(out)} filters; the engine takes at most "
                          f"{MAX_ENGINE_FILTERS} (fewer auto-EQ filters or a smaller graphic "

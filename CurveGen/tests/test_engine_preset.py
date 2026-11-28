@@ -107,7 +107,8 @@ def test_band_preset_still_valid_and_read(tmp_path):
 
 
 @pytest.mark.parametrize("bad", [
-    {"type": "BP", "fc": 100, "q": 1, "gain_db": 1},
+    {"type": "XX", "fc": 100, "q": 1, "gain_db": 1},
+    {"type": "LS", "fc": 100, "q": 1, "gain_db": 1},      # a project type: expand it first
     {"type": "PK", "fc": 0, "q": 1, "gain_db": 1},
     {"type": "PK", "fc": 100, "q": 0, "gain_db": 1},
     {"type": "PK", "fc": 100, "q": 1, "gain_db": 40},

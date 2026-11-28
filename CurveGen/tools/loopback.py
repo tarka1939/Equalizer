@@ -44,6 +44,7 @@ from report import write_json_report
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 from curvegen.response import evaluate_eq_response_db  # noqa: E402
+from curvegen.filters import parse_eqapo_filter  # noqa: E402
 
 DUR, F1, F2 = 6.0, 20.0, 20000.0
 F_LO, F_HI = 30.0, 16000.0          # comparison range, clear of the sweep's fades
@@ -278,21 +279,26 @@ def transfer_db(rec, played, sr, freqs):
 # --------------------------------------------------------------------------
 
 _PREAMP = re.compile(r"^\s*Preamp:\s*([-+\d.]+)\s*dB", re.I)
-_FILTER = re.compile(r"^\s*Filter(?:\s+\d+)?:\s*(ON|OFF)\s+(PK|LSC|HSC)\s+Fc\s+([\d.]+)\s*Hz\s+"
-                     r"Gain\s+([-+\d.]+)\s*dB\s+Q\s+([\d.]+)", re.I)
+_FILTER = re.compile(r"^\s*Filter(?:\s*\d+)?\s*:(.*)$", re.I)
+_FC_TEXT = re.compile(r"\s+Fc\s*([-+0-9.eE ]+?)\s*H\s*z", re.I)
 
 
 class EqFilter(tuple):
-    """(fc, gain, q), as before, plus `.type`: "PK", "LSC" or "HSC".
+    """(fc, gain, q), as before, plus `.type`, one of the engine's eight
+    (PK LSC HSC LP HP BP NO AP), and `.bw_oct` (None unless the line gave
+    "BW Oct" instead of a Q; its Q then depends on the rate, so q is 0
+    until expected_db resolves it).
 
     A 3-tuple so every caller that unpacks `fc, gain, q` keeps working; only
-    code that models the response needs `.type` (expected_db does). Shelves
-    come from the user layer of an EQ project (curvegen/layers.py).
+    code that models the response needs `.type` (expected_db does). The
+    values are what Equalizer APO builds: a corner shelf ("LS 12dB") comes
+    back as the LSC it is, Fc moved to the centre (curvegen/filters.py).
     """
 
-    def __new__(cls, fc, gain, q, ftype="PK"):
+    def __new__(cls, fc, gain, q, ftype="PK", bw_oct=None):
         self = super().__new__(cls, (fc, gain, q))
         self.type = ftype
+        self.bw_oct = bw_oct
         return self
 _CHANNEL = re.compile(r"^\s*Channel:\s*(.+?)\s*$", re.I)
 _GRAPHICEQ = re.compile(r"^\s*GraphicEQ:\s*(.*?)\s*$", re.I)
@@ -322,8 +328,10 @@ _CH_INDEX = {"L": 0, "R": 1}
 def parse_eqapo(path, n_channels=2):
     """Per-channel {"preamp", "filters": [(fc, gain, q), ...], "graphiceq": [points, ...]}.
 
-    Covers what CurveGen emits: Preamp, PK / LSC / HSC filters (each with
-    Fc, Gain and Q), ON and OFF, GraphicEQ lines (an EQ project's curve
+    Covers what CurveGen emits and the rest of Equalizer APO's biquad
+    filters, read by its own rules (curvegen.filters.parse_eqapo_filter):
+    PK / PEQ / Modal, LP / LPQ, HP / HPQ, BP, NO, AP, LS / LSC / HS / HSC
+    with a slope or Q or neither, Q or BW Oct, the default Qs, ON and OFF, GraphicEQ lines (an EQ project's curve
     layer; log-frequency interpolation between the points, ends held, the
     same model as curvegen/fir.py), and Channel scoping. OFF filters are
     skipped, as Equalizer APO skips them. Preamp, Filter and GraphicEQ are
@@ -355,15 +363,20 @@ def parse_eqapo(path, n_channels=2):
                 for c in selected:
                     chans[c]["graphiceq"].append(pts)
             elif m := _FILTER.match(line):
-                state, ftype, fc, gain, q = m.groups()
+                fct = _FC_TEXT.search(m.group(1))
+                fc = fct.group(1).replace(" ", "") if fct else ""
                 if re.fullmatch(r"\d+\.\d{3}", fc):
                     raise SystemExit(f"{path}: Equalizer APO takes the point in Fc {fc} Hz as a "
                                      f"thousands separator: it reads {float(fc) * 1000:.0f} Hz")
-                if state.upper() == "OFF":
+                try:
+                    f = parse_eqapo_filter(m.group(1))
+                except ValueError as e:
+                    raise SystemExit(f"{path}: {e}") from None
+                if not f["enabled"]:
                     continue
                 for c in selected:
-                    chans[c]["filters"].append(EqFilter(float(fc), float(gain), float(q),
-                                                        ftype.upper()))
+                    chans[c]["filters"].append(EqFilter(f["fc"], f["gain_db"], f["q"], f["type"],
+                                                        f.get("bw_oct")))
             else:
                 raise SystemExit(f"{path}: unsupported line for --expect: {raw.strip()!r}")
     return chans
@@ -378,13 +391,15 @@ def expected_db(chan, freqs, sr):
             curves += curve_db(pts, freqs)
     if not chan["filters"]:
         return chan["preamp"] + curves
-    if any(getattr(f, "type", "PK") != "PK" for f in chan["filters"]):
-        from curvegen.layers import filter_response_db
+    if any(getattr(f, "type", "PK") != "PK" or getattr(f, "bw_oct", None) is not None
+           for f in chan["filters"]):
+        from curvegen.filters import biquad_response_db, q_from_bandwidth
         total = np.zeros_like(freqs)
         for f in chan["filters"]:
             fc, gain, q = f
-            total += filter_response_db(freqs, {"type": getattr(f, "type", "PK"), "fc": fc,
-                                                "q": q, "gain_db": gain}, sr)
+            if getattr(f, "bw_oct", None) is not None:
+                q = q_from_bandwidth(f.bw_oct, fc, sr)
+            total += biquad_response_db(freqs, getattr(f, "type", "PK"), fc, q, gain, sr)
         return chan["preamp"] + total + curves
     fc, gain, q = zip(*chan["filters"])
     return chan["preamp"] + curves + evaluate_eq_response_db(freqs, fc, gain, list(q), sample_rate=sr)

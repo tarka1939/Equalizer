@@ -2,7 +2,7 @@
   "$schema": "http://json-schema.org/draft-07/schema#",
   "$id": "https://github.com/ktarka/equalizer/preset_schema.json",
   "title": "EQ Preset",
-  "description": "Equalizer preset file format shared between the daemon, GUI, and CurveGen. Version 1 carries exactly 10 graphic bands (the daemon's set_bands); version 2 carries a list of up to 128 PK / LSC / HSC filters, each with its own Fc, Q and gain (the daemon's set_filters; DSP::FilterBank), and optionally a FIR (set_fir).",
+  "description": "Equalizer preset file format shared between the daemon, GUI, and CurveGen. Version 1 carries exactly 10 graphic bands (the daemon's set_bands); version 2 carries a list of up to 128 biquad filters (PK LSC HSC LP HP BP NO AP, Equalizer APO's), each with its own Fc, Q and gain (the daemon's set_filters; DSP::FilterBank), and optionally a FIR (set_fir).",
   "oneOf": [
     { "$ref": "#/definitions/bandsPreset" },
     { "$ref": "#/definitions/filtersPreset" }
@@ -87,13 +87,13 @@
             "required": ["type", "fc", "q", "gain_db"],
             "properties": {
               "type": {
-                "enum": ["PK", "LSC", "HSC"],
-                "description": "PK = peaking, LSC / HSC = low / high shelf (RBJ cookbook, with Q)."
+                "enum": ["PK", "LSC", "HSC", "LP", "HP", "BP", "NO", "AP"],
+                "description": "PK = peaking, LSC / HSC = low / high shelf by centre frequency, LP / HP = 12 dB/oct low / high-pass, BP = band-pass (0 dB at Fc), NO = notch, AP = all-pass. Each one biquad, Equalizer APO's formulas with Q; gain_db is used by PK / LSC / HSC only."
               },
               "fc": {
                 "type": "number",
                 "exclusiveMinimum": 0,
-                "description": "Centre (PK) or corner (LSC/HSC) frequency in Hz; must be below the playback rate's Nyquist."
+                "description": "Centre (PK, LSC/HSC, BP, NO, AP) or cutoff (LP/HP) frequency in Hz; must be below the playback rate's Nyquist."
               },
               "q": {
                 "type": "number",
