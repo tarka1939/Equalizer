@@ -59,7 +59,7 @@ step (see §13).
 
 | Module | Path | Language | Purpose |
 |---|---|---|---|
-| DSP core | `DSP/` | C++17 | Biquad filters, `FilterBank` (up to 128 PK / LSC / HSC filters), FFT convolution (FIR) |
+| DSP core | `DSP/` | C++17 | Biquad filters, `FilterBank` (up to 128 of Equalizer APO's biquads: PK LSC HSC LP HP BP NO AP, in double), FFT convolution (FIR) |
 | Daemon | `daemon/` | C++17 | Real-time audio process with a JSON-line IPC server; PipeWire backend on Linux |
 | Windows APO | `Equalizer/` | C++ | A COM Audio Processing Object loaded by the Windows audio engine |
 | GUI | `GUI/` | C# / Avalonia (.NET 8) | 10-band sliders, the Measure & Test tab, the EQ layers tab |
@@ -186,7 +186,7 @@ Details: [`ARCHITECTURE.md`](ARCHITECTURE.md) §3 and §7.1/§7.7,
 
 **IPC protocol:** newline-delimited JSON over the Unix socket
 `/tmp/eq-daemon.sock`. Commands are `set_bands` (10 gains), `set_filters`
-(a list of up to 128 PK / LSC / HSC filters, each with its own Fc, Q and
+(a list of up to 128 PK / LSC / HSC / LP / HP / BP / NO / AP filters, each with its own Fc, Q and
 gain), `set_preamp`, `set_enabled`, `set_fir`, `clear_fir` and `get_state`.
 Whichever of `set_bands` and `set_filters` came last is the curve, and
 `get_state` says which (`"curve"`). `load_preset` is a stub that always
@@ -267,7 +267,7 @@ written as one Equalizer APO config:
 |---|---|
 | `auto` | the parametric auto-EQ from a measurement, each filter switchable on or off |
 | `graphic` | an ISO graphic EQ with 10, 15 or **31** (default) bands, ±12 dB each |
-| `user` | the user's own `PK` (peaking), `LSC` (low shelf) and `HSC` (high shelf) filters |
+| `user` | the user's own filters, any of Equalizer APO's: `PK`, shelves by centre and Q (`LSC` / `HSC`) or by corner and slope (`LS` / `HS`), `LP` / `HP` up to 48 dB/oct, `BP`, `NO`, `AP` |
 | `curve` | any curve, as frequency / gain points typed in or imported from a REW-style `Hz dB` file; a `GraphicEQ` line for Equalizer APO, a minimum-phase FIR (`set_fir`) for the daemon |
 
 The preamp defaults to `auto`: it is set to minus the largest boost of the
@@ -491,7 +491,8 @@ The full list is in the root `CLAUDE.md`. The ones that have cost the most:
 | APO | Audio Processing Object: a COM plug-in the Windows audio engine runs on a device's audio |
 | audiodg | `audiodg.exe`, the Windows audio engine process that hosts APOs |
 | Biquad | 2nd-order IIR filter, the building block of every EQ here |
-| Peaking (PK) / shelf (LSC, HSC) | a filter that boosts or cuts around one frequency / below or above one frequency |
+| Peaking (PK) / shelf (LSC, HSC; LS, HS by corner) | a filter that boosts or cuts around one frequency / below or above one frequency |
+| LP / HP / BP / NO / AP | low-pass, high-pass, band-pass, notch (a narrow deep cut) and all-pass (changes phase only) |
 | Q | filter sharpness; higher Q means a narrower band |
 | IR | impulse response, from which the frequency response is computed |
 | Sweep / MLS / H1 | the three measurement methods (§7.1) |

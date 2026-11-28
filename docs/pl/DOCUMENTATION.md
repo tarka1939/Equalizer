@@ -59,7 +59,7 @@ planowany kolejny krok (zob. §13).
 
 | Moduł | Ścieżka | Język | Cel |
 |---|---|---|---|
-| Rdzeń DSP | `DSP/` | C++17 | Filtry biquad, `FilterBank` (do 128 filtrów PK / LSC / HSC), splot FFT (FIR) |
+| Rdzeń DSP | `DSP/` | C++17 | Filtry biquad, `FilterBank` (do 128 biquadów Equalizer APO: PK LSC HSC LP HP BP NO AP, w double), splot FFT (FIR) |
 | Demon | `daemon/` | C++17 | Proces audio czasu rzeczywistego z serwerem IPC JSON-line; backend PipeWire na Linuksie |
 | APO dla Windows | `Equalizer/` | C++ | Audio Processing Object (COM) ładowany przez silnik audio Windows |
 | GUI | `GUI/` | C# / Avalonia (.NET 8) | 10 suwaków, karta Measure & Test, karta warstw EQ |
@@ -191,7 +191,7 @@ Szczegóły: [`ARCHITECTURE.md`](ARCHITECTURE.md) §3 i §7.1/§7.7,
 
 **Protokół IPC:** JSON rozdzielany znakami nowej linii przez gniazdo Unix
 `/tmp/eq-daemon.sock`. Polecenia to `set_bands` (10 wzmocnień),
-`set_filters` (lista do 128 filtrów PK / LSC / HSC, każdy z własnym Fc, Q i
+`set_filters` (lista do 128 filtrów PK / LSC / HSC / LP / HP / BP / NO / AP, każdy z własnym Fc, Q i
 wzmocnieniem), `set_preamp`, `set_enabled`, `set_fir`, `clear_fir` i
 `get_state`. Krzywą jest to, co przyszło ostatnie: `set_bands` albo
 `set_filters`, a `get_state` mówi które (`"curve"`). `load_preset` to
@@ -273,7 +273,7 @@ zapisane jako jedna konfiguracja Equalizer APO:
 |---|---|
 | `auto` | parametryczny auto-EQ z pomiaru, każdy filtr można włączyć lub wyłączyć |
 | `graphic` | korektor graficzny ISO z 10, 15 albo **31** (domyślnie) pasmami, każde ±12 dB |
-| `user` | własne filtry użytkownika: `PK` (szczytowy), `LSC` (półka dolna) i `HSC` (półka górna) |
+| `user` | własne filtry użytkownika, dowolne z Equalizer APO: `PK`, półki według środka i Q (`LSC` / `HSC`) albo narożnika i nachylenia (`LS` / `HS`), `LP` / `HP` do 48 dB/okt., `BP`, `NO`, `AP` |
 | `curve` | dowolna krzywa jako punkty częstotliwość / wzmocnienie, wpisane albo zaimportowane z pliku `Hz dB` w stylu REW; dla Equalizer APO linia `GraphicEQ`, dla demona minimalnofazowy FIR (`set_fir`) |
 
 Preamp domyślnie jest `auto`: ustawiany na minus największe podbicie
@@ -510,7 +510,8 @@ Pełna lista jest w głównym `CLAUDE.md`. Te, które kosztowały najwięcej:
 | APO | Audio Processing Object: wtyczka COM, którą silnik audio Windows uruchamia na dźwięku urządzenia |
 | audiodg | `audiodg.exe`, proces silnika audio Windows, który hostuje APO |
 | Biquad | filtr IIR drugiego rzędu, podstawowy element każdego EQ tutaj |
-| Filtr szczytowy (PK) / półka (LSC, HSC) | filtr podbijający lub tłumiący wokół jednej częstotliwości / poniżej lub powyżej jednej częstotliwości |
+| Filtr szczytowy (PK) / półka (LSC, HSC; LS, HS według narożnika) | filtr podbijający lub tłumiący wokół jednej częstotliwości / poniżej lub powyżej jednej częstotliwości |
+| LP / HP / BP / NO / AP | filtr dolnoprzepustowy, górnoprzepustowy, pasmowoprzepustowy, notch (wąskie głębokie wycięcie) i wszechprzepustowy (zmienia tylko fazę) |
 | Q | ostrość filtra; wyższe Q to węższe pasmo |
 | IR | odpowiedź impulsowa, z której liczona jest charakterystyka częstotliwościowa |
 | Sweep / MLS / H1 | trzy metody pomiaru (§7.1) |

@@ -39,8 +39,15 @@ własne filtry użytkownika — zakładka EQ w GUI, `eq-curvegen layers --preset
     { "type": "LSC", "fc": 80.0,   "q": 0.7, "gain_db": 4.0 },
     { "type": "HSC", "fc": 8000.0, "q": 0.7, "gain_db": -3.0, "enabled": false } ] }
 ```
-- `type`: `PK` (szczytowy), `LSC` / `HSC` (półka dolna / górna, RBJ cookbook
-  z Q — te same wzory, których używają Equalizer APO i `curvegen/layers.py`).
+- `type`: jeden z biquadów Equalizer APO, z jego wzorami
+  (`filters/BiQuad.cpp`; `curvegen/filters.py`): `PK` (szczytowy), `LSC` /
+  `HSC` (półka dolna / górna według częstotliwości środkowej, z Q), `LP` /
+  `HP` (dolno- / górnoprzepustowy 12 dB/okt.; Q 0,7071 to Butterworth), `BP`
+  (pasmowoprzepustowy, 0 dB przy Fc), `NO` (notch), `AP` (wszechprzepustowy).
+  Tylko wielkie litery. `gain_db` nadal jest wymagane dla każdego typu, ale
+  używają go tylko `PK` i półki. Inne pisownie Equalizer APO (półki narożne
+  `LS 12dB`, `LPQ`, `BW Oct`) i bardziej strome LP / HP nie są poleceniami:
+  CurveGen rozwija je w te typy (`eq-curvegen layers --preset`).
 - `fc`, `q`, `gain_db`: wymagane liczby skończone, przy czym
   `0 < fc < Nyquist` dla częstotliwości, z którą demon właśnie pracuje,
   `0 < q ≤ 100` i `|gain_db| ≤ 30`.

@@ -57,7 +57,8 @@ generujesz, stosujesz i ponownie mierzysz krzywą. Każdy wykres i werdykt
 pochodzi z raportów JSON narzędzi.
 
 Zakładka **EQ** składa dopasowany auto-EQ, korektor graficzny ISO
-(10/15/31 pasm) i Twoje własne filtry PK/LSC/HSC w jedną konfigurację
+(10/15/31 pasm) i Twoje własne filtry (dowolne z Equalizer APO: szczytowe,
+półki, LP/HP do 48 dB/okt., pasmowoprzepustowe, notch, wszechprzepustowe) w jedną konfigurację
 Equalizer APO.
 
 Bezpieczeństwo:
@@ -138,7 +139,7 @@ To znacznie lepiej dopasowuje prawdziwe defekty — wąski mod pomieszczenia
 przy 90 Hz, który stała siatka zostawia z błędem 6,7 dB, jeden filtr koryguje
 do 0,6 dB — ale wynik wymaga dowolnych częstotliwości środkowych i Q.
 Stosuje go Equalizer APO, a także własny demon tego projektu, który uruchamia
-dowolną listę do 128 filtrów PK / LSC / HSC (`DSP::FilterBank`). Zapisz go jako
+dowolną listę do 128 biquadów Equalizer APO (`DSP::FilterBank`). Zapisz go jako
 preset filtrów i wyślij:
 
 ```bash
@@ -158,8 +159,9 @@ konfigurację Equalizer APO z jednym automatycznym przedwzmacniaczem:
 1. **Auto-EQ** — opisana wyżej dopasowana korekcja, dopasowana do pomiaru.
 2. **Korektor graficzny** — pasma ISO do wyboru: 10 (1/1 oktawy),
    15 (2/3 oktawy) lub 31 (1/3 oktawy, domyślnie), każde ±12 dB.
-3. **Parametryczny EQ użytkownika** — Twoje własne filtry `PK`, `LSC` i
-   `HSC`.
+3. **Parametryczny EQ użytkownika** — Twoje własne filtry: `PK`, `LSC` /
+   `HSC`, półki narożne `LS` / `HS` z nachyleniem, `LP` / `HP` do 48 dB/okt.,
+   `BP`, `NO`, `AP`, zapisywane w pisowni samego Equalizer APO.
 4. **Krzywa** — dowolny kształt jako punkty częstotliwość / wzmocnienie
    (plik `Hz dB` w stylu REW albo wpisane w GUI). Equalizer APO dostaje ją
    jako linię `GraphicEQ`, demon projektu jako minimalnofazowy FIR.
@@ -316,7 +318,8 @@ Equalizer/
 │       ├── measurement.py  # Wczytywanie WAV, PSD, wygładzanie
 │       ├── excitation.py   # MLS + dwukanałowy szum różowy/biały (H1) -> IR; porównanie metod
 │       ├── flatten.py      # Solver graficzny: wzmocnienia na stałej siatce 10 pasm
-│       ├── layers.py       # Projekt EQ: auto-EQ + graficzny ISO (10/15/31) + PK/LSC/HSC użytkownika -> jedna konfiguracja APO
+│       ├── layers.py       # Projekt EQ: auto-EQ + graficzny ISO (10/15/31) + filtry użytkownika + krzywa -> jedna konfiguracja APO
+│       ├── filters.py      # Typy filtrów: biquady Equalizer APO, półki narożne, LP/HP Butterwortha; jego składnia Filter
 │       ├── parametric.py   # Solver parametryczny: wybiera Fc, Q i wzmocnienie każdego filtra
 │       ├── channels.py     # Układy kanałów + kontenery krzywych na kanał
 │       ├── response.py     # Model odpowiedzi kaskady biquadów

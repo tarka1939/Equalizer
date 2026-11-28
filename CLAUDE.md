@@ -50,7 +50,8 @@ Equalizer/
 │       ├── measurement.py  # WAV loading, PSD, smoothing
 │       ├── excitation.py   # MLS + two-channel pink/white noise (H1) -> IR; method comparison
 │       ├── flatten.py      # Graphic solver: gains on a fixed 10-band grid
-│       ├── layers.py       # EQ project: auto-EQ + ISO graphic (10/15/31) + user PK/LSC/HSC + curve points -> one APO config
+│       ├── layers.py       # EQ project: auto-EQ + ISO graphic (10/15/31) + user filters + curve points -> one APO config
+│       ├── filters.py      # Filter types: the engine's 8 biquads, corner shelves LS/HS, Butterworth LP/HP; Equalizer APO's Filter syntax both ways
 │       ├── fir.py          # The curve layer: log-f interpolation (= GraphicEQ) and its minimum-phase FIR for set_fir
 │       ├── target.py       # Target / house curve ('Hz dB' file, REW format) the auto-EQ aims for instead of flat
 │       ├── parametric.py   # Parametric solver: chooses Fc, Q and gain per filter
@@ -287,10 +288,21 @@ English paths below; every file has a Polish twin under `docs/pl/`.
 - **Any Equalizer APO config CurveGen writes must parse with
   `tools/loopback.parse_eqapo`.** It is the model the L2 loopback check and
   the GUI's predict/compare judge against, and it raises on any line it does
-  not understand rather than guessing. It knows Preamp, `Channel:`, and
-  `PK`/`LSC`/`HSC` with Fc, Gain and Q, `ON` or `OFF`; shelves come back as
-  `EqFilter` 3-tuples whose `.type` `expected_db` honours. Add a filter type to
-  `layers.py` and the parser together, or L2 can no longer check that config.
+  not understand rather than guessing. It knows Preamp, `Channel:`,
+  `GraphicEQ:` and every biquad `Filter:` Equalizer APO has, by its own rules
+  (`filters.parse_eqapo_filter`: aliases, default Qs, shelf slopes and
+  corners, `BW Oct`); filters come back as `EqFilter` 3-tuples whose `.type`
+  and `.bw_oct` `expected_db` honours. Add a filter type to
+  `curvegen/filters.py`'s writer and reader together, or L2 can no longer
+  check that config.
+- **Project filter types are not engine types.** A project may hold `LS` /
+  `HS` (corner shelves with `slope_db`) and LP / HP with `slope_db` 24-48;
+  the engine, the preset schema, `set_filters` and `EnginePreset` take only
+  the eight biquads. `layers.engine_filters` expands the rest (`filters.expand`,
+  what Equalizer APO builds), and `export.write_filter_preset` /
+  `read_preset` refuse a project type (`layers.validate_engine_filter`).
+  Don't send a project's filters to the daemon without going through it.
+  `EqFilter.Types` (GUI) keeps PK, LSC, HSC as indices 0-2 for old projects.
 - **Never write an Equalizer APO `Fc` with exactly three decimals.** It takes
   a point followed by three digits as a thousands separator (a Room EQ Wizard
   workaround in `BiQuadFilterFactory::getFreq`; its own `demo.txt` spells

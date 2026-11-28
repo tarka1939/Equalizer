@@ -97,7 +97,10 @@ Niczego nie odtwarza.
   - Pasma ISO, 10, 15 lub 31 (domyślnie 31). Każdy suwak obejmuje ±12 dB.
   - Zmiana zestawu pasm zachowuje kształt krzywej. **Flat** zeruje warstwę.
 - **Warstwa 3: Parametryczny EQ użytkownika.**
-  - Wiersze filtrów PK, LSC lub HSC z Fc, Q i wzmocnieniem.
+  - Wiersze filtrów z Fc, Q, wzmocnieniem i nachyleniem: PK, LSC / HSC
+    (półka według środka i Q), LS / HS (półka według narożnika i nachylenia,
+    do 12 dB/okt.), LP / HP (12 dB/okt. z Q albo 24 / 36 / 48 dB/okt.
+    Butterwortha), BP, NO, AP. Pole, którego typ nie używa, jest wyszarzone.
   - **Add filter** i **Remove** zmieniają listę.
 - **Warstwa 4: Krzywa.**
   - Punkty częstotliwość / wzmocnienie; między nimi odcinki proste na osi

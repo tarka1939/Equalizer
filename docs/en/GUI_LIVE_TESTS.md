@@ -95,7 +95,10 @@ plays nothing.
   - Switching the band set keeps the curve's shape. **Flat** resets the
     layer.
 - **Layer 3: User parametric EQ.**
-  - Rows of PK, LSC or HSC filters, with Fc, Q and gain.
+  - Rows of filters with Fc, Q, gain and slope: PK, LSC / HSC (shelf by
+    centre and Q), LS / HS (shelf by corner and slope, up to 12 dB/oct),
+    LP / HP (12 dB/oct with Q, or 24 / 36 / 48 dB/oct Butterworth), BP, NO,
+    AP. A field the type does not use is greyed out.
   - **Add filter** and **Remove** change the list.
 - **Layer 4: Curve.**
   - Frequency / gain points; straight lines between them on a log-frequency

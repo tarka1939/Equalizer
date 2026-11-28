@@ -37,8 +37,15 @@ the GUI's EQ tab, `eq-curvegen layers --preset` — reach the daemon.
     { "type": "LSC", "fc": 80.0,   "q": 0.7, "gain_db": 4.0 },
     { "type": "HSC", "fc": 8000.0, "q": 0.7, "gain_db": -3.0, "enabled": false } ] }
 ```
-- `type`: `PK` (peaking), `LSC` / `HSC` (low / high shelf, RBJ cookbook with
-  Q — the same formulas Equalizer APO and `curvegen/layers.py` use).
+- `type`: one of Equalizer APO's biquads, with its formulas
+  (`filters/BiQuad.cpp`; `curvegen/filters.py`): `PK` (peaking), `LSC` /
+  `HSC` (low / high shelf by centre frequency, with Q), `LP` / `HP`
+  (12 dB/oct low / high-pass; Q 0.7071 is Butterworth), `BP` (band-pass,
+  0 dB at Fc), `NO` (notch), `AP` (all-pass). Upper case only. `gain_db` is
+  still required for every type but only `PK` and the shelves use it.
+  Equalizer APO's other spellings (`LS 12dB` corner shelves, `LPQ`, `BW Oct`)
+  and steeper LP / HP are not commands: CurveGen expands them into these
+  (`eq-curvegen layers --preset`).
 - `fc`, `q`, `gain_db`: required finite numbers, with `0 < fc < Nyquist` of
   the rate the daemon currently runs at, `0 < q ≤ 100` and
   `|gain_db| ≤ 30`.

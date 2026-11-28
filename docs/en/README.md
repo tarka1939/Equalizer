@@ -54,7 +54,8 @@ generate, apply and re-measure a curve. Every plot and verdict comes from the
 tools' JSON reports.
 
 The **EQ** tab stacks the best-fit auto-EQ, an ISO graphic EQ (10/15/31
-bands) and your own PK/LSC/HSC filters into one Equalizer APO config.
+bands) and your own filters (any of Equalizer APO's: peaking, shelves, LP/HP
+up to 48 dB/oct, band-pass, notch, all-pass) into one Equalizer APO config.
 
 Safety:
 
@@ -131,8 +132,8 @@ eq-curvegen eqapo --input my_room.wav --ir --mode graphic --output my_graphic_cu
 That fits real defects far better — a narrow room mode at 90 Hz that the fixed
 grid leaves 6.7 dB out is corrected to 0.6 dB by a single filter — but the
 result needs free centre frequencies and Qs. Equalizer APO applies it, and
-so does this project's own daemon, which runs any list of up to 128 PK / LSC /
-HSC filters (`DSP::FilterBank`). Write it as a filter preset and send it:
+so does this project's own daemon, which runs any list of up to 128 of
+Equalizer APO's biquads (`DSP::FilterBank`). Write it as a filter preset and send it:
 
 ```bash
 eq-curvegen layers --project eq.json --preset engine.json
@@ -151,7 +152,9 @@ APO config with a single auto preamp:
 1. **Auto-EQ** — the best-fit correction above, fitted to a measurement.
 2. **Graphic EQ** — ISO bands, selectable 10 (1/1-octave), 15 (2/3-octave) or
    31 (1/3-octave, the default), ±12 dB each.
-3. **User parametric EQ** — your own `PK`, `LSC` and `HSC` filters.
+3. **User parametric EQ** — your own filters: `PK`, `LSC` / `HSC`, corner
+   shelves `LS` / `HS` with a slope, `LP` / `HP` up to 48 dB/oct, `BP`, `NO`,
+   `AP`, written in Equalizer APO's own spelling.
 4. **Curve** — any shape, as frequency / gain points (a REW-style `Hz dB`
    file, or typed in the GUI). Equalizer APO gets it as a `GraphicEQ` line,
    this project's daemon as a minimum-phase FIR.
@@ -303,7 +306,8 @@ Equalizer/
 │       ├── measurement.py  # WAV loading, PSD, smoothing
 │       ├── excitation.py   # MLS + two-channel pink/white noise (H1) -> IR; method comparison
 │       ├── flatten.py      # Graphic solver: gains on a fixed 10-band grid
-│       ├── layers.py       # EQ project: auto-EQ + ISO graphic (10/15/31) + user PK/LSC/HSC -> one APO config
+│       ├── layers.py       # EQ project: auto-EQ + ISO graphic (10/15/31) + user filters + curve -> one APO config
+│       ├── filters.py      # The filter types: Equalizer APO's biquads, corner shelves, Butterworth LP/HP; its Filter syntax
 │       ├── parametric.py   # Parametric solver: picks Fc, Q and gain per filter
 │       ├── channels.py     # Channel layouts + per-channel curve containers
 │       ├── response.py     # Biquad cascade response model
