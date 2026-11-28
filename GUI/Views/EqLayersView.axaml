@@ -111,7 +111,11 @@
                             </DataTemplate>
                         </ItemsControl.ItemTemplate>
                     </ItemsControl>
-                    <Button Content="Add filter" Command="{Binding AddUserFilterCommand}"/>
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                        <Button Content="Add filter" Command="{Binding AddUserFilterCommand}"/>
+                        <Button Content="Import Equalizer APO / REW file..." Command="{Binding ImportConfigCommand}"
+                                ToolTip.Tip="Adds the file's filters here and its GraphicEQ to the curve layer (eq-curvegen import). Nothing is applied."/>
+                    </StackPanel>
                     <TextBlock Classes="Note" TextWrapping="Wrap" Text="Equalizer APO's filters. PK = peaking; LSC / HSC = shelf by centre frequency and Q; LS / HS = shelf by corner frequency and slope (up to 12 dB/oct, Equalizer APO's 'LS 12dB'); LP / HP = low / high-pass, 12 dB/oct with your Q, or 24 / 36 / 48 dB/oct Butterworth; BP = band-pass, NO = notch, AP = all-pass (phase only). Gain is used by PK and the shelves only, within +/-30 dB."/>
 
                     <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,8,0,0">

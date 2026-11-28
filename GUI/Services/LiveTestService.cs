@@ -299,6 +299,28 @@ public sealed class LiveTestService
         return run;
     }
 
+    /// <summary>
+    /// eq-curvegen import: add an Equalizer APO config's or a Room EQ Wizard
+    /// filter export's filters to the project's user layer and its GraphicEQ
+    /// to the curve layer (curvegen/eqapo_import.py), then render like
+    /// <see cref="RenderLayersAsync"/> into <paramref name="dir"/>.
+    /// <paramref name="channel"/> picks one channel's chain from a file that
+    /// treats channels differently (CurveGen refuses such a file without it).
+    /// A refused import leaves the project file as it was.
+    /// </summary>
+    public async Task<RunEntry> ImportIntoProjectAsync(string project, string dir, string file, string? channel,
+                                                       Action<string>? onLine, CancellationToken ct)
+    {
+        var p = _paths();
+        Directory.CreateDirectory(dir);
+        var config = Path.Combine(dir, LayersConfigName);
+        if (File.Exists(config)) File.Delete(config);
+        var args = new List<string> { "-m", "curvegen.cli", "import", "--input", file, "--project", project, "--eqapo", config };
+        if (!string.IsNullOrWhiteSpace(channel)) args.AddRange(new[] { "--channel", channel });
+        var run = await RunInDirAsync(dir, "import", "Import", p.Python, args, p.CurveGenDir, onLine, ct);
+        return WithLayerFiles(run, project);
+    }
+
     /// <summary>The layers report lists no files; record the config written and a project snapshot.</summary>
     private static RunEntry WithLayerFiles(RunEntry run, string project)
     {

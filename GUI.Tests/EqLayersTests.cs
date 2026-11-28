@@ -77,6 +77,19 @@ public class EqLayersTests : IDisposable
             p.Root["graphic"]!["gains_db"] = new JsonArray(Enumerable.Range(0, n).Select(i => (JsonNode?)(i == 0 ? 2.5 : 0.0)).ToArray());
             p.Save(project);
         }
+        if (Sub(r) == "import")
+        {
+            // A file with Channel: lines is refused without --channel, as eqapo_import.py does.
+            var input = FakeRunner.Arg(r, "--input")!;
+            var channel = FakeRunner.Arg(r, "--channel");
+            if (File.ReadAllText(input).Contains("Channel:") && channel is null)
+                return new ProcessResult(1, "", $"[curvegen] error: {Path.GetFileName(input)} treats channels differently " +
+                                                "(L differs from R); an EQ project is one curve for every channel, so choose " +
+                                                "the channel to import\n[curvegen] Nothing was imported; the project is unchanged.\n", false);
+            var p = EqProject.Load(project);
+            p.SetUserFilters(p.Filters("user").Append(new EqFilter("PK", channel == "R" ? 3000 : 70, 5, -9)));
+            p.Save(project);
+        }
         if (FakeRunner.Arg(r, "--curve") is { } curveFile)
         {
             var p = EqProject.Load(project);
@@ -479,6 +492,49 @@ public class EqLayersTests : IDisposable
     }
 
     [Fact]
+    public async Task ImportConfig_AddsTheFilesFilters_AndAsksForAChannelWhenTheyDiffer()
+    {
+        var vm = Vm();
+        await vm.Eq.NewProjectAsync();
+        vm.Eq.AddUserFilterCommand.Execute().Subscribe();
+        var rew = Path.Combine(_t.Path, "rew filters.txt");
+        File.WriteAllText(rew, "Filter Settings file\nFilter  1: ON  PK  Fc 70 Hz  Gain -9 dB  Q 5\n");
+        _dialogs.PickedFile = rew;
+        _runner.Calls.Clear();
+        await vm.Eq.ImportConfigCommand.Execute();
+        var call = Assert.Single(_runner.Calls);
+        Assert.Equal("import", Sub(call));
+        Assert.Equal(rew, FakeRunner.Arg(call, "--input"));
+        Assert.Equal(vm.Eq.ProjectPath, FakeRunner.Arg(call, "--project"));
+        Assert.Null(FakeRunner.Arg(call, "--channel"));
+        Assert.Null(FakeRunner.Arg(call, "--replace"));               // the GUI adds; it never replaces
+        Assert.Equal(2, vm.Eq.UserFilters.Count);                      // the one already there is kept
+        Assert.Equal(70, vm.Eq.UserFilters[1].Fc);
+        Assert.Empty(_dialogs.Asked);                                  // one curve: nothing to ask
+        Assert.Equal("ORIGINAL\n", File.ReadAllText(Path.Combine(_apo, "config.txt")));   // nothing applied
+
+        // A different chain per channel: refused, then the operator picks one.
+        var stereo = Path.Combine(_t.Path, "config.txt");
+        File.WriteAllText(stereo, "Channel: L\nFilter: ON PK Fc 70 Hz Gain -9 dB Q 5\nChannel: R\nFilter: ON PK Fc 3000 Hz Gain 6 dB Q 2\n");
+        _dialogs.PickedFile = stereo;
+        _dialogs.Answer = false;                                       // neither L nor R
+        _runner.Calls.Clear();
+        await vm.Eq.ImportConfigCommand.Execute();
+        Assert.Single(_runner.Calls);
+        Assert.Equal(2, _dialogs.Asked.Count);
+        Assert.Contains("different EQ for each channel", _dialogs.Asked[0].Message);
+        Assert.Equal("Nothing imported.", vm.Eq.Status);
+        Assert.Equal(2, EqProject.Load(vm.Eq.ProjectPath).Filters("user").Count);
+
+        _dialogs.Answer = true;                                        // L
+        _runner.Calls.Clear();
+        await vm.Eq.ImportConfigCommand.Execute();
+        Assert.Equal(2, _runner.Calls.Count);
+        Assert.Equal("L", FakeRunner.Arg(_runner.Calls[1], "--channel"));
+        Assert.Equal(3, vm.Eq.UserFilters.Count);
+    }
+
+    [Fact]
     public async Task ApplyToDaemon_SendsTheCurveAsAFir_OnlyAtTheDaemonsRate()
     {
         var (vm, daemon) = VmWithDaemon();
@@ -611,6 +667,29 @@ public class EqLayersTests : IDisposable
         await vm.Eq.SwitchBandsAsync(10);
         Assert.Equal(10, vm.Eq.Bands.Count);
         Assert.True(vm.Eq.Bands[2].Gain > 0);                // 125 Hz picks up the 100 Hz boost
+
+        // eq-curvegen import: a REW export's filters join the user layer; a
+        // config with a chain per channel asks, and L's is taken.
+        var rew = Path.Combine(_t.Path, "rew.txt");
+        File.WriteAllText(rew, "Filter Settings file\n\nRoom EQ V5.31\nNotes:\n\nEqualiser: Generic\n" +
+                               "Filter  1: ON  PK       Fc   49.80 Hz  Gain  -7.10 dB  Q  6.170\nFilter  2: ON  None\n");
+        _dialogs.PickedFile = rew;
+        await vm.Eq.ImportConfigCommand.Execute();
+        Assert.True(vm.Eq.UserFilters.Count == 3, vm.Eq.Status + "\n" + vm.Eq.Summary);
+        Assert.Equal(49.8, vm.Eq.UserFilters[2].Fc);
+        Assert.StartsWith("Imported rew.txt: 1 filter(s)", vm.Eq.Summary);
+        var stereo = Path.Combine(_t.Path, "stereo.txt");
+        File.WriteAllText(stereo, "Channel: L\nFilter: ON PK Fc 70 Hz Gain -9 dB Q 5\nChannel: R\nFilter: ON HP Fc 30 Hz\nChannel: all\n");
+        _dialogs.PickedFile = stereo;
+        _dialogs.Asked.Clear();
+        _dialogs.Answer = false;                             // the real tool refuses; not L, not R
+        await vm.Eq.ImportConfigCommand.Execute();
+        Assert.Equal(2, _dialogs.Asked.Count);
+        Assert.Equal(3, vm.Eq.UserFilters.Count);
+        _dialogs.Answer = true;                              // L
+        await vm.Eq.ImportConfigCommand.Execute();
+        Assert.True(vm.Eq.UserFilters.Count == 4, vm.Eq.Status + "\n" + vm.Eq.Summary);
+        Assert.Equal(70, vm.Eq.UserFilters[3].Fc);
     }
 
     private static string WriteImpulseWav(string path, int sr = 48000, int n = 8192)

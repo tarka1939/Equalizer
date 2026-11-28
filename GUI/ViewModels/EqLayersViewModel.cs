@@ -201,6 +201,7 @@ public sealed class EqLayersViewModel : ReactiveObject
         AddCurvePointCommand = ReactiveCommand.Create(AddCurvePoint, hasProject);
         RemoveCurvePointCommand = ReactiveCommand.Create<CurvePointRow>(RemoveCurvePoint);
         ImportCurveCommand = ReactiveCommand.CreateFromTask(ImportCurveAsync, idleWithProject);
+        ImportConfigCommand = ReactiveCommand.CreateFromTask(ImportConfigAsync, idleWithProject);
         ClearCurveCommand = ReactiveCommand.Create(ClearCurve, hasProject);
 
         // Offer the Measure tab's 'before' IRs as auto-EQ inputs as they appear.
@@ -431,6 +432,57 @@ public sealed class EqLayersViewModel : ReactiveObject
         Rebuild();
     }
 
+    /// <summary>
+    /// Add an Equalizer APO config's or a REW filter export's filters to the
+    /// user layer and its GraphicEQ to the curve layer, read by CurveGen
+    /// (<c>eq-curvegen import</c>), then reload. A project is one curve for
+    /// every channel, so for a file with a different chain per channel the
+    /// operator picks the left or the right one. Nothing is played or applied.
+    /// </summary>
+    private async Task ImportConfigAsync()
+    {
+        if (_project is null) return;
+        var file = await _host.Dialogs.PickFileAsync("Equalizer APO config or REW filter export", "*.txt", "*.cfg");
+        if (file is null) return;
+        var run = await ImportOnceAsync(file, null);
+        if (run is { Report.IsError: true } && run.Report.Summary.Any(s => s.Contains("treats channels differently", StringComparison.Ordinal)))
+        {
+            string name = Path.GetFileName(file);
+            string? channel =
+                await _host.Dialogs.ConfirmAsync("Import", $"{name} has a different EQ for each channel, and a project holds one " +
+                                                 "curve for every channel.\n\nImport the left speaker's (L)?", "Import L") ? "L"
+                : await _host.Dialogs.ConfirmAsync("Import", $"Import the right speaker's (R) from {name} instead?", "Import R") ? "R"
+                : null;
+            if (channel is null)
+            {
+                Status = "Nothing imported.";
+                return;
+            }
+            run = await ImportOnceAsync(file, channel);
+        }
+        try { _project = EqProject.Load(ProjectPath); }
+        catch (Exception ex) when (ex is IOException or System.Text.Json.JsonException) { Status = ex.Message; }
+        Rebuild();
+    }
+
+    private async Task<RunEntry?> ImportOnceAsync(string file, string? channel)
+    {
+        await _renderGate.WaitAsync();
+        try
+        {
+            SaveProject();
+            var run = await _host.Service.ImportIntoProjectAsync(ProjectPath, PreviewDir, file, channel, null, CancellationToken.None);
+            Show(run);
+            return run;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
+        {
+            Status = $"Import failed: {ex.Message}";
+            return null;
+        }
+        finally { _renderGate.Release(); }
+    }
+
     private void UpdateCurveStatus()
     {
         if (_project is null) { CurveStatus = ""; return; }
@@ -653,6 +705,7 @@ public sealed class EqLayersViewModel : ReactiveObject
     public ReactiveCommand<Unit, Unit> AddCurvePointCommand { get; }
     public ReactiveCommand<CurvePointRow, Unit> RemoveCurvePointCommand { get; }
     public ReactiveCommand<Unit, Unit> ImportCurveCommand { get; }
+    public ReactiveCommand<Unit, Unit> ImportConfigCommand { get; }
     public ReactiveCommand<Unit, Unit> ClearCurveCommand { get; }
 
     public MeasureViewModel Host => _host;
