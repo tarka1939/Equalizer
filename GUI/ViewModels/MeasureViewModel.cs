@@ -1,0 +1,700 @@
+using System;
+using System.Collections.Generic;
+using System.Collections.ObjectModel;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using System.Reactive;
+using System.Reactive.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+using EqualizerGUI.Models;
+using EqualizerGUI.Services;
+using ReactiveUI;
+
+namespace EqualizerGUI.ViewModels;
+
+/// <summary>
+/// The Measure &amp; Test tab: LIVE_TEST_PLAN.md L2 (digital loopback) and L3
+/// (acoustic loop) driven from buttons, every result drawn from the tool's
+/// JSON report.
+///
+/// Safety rules, all enforced here and pinned by GUI.Tests:
+/// nothing plays at startup or without an explicit click *and* a confirmation
+/// naming the device, channel and level; the acoustic level starts at
+/// <see cref="LiveTestSafety.DefaultAcousticDb"/> every time and is clamped to
+/// <see cref="LiveTestSafety.MaxAcousticDb"/> (and livetest.py refuses above
+/// it again); Equalizer APO's config.txt is only touched through
+/// <see cref="EqApoSession"/>, which backs it up first.
+/// </summary>
+public sealed class MeasureViewModel : ReactiveObject
+{
+    private readonly IDialogService _dialogs;
+    private readonly IProcessRunner _runner;
+    private readonly Action<Action> _post;
+    private readonly string? _settingsPath;
+    private readonly LiveTestSettings _settings;
+    private readonly LiveTestService _service;
+    private CancellationTokenSource? _cts;
+
+    /// <summary>Seconds to let Equalizer APO reload after live_test.txt changes.</summary>
+    public TimeSpan ReloadDelay { get; set; } = TimeSpan.FromSeconds(3);
+
+    public MeasureViewModel(IDialogService dialogs, IProcessRunner? runner = null,
+                            Action<Action>? post = null, string? settingsPath = null)
+    {
+        _dialogs = dialogs;
+        _runner = runner ?? new ProcessRunner();
+        _post = post ?? (a => Avalonia.Threading.Dispatcher.UIThread.Post(a));
+        _settingsPath = settingsPath;
+        _settings = LiveTestSettings.Load(settingsPath);
+
+        var cg = !string.IsNullOrWhiteSpace(_settings.CurveGenDir) ? _settings.CurveGenDir : ToolLocator.FindCurveGenDir() ?? "";
+        _curveGenDir = cg;
+        _pythonPath = !string.IsNullOrWhiteSpace(_settings.PythonPath) ? _settings.PythonPath : ToolLocator.FindPython(cg.Length > 0 ? cg : null);
+        _resultsRoot = !string.IsNullOrWhiteSpace(_settings.ResultsRoot) ? _settings.ResultsRoot : ToolLocator.DefaultResultsRoot();
+        _eqApoConfigDir = !string.IsNullOrWhiteSpace(_settings.EqApoConfigDir) ? _settings.EqApoConfigDir : ToolLocator.FindEqApoConfigDir();
+        _micCalPath = _settings.MicCalPath;
+        _outputDevice = _settings.OutputDevice;
+        _inputDevice = _settings.InputDevice;
+        _loopbackDevice = _settings.LoopbackDevice;
+        _takes = Math.Clamp(_settings.Takes, 1, 10);
+        _smoothingIndex = Math.Clamp(_settings.SmoothingIndex, 0, SmoothingOptions.Count - 1);
+
+        _service = new LiveTestService(_runner, () => new ToolPaths(PythonPath, CurveGenDir), new ResultsStore(ResultsRoot));
+
+        var idle = this.WhenAnyValue(x => x.IsBusy).Select(b => !b);
+        RefreshDevicesCommand = ReactiveCommand.CreateFromTask(RefreshDevicesAsync, idle);
+        LevelCheckCommand = ReactiveCommand.CreateFromTask(LevelCheckAsync, idle);
+        MeasureBeforeCommand = ReactiveCommand.CreateFromTask(() => MeasureAsync("before"), idle);
+        MeasureAfterCommand = ReactiveCommand.CreateFromTask(() => MeasureAsync("after"), idle);
+        GenerateCurveCommand = ReactiveCommand.CreateFromTask(GenerateCurveAsync, idle);
+        StartSessionCommand = ReactiveCommand.CreateFromTask(StartSessionAsync, idle);
+        ApplyCurveCommand = ReactiveCommand.CreateFromTask(ApplyCurveAsync, idle);
+        BypassCommand = ReactiveCommand.CreateFromTask(BypassAsync, idle);
+        RestoreCommand = ReactiveCommand.CreateFromTask(RestoreAsync, idle);
+        LoopbackCommand = ReactiveCommand.CreateFromTask<string>(LoopbackAsync, idle);
+        CancelCommand = ReactiveCommand.Create(Cancel, this.WhenAnyValue(x => x.IsBusy));
+        NewSessionCommand = ReactiveCommand.Create(NewResultsSession, idle);
+        OpenSessionCommand = ReactiveCommand.CreateFromTask(OpenSessionAsync, idle);
+        ExportPngCommand = ReactiveCommand.Create(ExportPng);
+        OpenRunFolderCommand = ReactiveCommand.Create(OpenRunFolder);
+        BrowseMicCalCommand = ReactiveCommand.CreateFromTask(async () =>
+        {
+            var p = await _dialogs.PickFileAsync("Microphone calibration file", "*.txt", "*.frd", "*.cal");
+            if (p is not null) MicCalPath = p;
+        });
+        ClearMicCalCommand = ReactiveCommand.Create(() => { MicCalPath = ""; });
+        BrowsePythonCommand = ReactiveCommand.CreateFromTask(async () =>
+        {
+            var p = await _dialogs.PickFileAsync("Python executable", "python*.exe", "python*");
+            if (p is not null) PythonPath = p;
+        });
+        BrowseCurveGenCommand = ReactiveCommand.CreateFromTask(async () =>
+        {
+            var p = await _dialogs.PickFolderAsync("CurveGen folder (contains tools\\livetest.py)");
+            if (p is not null) CurveGenDir = p;
+        });
+        BrowseResultsCommand = ReactiveCommand.CreateFromTask(async () =>
+        {
+            var p = await _dialogs.PickFolderAsync("Results folder");
+            if (p is not null) ResultsRoot = p;
+        });
+        BrowseEqApoCommand = ReactiveCommand.CreateFromTask(async () =>
+        {
+            var p = await _dialogs.PickFolderAsync("Equalizer APO config folder");
+            if (p is not null) EqApoConfigDir = p;
+        });
+
+        if (!string.IsNullOrEmpty(_outputDevice)) OutputDevices.Add(new AudioDevice(_outputDevice, "output", 0, 0));
+        if (!string.IsNullOrEmpty(_inputDevice)) InputDevices.Add(new AudioDevice(_inputDevice, "input", 0, 0));
+        if (!string.IsNullOrEmpty(_loopbackDevice) && _loopbackDevice != _outputDevice)
+            OutputDevices.Add(new AudioDevice(_loopbackDevice, "output", 0, 0));
+        _selectedOutput = OutputDevices.FirstOrDefault(d => d.Name == _outputDevice);
+        _selectedInput = InputDevices.FirstOrDefault(d => d.Name == _inputDevice);
+        _selectedLoopback = OutputDevices.FirstOrDefault(d => d.Name == _loopbackDevice);
+        _liveConfigLabel = ReadLiveConfigLabel();
+        StatusLine = "Ready. Nothing plays until you press a measurement button and confirm.";
+    }
+
+    // ── Setup ────────────────────────────────────────────────────────────────
+
+    private string _pythonPath, _curveGenDir, _resultsRoot, _eqApoConfigDir, _micCalPath;
+    public string PythonPath { get => _pythonPath; set => this.RaiseAndSetIfChanged(ref _pythonPath, value); }
+    public string CurveGenDir { get => _curveGenDir; set => this.RaiseAndSetIfChanged(ref _curveGenDir, value); }
+    public string ResultsRoot
+    {
+        get => _resultsRoot;
+        set
+        {
+            this.RaiseAndSetIfChanged(ref _resultsRoot, value);
+            _service.UseStore(new ResultsStore(value));
+            this.RaisePropertyChanged(nameof(SessionFolder));
+        }
+    }
+    public string EqApoConfigDir
+    {
+        get => _eqApoConfigDir;
+        set
+        {
+            this.RaiseAndSetIfChanged(ref _eqApoConfigDir, value);
+            LiveConfigLabel = ReadLiveConfigLabel();
+            this.RaisePropertyChanged(nameof(SessionStatus));
+        }
+    }
+    public string MicCalPath
+    {
+        get => _micCalPath;
+        set { this.RaiseAndSetIfChanged(ref _micCalPath, value); this.RaisePropertyChanged(nameof(MicCalStatus)); }
+    }
+    public string MicCalStatus => string.IsNullOrWhiteSpace(MicCalPath)
+        ? "No microphone calibration: results include the mic's own response."
+        : File.Exists(MicCalPath) ? $"Calibration: {Path.GetFileName(MicCalPath)} (subtracted from every measurement)"
+        : $"Calibration file not found: {MicCalPath}";
+
+    public ObservableCollection<AudioDevice> OutputDevices { get; } = new();
+    public ObservableCollection<AudioDevice> InputDevices { get; } = new();
+
+    private string _outputDevice, _inputDevice, _loopbackDevice;
+    private AudioDevice? _selectedOutput, _selectedInput, _selectedLoopback;
+    public AudioDevice? SelectedOutput
+    {
+        get => _selectedOutput;
+        set { this.RaiseAndSetIfChanged(ref _selectedOutput, value); if (value is not null) _outputDevice = value.Name; }
+    }
+    public AudioDevice? SelectedInput
+    {
+        get => _selectedInput;
+        set { this.RaiseAndSetIfChanged(ref _selectedInput, value); if (value is not null) _inputDevice = value.Name; }
+    }
+    public AudioDevice? SelectedLoopback
+    {
+        get => _selectedLoopback;
+        set { this.RaiseAndSetIfChanged(ref _selectedLoopback, value); if (value is not null) _loopbackDevice = value.Name; }
+    }
+
+    public string AnechoicNote =>
+        "In an anechoic chamber the measurement contains no room: a curve generated from it corrects the " +
+        "speaker (and, without a calibration file, the microphone). It is not a room correction. Below the " +
+        "chamber's cutoff frequency the chamber is not anechoic; read the low bands with that in mind.";
+
+    // ── Level ────────────────────────────────────────────────────────────────
+
+    private double _levelDb = LiveTestSafety.DefaultAcousticDb;
+    /// <summary>Sweep level in dBFS. Always starts at the default; never persisted.</summary>
+    public double LevelDb
+    {
+        get => _levelDb;
+        set
+        {
+            this.RaiseAndSetIfChanged(ref _levelDb, LiveTestSafety.ClampAcoustic(Math.Round(value, 1)));
+            this.RaisePropertyChanged(nameof(LevelText));
+        }
+    }
+    public double MinLevelDb => LiveTestSafety.MinAcousticDb;
+    public double MaxLevelDb => LiveTestSafety.MaxAcousticDb;
+    public string LevelText => $"{LevelDb:+0.0;-0.0} dBFS (amplitude {LiveTestSafety.ToAmp(LevelDb):0.000})"
+                               + (LevelDb > LiveTestSafety.LoudAcousticDb ? "  LOUD" : "");
+
+    public IReadOnlyList<string> ChannelOptions { get; } = new[] { "L", "R", "L then R (each speaker alone)", "all (every output at once)" };
+    private int _channelIndex;
+    public int ChannelIndex { get => _channelIndex; set => this.RaiseAndSetIfChanged(ref _channelIndex, value); }
+    public IReadOnlyList<string> SelectedChannels => ChannelIndex switch
+    {
+        1 => new[] { "R" }, 2 => new[] { "L", "R" }, 3 => new[] { "all" }, _ => new[] { "L" },
+    };
+
+    // ── Acoustic ─────────────────────────────────────────────────────────────
+
+    private int _takes;
+    public int Takes { get => _takes; set => this.RaiseAndSetIfChanged(ref _takes, Math.Clamp(value, 1, 10)); }
+
+    public IReadOnlyList<string> SmoothingOptions { get; } = new[] { "none", "1/1 octave", "1/3 octave", "1/6 octave", "1/12 octave", "1/24 octave" };
+    private static readonly int[] SmoothingValues = { 0, 1, 3, 6, 12, 24 };
+    private int _smoothingIndex;
+    public int SmoothingIndex { get => _smoothingIndex; set => this.RaiseAndSetIfChanged(ref _smoothingIndex, value); }
+    public int Smoothing => SmoothingValues[Math.Clamp(SmoothingIndex, 0, SmoothingValues.Length - 1)];
+
+    /// <summary>Channel -> the first take's IR of the latest measurement.</summary>
+    public Dictionary<string, string> BeforeIrs { get; } = new();
+    public Dictionary<string, string> AfterIrs { get; } = new();
+    public string BeforeStatus => BeforeIrs.Count == 0 ? "No 'before' measurement yet."
+        : "Before: " + string.Join(", ", BeforeIrs.Select(kv => $"{kv.Key} = {Path.GetFileName(kv.Value)}"));
+
+    // ── Correction ───────────────────────────────────────────────────────────
+
+    public IReadOnlyList<string> Modes { get; } = new[] { "graphic", "parametric" };
+    private int _modeIndex;
+    public int ModeIndex { get => _modeIndex; set => this.RaiseAndSetIfChanged(ref _modeIndex, value); }
+    public string Mode => Modes[Math.Clamp(ModeIndex, 0, Modes.Count - 1)];
+    private bool _harman;
+    /// <summary>Off by default: in a chamber the target for a speaker is flat, and L3's RMS criteria assume flat.</summary>
+    public bool Harman { get => _harman; set => this.RaiseAndSetIfChanged(ref _harman, value); }
+    private double _maxGainDb = 12.0;
+    public double MaxGainDb { get => _maxGainDb; set => this.RaiseAndSetIfChanged(ref _maxGainDb, Math.Clamp(value, 1, 20)); }
+    private bool _matchChannels;
+    public bool MatchChannels { get => _matchChannels; set => this.RaiseAndSetIfChanged(ref _matchChannels, value); }
+
+    private string? _curveConfig;
+    private string _curveMode = "graphic";
+    public string? CurveConfig { get => _curveConfig; private set { this.RaiseAndSetIfChanged(ref _curveConfig, value); this.RaisePropertyChanged(nameof(CurveStatus)); } }
+    public string CurveStatus => CurveConfig is null ? "No curve generated yet." : $"Curve ({_curveMode}): {CurveConfig}";
+
+    private string? _appliedConfig;
+    private string _appliedMode = "graphic";
+    /// <summary>L3.2's graphic RMS per channel, which L3.4's parametric run must beat.</summary>
+    public Dictionary<string, double> GraphicRms { get; } = new();
+
+    // ── Equalizer APO session ────────────────────────────────────────────────
+
+    private EqApoSession Session => new(EqApoConfigDir);
+    public string SessionStatus => Session.Describe() + (Session.IsActive ? $"\nlive_test.txt: {LiveConfigLabel}" : "");
+    private string _liveConfigLabel;
+    public string LiveConfigLabel
+    {
+        get => _liveConfigLabel;
+        private set { this.RaiseAndSetIfChanged(ref _liveConfigLabel, value); this.RaisePropertyChanged(nameof(SessionStatus)); }
+    }
+    private const string Bypass = "bypass";
+
+    private string ReadLiveConfigLabel()
+    {
+        try
+        {
+            var s = new EqApoSession(EqApoConfigDir);
+            if (!s.IsActive || !File.Exists(s.TestPath)) return "";
+            return File.ReadAllText(s.TestPath).StartsWith("# bypass", StringComparison.Ordinal) ? Bypass : "a config from an earlier run";
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException) { return ""; }
+    }
+
+    // ── Runs ─────────────────────────────────────────────────────────────────
+
+    public ObservableCollection<RunEntry> Runs { get; } = new();
+    private RunEntry? _selectedRun;
+    public RunEntry? SelectedRun
+    {
+        get => _selectedRun;
+        set
+        {
+            this.RaiseAndSetIfChanged(ref _selectedRun, value);
+            this.RaisePropertyChanged(nameof(SelectedPlots));
+            this.RaisePropertyChanged(nameof(SelectedCriteria));
+            this.RaisePropertyChanged(nameof(SelectedSummary));
+            this.RaisePropertyChanged(nameof(SelectedVerdict));
+            this.RaisePropertyChanged(nameof(SelectedTitle));
+        }
+    }
+    public IReadOnlyList<PlotSpec> SelectedPlots => SelectedRun?.Report.Plots ?? new List<PlotSpec>();
+    public IReadOnlyList<Criterion> SelectedCriteria => SelectedRun?.Report.Criteria ?? new List<Criterion>();
+    public string SelectedSummary => SelectedRun is null ? "" : string.Join("\n", SelectedRun.Report.Summary)
+        + $"\n\nFolder: {SelectedRun.Folder}\n\n--- log ---\n{SelectedRun.Log}";
+    public string SelectedVerdict => SelectedRun?.Verdict ?? "";
+    public string SelectedTitle => SelectedRun?.Title ?? "Results appear here.";
+    public string SessionFolder => _service.Store.SessionDir.Length > 0 ? _service.Store.SessionDir : $"(new session under {ResultsRoot} on the first run)";
+
+    // ── Busy state ───────────────────────────────────────────────────────────
+
+    private bool _isBusy;
+    public bool IsBusy { get => _isBusy; private set => this.RaiseAndSetIfChanged(ref _isBusy, value); }
+    private string _statusLine = "";
+    public string StatusLine { get => _statusLine; private set => this.RaiseAndSetIfChanged(ref _statusLine, value); }
+    private string _progressText = "";
+    public string ProgressText { get => _progressText; private set => this.RaiseAndSetIfChanged(ref _progressText, value); }
+
+    // ── Commands ─────────────────────────────────────────────────────────────
+
+    public ReactiveCommand<Unit, Unit> RefreshDevicesCommand { get; }
+    public ReactiveCommand<Unit, Unit> LevelCheckCommand { get; }
+    public ReactiveCommand<Unit, Unit> MeasureBeforeCommand { get; }
+    public ReactiveCommand<Unit, Unit> MeasureAfterCommand { get; }
+    public ReactiveCommand<Unit, Unit> GenerateCurveCommand { get; }
+    public ReactiveCommand<Unit, Unit> StartSessionCommand { get; }
+    public ReactiveCommand<Unit, Unit> ApplyCurveCommand { get; }
+    public ReactiveCommand<Unit, Unit> BypassCommand { get; }
+    public ReactiveCommand<Unit, Unit> RestoreCommand { get; }
+    public ReactiveCommand<string, Unit> LoopbackCommand { get; }
+    public ReactiveCommand<Unit, Unit> CancelCommand { get; }
+    public ReactiveCommand<Unit, Unit> NewSessionCommand { get; }
+    public ReactiveCommand<Unit, Unit> OpenSessionCommand { get; }
+    public ReactiveCommand<Unit, Unit> ExportPngCommand { get; }
+    public ReactiveCommand<Unit, Unit> OpenRunFolderCommand { get; }
+    public ReactiveCommand<Unit, Unit> BrowseMicCalCommand { get; }
+    public ReactiveCommand<Unit, Unit> ClearMicCalCommand { get; }
+    public ReactiveCommand<Unit, Unit> BrowsePythonCommand { get; }
+    public ReactiveCommand<Unit, Unit> BrowseCurveGenCommand { get; }
+    public ReactiveCommand<Unit, Unit> BrowseResultsCommand { get; }
+    public ReactiveCommand<Unit, Unit> BrowseEqApoCommand { get; }
+
+    // ── Steps ────────────────────────────────────────────────────────────────
+
+    public Task RefreshDevicesAsync() => Busy("Listing audio devices (nothing plays)", async ct =>
+    {
+        var (run, devices) = await _service.ListDevicesAsync(ct);
+        Add(run);
+        if (devices.Count == 0) return;
+        Replace(OutputDevices, devices.Where(d => d.IsOutput));
+        Replace(InputDevices, devices.Where(d => !d.IsOutput));
+        SelectedOutput = OutputDevices.FirstOrDefault(d => d.Name == _outputDevice);
+        SelectedInput = InputDevices.FirstOrDefault(d => d.Name == _inputDevice);
+        SelectedLoopback = OutputDevices.FirstOrDefault(d => d.Name == _loopbackDevice) ?? SelectedOutput;
+        SaveSettings();
+    });
+
+    public Task LevelCheckAsync() => Busy("Level check", async ct =>
+    {
+        if (!DevicesChosen()) return;
+        var ch = SelectedChannels[0];
+        if (!await ConfirmAcousticAsync("Level check", ch, 1, LevelDb)) return;
+        Add(await _service.LevelCheckAsync(SelectedOutput!.Name, SelectedInput!.Name,
+                                           LiveTestSafety.ToAmp(LevelDb), ch, OnLine, ct));
+    });
+
+    public Task MeasureAsync(string role) => Busy($"Measure {role}", async ct =>
+    {
+        if (!DevicesChosen()) return;
+        var session = Session;
+        if (role == "before")
+        {
+            if (!session.IsActive)
+            {
+                if (!await _dialogs.ConfirmAsync("No test session",
+                        "No Equalizer APO test session is active, so whatever your own config.txt applies right now " +
+                        "becomes part of the 'before' measurement.\n\nFor a clean 'before', press Cancel and use " +
+                        "'Start test session (bypass)' first.", "Measure anyway"))
+                    return;
+            }
+            else if (LiveConfigLabel != Bypass)
+            {
+                if (!await _dialogs.ConfirmAsync("Not bypassed",
+                        $"live_test.txt currently applies {LiveConfigLabel}. A 'before' measurement must be taken " +
+                        "with nothing applied.", "Set bypass and measure"))
+                    return;
+                await SetLiveConfigAsync(() => session.SetBypass(), Bypass, ct);
+            }
+        }
+        else if (_appliedConfig is null || LiveConfigLabel != CurveLabel(_appliedConfig))
+        {
+            if (!await _dialogs.ConfirmAsync("No curve applied",
+                    "No generated curve is applied through the test session, so this 'after' measurement " +
+                    "cannot be compared with a prediction.", "Measure anyway"))
+                return;
+        }
+
+        var irs = role == "before" ? BeforeIrs : AfterIrs;
+        var channels = SelectedChannels;
+        var measured = new Dictionary<string, string>();
+        for (int i = 0; i < channels.Count; i++)
+        {
+            var ch = channels[i];
+            if (!await ConfirmAcousticAsync($"Measure {role}: {ch} ({i + 1} of {channels.Count})", ch, Takes, LevelDb))
+                return;
+            var run = await _service.CaptureAsync(role, SelectedOutput!.Name, SelectedInput!.Name,
+                                                  LiveTestSafety.ToAmp(LevelDb), ch, Takes, MicCalOrNull,
+                                                  Smoothing, OnLine, ct);
+            Add(run);
+            var ir = run.Report.FilePath("take1");
+            if (run.Report.IsError || ir is null || ct.IsCancellationRequested) return;
+            measured[ch.ToUpperInvariant()] = ir;
+        }
+        if (role == "before")
+        {
+            BeforeIrs.Clear();
+            AfterIrs.Clear();
+        }
+        foreach (var kv in measured) irs[kv.Key] = kv.Value;
+        this.RaisePropertyChanged(nameof(BeforeStatus));
+
+        if (role == "after" && _appliedConfig is not null)
+        {
+            var common = BeforeIrs.Where(kv => AfterIrs.ContainsKey(kv.Key)).ToDictionary(kv => kv.Key, kv => kv.Value);
+            if (common.Count == 0) return;
+            var run = await _service.CompareAsync(_appliedConfig, common, AfterIrs, _appliedMode,
+                                                  _appliedMode == "parametric" ? GraphicRms : null,
+                                                  MicCalOrNull, Smoothing, OnLine, ct);
+            Add(run);
+            if (_appliedMode == "graphic" && !run.Report.IsError)
+                foreach (var ch in common.Keys)
+                    if (run.Report.DataNumber(ch, "rms_after_db") is { } rms) GraphicRms[ch] = rms;
+        }
+    });
+
+    public Task GenerateCurveAsync() => Busy("Generate correction curve", async ct =>
+    {
+        if (BeforeIrs.Count == 0)
+        {
+            StatusLine = "Measure 'before' first: there is nothing to correct.";
+            return;
+        }
+        var opt = new CurveOptions(Mode, Harman, MaxGainDb, MatchChannels && BeforeIrs.Count > 1);
+        var run = await _service.GenerateCurveAsync(BeforeIrs, opt, MicCalOrNull, Smoothing, OnLine, ct);
+        Add(run);
+        if (!run.Report.IsError && run.Report.FilePath("config") is { } cfg)
+        {
+            _curveMode = Mode;
+            CurveConfig = cfg;
+        }
+    });
+
+    public Task StartSessionAsync() => Busy("Start Equalizer APO test session", async _ =>
+    {
+        var s = Session;
+        if (s.IsActive) { StatusLine = s.Begin(); return; }
+        if (!await _dialogs.ConfirmAsync("Start test session",
+                $"This copies\n  {s.ConfigPath}\nto\n  {s.BackupPath}\nand replaces config.txt with one line, " +
+                $"'Include: {EqApoSession.TestName}', which starts empty (bypass).\n\nUse 'Restore config.txt' " +
+                "when you are done.", "Start session"))
+            return;
+        StatusLine = s.Begin();
+        LiveConfigLabel = Bypass;
+    });
+
+    public Task ApplyCurveAsync() => Busy("Apply curve", async ct =>
+    {
+        if (CurveConfig is null) { StatusLine = "Generate a curve first."; return; }
+        if (!Session.IsActive) { StatusLine = "Start a test session first, so config.txt is backed up."; return; }
+        var cfg = CurveConfig;
+        await SetLiveConfigAsync(() => Session.WriteTestConfigFrom(cfg), CurveLabel(cfg), ct);
+        _appliedConfig = cfg;
+        _appliedMode = _curveMode;
+    });
+
+    public Task BypassAsync() => Busy("Bypass", async ct =>
+    {
+        if (!Session.IsActive) { StatusLine = "No test session is active."; return; }
+        await SetLiveConfigAsync(() => Session.SetBypass(), Bypass, ct);
+    });
+
+    public Task RestoreAsync() => Busy("Restore config.txt", async _ =>
+    {
+        var s = Session;
+        if (!s.IsActive) { StatusLine = s.Restore(); return; }
+        if (!await _dialogs.ConfirmAsync("Restore config.txt",
+                $"Put your original config.txt back from {EqApoSession.BackupName} and remove the session files?",
+                "Restore"))
+            return;
+        StatusLine = s.Restore();
+        LiveConfigLabel = "";
+        _appliedConfig = null;
+    });
+
+    private Dictionary<string, string>? _l2Files;
+
+    /// <summary>
+    /// LIVE_TEST_PLAN.md L2: write the config under test to live_test.txt,
+    /// let Equalizer APO reload, and measure the endpoint's loopback against it.
+    /// </summary>
+    public Task LoopbackAsync(string test) => Busy($"Loopback {test}", async ct =>
+    {
+        if (SelectedLoopback is null) { StatusLine = "Choose the loopback (render) device first."; return; }
+        if (!Session.IsActive)
+        {
+            StatusLine = "Loopback checks write live_test.txt: start a test session first.";
+            return;
+        }
+        string? config;
+        double db = LiveTestSafety.LoopbackCurveDb;
+        string label;
+        if (test == "curve")
+        {
+            config = CurveConfig;
+            label = "the generated curve";
+            if (config is null) { StatusLine = "Generate a curve first."; return; }
+        }
+        else
+        {
+            if (_l2Files is null)
+            {
+                var gen = await _service.L2ConfigsAsync(ct);
+                Add(gen);
+                if (gen.Report.IsError) return;
+                _l2Files = gen.Report.Files.Where(kv => kv.Value is not null).ToDictionary(kv => kv.Key, kv => kv.Value!);
+            }
+            (string key, double level, string name) = test switch
+            {
+                "L2.1" => ("bypass", LiveTestSafety.LoopbackBypassDb, "bypass (flat)"),
+                "L2.2" => ("synthetic", LiveTestSafety.LoopbackCurveDb, "synthetic 10-band curve"),
+                "L2.3p" => ("param", LiveTestSafety.LoopbackCurveDb, "parametric curve"),
+                "L2.3c" => ("perch", LiveTestSafety.LoopbackCurveDb, "per-channel curve"),
+                "L2.3n" => ("leak", LiveTestSafety.LoopbackCurveDb, "negative control (no trailing Channel: all)"),
+                "L2.4" => ("synthetic", LiveTestSafety.LoopbackFullScaleDb, "synthetic curve at FULL SCALE"),
+                _ => throw new ArgumentException($"unknown loopback test {test}"),
+            };
+            config = _l2Files.GetValueOrDefault(key);
+            db = level;
+            label = name;
+            if (config is null) { StatusLine = $"l2configs wrote no '{key}' config."; return; }
+        }
+
+        bool fullScale = db >= LiveTestSafety.LoopbackFullScaleDb;
+        var msg = $"{test}: plays a sweep at {db:+0;-0} dBFS on\n  {SelectedLoopback.Name}\nand records its loopback, " +
+                  $"with live_test.txt set to {label}.\n\nAnything connected to this device plays the sweep too.";
+        if (fullScale)
+            msg = "FULL SCALE (0 dBFS).\n\nDISCONNECT the speaker / amplifier from this DAC before continuing. " +
+                  "Loopback is captured inside Windows, before the DAC, so the test needs no transducer.\n\n" + msg;
+        if (!await _dialogs.ConfirmAsync($"Loopback {test}", msg, fullScale ? "Transducers disconnected: play" : "Play", loud: fullScale))
+            return;
+
+        var cfgPath = config;
+        await SetLiveConfigAsync(() => Session.WriteTestConfigFrom(cfgPath), $"{test} ({label})", ct);
+        Add(await _service.LoopbackAsync(test, SelectedLoopback.Name, config, LiveTestSafety.ToAmp(db), OnLine, ct));
+    });
+
+    // ── Helpers ──────────────────────────────────────────────────────────────
+
+    private static string CurveLabel(string path) => $"curve {Path.GetFileName(Path.GetDirectoryName(path))}/{Path.GetFileName(path)}";
+
+    private string? MicCalOrNull => string.IsNullOrWhiteSpace(MicCalPath) ? null : MicCalPath;
+
+    private async Task SetLiveConfigAsync(Action write, string label, CancellationToken ct)
+    {
+        write();
+        LiveConfigLabel = label;
+        StatusLine = $"live_test.txt := {label}; waiting {ReloadDelay.TotalSeconds:0} s for Equalizer APO to reload";
+        await Task.Delay(ReloadDelay, ct);
+    }
+
+    private bool DevicesChosen()
+    {
+        if (SelectedOutput is null || SelectedInput is null)
+        {
+            StatusLine = "Choose the playback device and the microphone first (Refresh devices).";
+            return false;
+        }
+        return true;
+    }
+
+    private Task<bool> ConfirmAcousticAsync(string what, string channel, int takes, double db)
+    {
+        bool loud = db > LiveTestSafety.LoudAcousticDb;
+        var msg = $"{what}\n\nPlays {takes} sweep{(takes > 1 ? "s" : "")} (about {(takes > 1 ? 8 * takes : 3)} s) at " +
+                  $"{db:+0.0;-0.0} dBFS through\n  {SelectedOutput!.Name}, channel {channel}\nrecording\n  {SelectedInput!.Name}." +
+                  (loud ? $"\n\nThis is LOUDER than {LiveTestSafety.LoudAcousticDb:0} dBFS. Check the amplifier gain and " +
+                          "that nobody is in the chamber without hearing protection." : "") +
+                  "\n\nPosition the microphone for this channel, then press Play.";
+        return _dialogs.ConfirmAsync(what, msg, "Play", loud);
+    }
+
+    private void OnLine(string line) => _post(() =>
+    {
+        if (line.StartsWith("PROGRESS ", StringComparison.Ordinal)) ProgressText = line[9..];
+        else if (line.Trim().Length > 0) StatusLine = line.Trim();
+    });
+
+    private void Add(RunEntry run)
+    {
+        Runs.Add(run);
+        SelectedRun = run;
+        this.RaisePropertyChanged(nameof(SessionFolder));
+        StatusLine = $"{run.Verdict}: {run.Title}";
+    }
+
+    private async Task Busy(string what, Func<CancellationToken, Task> body)
+    {
+        if (IsBusy) return;
+        IsBusy = true;
+        _cts = new CancellationTokenSource();
+        StatusLine = what + "...";
+        ProgressText = "";
+        SaveSettings();
+        try
+        {
+            await body(_cts.Token);
+        }
+        catch (OperationCanceledException)
+        {
+            StatusLine = $"{what}: cancelled.";
+        }
+        catch (Exception ex) when (ex is IOException or InvalidOperationException or UnauthorizedAccessException or ArgumentException)
+        {
+            StatusLine = $"{what} failed: {ex.Message}";
+        }
+        finally
+        {
+            IsBusy = false;
+            ProgressText = "";
+            _cts.Dispose();
+            _cts = null;
+            this.RaisePropertyChanged(nameof(SessionStatus));
+        }
+    }
+
+    public void Cancel() => _cts?.Cancel();
+
+    private void NewResultsSession()
+    {
+        _service.Store.NewSession();
+        Runs.Clear();
+        SelectedRun = null;
+        this.RaisePropertyChanged(nameof(SessionFolder));
+        StatusLine = $"New results session: {_service.Store.SessionDir}";
+    }
+
+    private async Task OpenSessionAsync()
+    {
+        var dir = await _dialogs.PickFolderAsync("Open a results session folder");
+        if (dir is null) return;
+        LoadSession(dir);
+    }
+
+    /// <summary>Reopen a past session: every run's plots and verdicts come back from its report.json.</summary>
+    public void LoadSession(string dir)
+    {
+        _service.Store.OpenSession(dir);
+        Runs.Clear();
+        foreach (var r in ResultsStore.LoadSession(dir)) Runs.Add(r);
+        SelectedRun = Runs.LastOrDefault();
+        this.RaisePropertyChanged(nameof(SessionFolder));
+        StatusLine = $"Opened {dir}: {Runs.Count} run(s). New runs are added to this session.";
+    }
+
+    private void ExportPng()
+    {
+        var run = SelectedRun;
+        if (run is null || run.Report.Plots.Count == 0) { StatusLine = "The selected run has no plots."; return; }
+        try
+        {
+            var written = new List<string>();
+            for (int i = 0; i < run.Report.Plots.Count; i++)
+            {
+                var path = Path.Combine(run.Folder, $"plot{i + 1}.png");
+                Views.PlotView.SavePng(run.Report.Plots[i], path);
+                written.Add(Path.GetFileName(path));
+            }
+            StatusLine = $"Saved {string.Join(", ", written)} in {run.Folder}";
+        }
+        catch (Exception ex)
+        {
+            StatusLine = $"PNG export failed: {ex.Message}";
+        }
+    }
+
+    private void OpenRunFolder()
+    {
+        var dir = SelectedRun?.Folder ?? _service.Store.SessionDir;
+        if (string.IsNullOrEmpty(dir) || !Directory.Exists(dir)) return;
+        try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo { FileName = dir, UseShellExecute = true }); }
+        catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException) { StatusLine = ex.Message; }
+    }
+
+    private static void Replace<T>(ObservableCollection<T> target, IEnumerable<T> items)
+    {
+        target.Clear();
+        foreach (var i in items) target.Add(i);
+    }
+
+    private void SaveSettings()
+    {
+        _settings.PythonPath = PythonPath;
+        _settings.CurveGenDir = CurveGenDir;
+        _settings.ResultsRoot = ResultsRoot;
+        _settings.EqApoConfigDir = EqApoConfigDir;
+        _settings.MicCalPath = MicCalPath;
+        _settings.OutputDevice = _outputDevice;
+        _settings.InputDevice = _inputDevice;
+        _settings.LoopbackDevice = _loopbackDevice;
+        _settings.Takes = Takes;
+        _settings.SmoothingIndex = SmoothingIndex;
+        _settings.Save(_settingsPath);
+    }
+}

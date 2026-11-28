@@ -1,0 +1,261 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using System.Text;
+using System.Text.Json;
+using System.Threading;
+using System.Threading.Tasks;
+using EqualizerGUI.Models;
+
+namespace EqualizerGUI.Services;
+
+/// <summary>Where the tools are: resolved from the settings at the moment a step runs.</summary>
+public sealed record ToolPaths(string Python, string CurveGenDir)
+{
+    public string ToolsDir => Path.Combine(CurveGenDir, "tools");
+    public string LiveTest => Path.Combine(ToolsDir, "livetest.py");
+    public string Loopback => Path.Combine(ToolsDir, "loopback.py");
+}
+
+public sealed record CurveOptions(string Mode, bool Harman, double MaxGainDb, bool MatchChannels);
+
+/// <summary>
+/// Runs every live-test step as a subprocess (CurveGen/tools/livetest.py,
+/// loopback.py, python -m curvegen.cli) and turns what it wrote into a
+/// <see cref="RunEntry"/>. All the measurement and judging is Python's (and
+/// pytest's); this class only builds argument lists, keeps the run folder
+/// complete, and makes sure a failure always comes back as an error report
+/// carrying the tool's stderr, never as silence.
+/// </summary>
+public sealed class LiveTestService
+{
+    private readonly IProcessRunner _runner;
+    private readonly Func<ToolPaths> _paths;
+    public ResultsStore Store { get; private set; }
+
+    public LiveTestService(IProcessRunner runner, Func<ToolPaths> paths, ResultsStore store)
+    {
+        _runner = runner;
+        _paths = paths;
+        Store = store;
+    }
+
+    public void UseStore(ResultsStore store) => Store = store;
+
+    private static string F(double v) => v.ToString("0.#####", CultureInfo.InvariantCulture);
+
+    private static IEnumerable<string> CalArgs(string? micCal, int smoothing)
+    {
+        if (!string.IsNullOrWhiteSpace(micCal)) { yield return "--mic-cal"; yield return micCal; }
+        yield return "--smoothing";
+        yield return smoothing.ToString(CultureInfo.InvariantCulture);
+    }
+
+    // ── Steps ────────────────────────────────────────────────────────────────
+
+    public async Task<(RunEntry Run, List<AudioDevice> Devices)> ListDevicesAsync(CancellationToken ct)
+    {
+        var run = await LiveTestAsync("devices", "Audio devices", new[] { "devices" }, null, ct);
+        return (run, AudioDevice.FromReport(run.Report));
+    }
+
+    public Task<RunEntry> LevelCheckAsync(string outDev, string inDev, double amp, string channel,
+                                          Action<string>? onLine, CancellationToken ct) =>
+        LiveTestAsync("level", "Level check", new[]
+        {
+            "level", "--out-dev", outDev, "--in-dev", inDev, "--amp", F(amp), "--channel", channel,
+        }, onLine, ct);
+
+    /// <summary>N sweeps of one channel; the IRs land in the run folder as &lt;role&gt;_&lt;CH&gt;_take&lt;k&gt;.wav.</summary>
+    public Task<RunEntry> CaptureAsync(string role, string outDev, string inDev, double amp, string channel,
+                                       int takes, string? micCal, int smoothing,
+                                       Action<string>? onLine, CancellationToken ct)
+    {
+        var dir = Store.CreateRunDir($"{role}-{channel}");
+        var args = new List<string>
+        {
+            "capture", "--out-dev", outDev, "--in-dev", inDev, "--amp", F(amp), "--channel", channel,
+            "--takes", takes.ToString(CultureInfo.InvariantCulture),
+            "--prefix", Path.Combine(dir, $"{role}_{channel}"),
+        };
+        args.AddRange(CalArgs(micCal, smoothing));
+        return RunInDirAsync(dir, "capture", $"Measure {role} ({channel})", _paths().Python,
+                             Prepend(_paths().LiveTest, args), _paths().ToolsDir, onLine, ct);
+    }
+
+    /// <summary>eq-curvegen eqapo into the run folder, then livetest predict on it.</summary>
+    public async Task<RunEntry> GenerateCurveAsync(IReadOnlyDictionary<string, string> beforeIrs, CurveOptions opt,
+                                                   string? micCal, int smoothing,
+                                                   Action<string>? onLine, CancellationToken ct)
+    {
+        if (beforeIrs.Count == 0)
+            throw new InvalidOperationException("Measure 'before' first: there is nothing to correct.");
+        var p = _paths();
+        var dir = Store.CreateRunDir($"curve-{opt.Mode}");
+        var config = Path.Combine(dir, "curve.txt");
+        var cg = new List<string> { "-m", "curvegen.cli", "eqapo", "--ir", "--output", config,
+                                    "--mode", opt.Mode, "--max-gain", F(opt.MaxGainDb) };
+        if (beforeIrs.Count == 1)
+            cg.AddRange(new[] { "--input", beforeIrs.Values.First() });
+        else
+        {
+            foreach (var (label, path) in beforeIrs.OrderBy(kv => kv.Key, StringComparer.Ordinal))
+                cg.AddRange(new[] { "--channel-input", $"{label}={path}" });
+            if (opt.MatchChannels) cg.Add("--match-channels");
+        }
+        if (opt.Harman) cg.Add("--harman");
+        if (!string.IsNullOrWhiteSpace(micCal)) cg.AddRange(new[] { "--mic-cal", micCal });
+
+        var started = DateTime.Now;
+        var gen = await _runner.RunAsync(new ProcessRequest(p.Python, cg, p.CurveGenDir), onLine, ct);
+        var log = new StringBuilder();
+        AppendLog(log, p.Python, cg, gen);
+        if (!gen.Started || gen.Cancelled || gen.ExitCode != 0 || !File.Exists(config))
+        {
+            var why = !gen.Started ? gen.StartError!
+                    : gen.Cancelled ? "Cancelled."
+                    : $"eq-curvegen eqapo failed (exit {gen.ExitCode}).";
+            var report = LiveTestReport.Error("predict", "Correction curve",
+                new[] { why }.Concat(Tail(gen.Stderr.Length > 0 ? gen.Stderr : gen.Stdout)));
+            return Finish(dir, "predict", "Correction curve", started, cg.Prepend(p.Python), gen, report, log.ToString());
+        }
+
+        var args = new List<string> { "predict", "--config", config };
+        foreach (var (label, path) in beforeIrs.OrderBy(kv => kv.Key, StringComparer.Ordinal))
+            args.AddRange(new[] { "--channel-ir", $"{label}={path}" });
+        args.AddRange(CalArgs(micCal, smoothing));
+        return await RunInDirAsync(dir, "predict", $"Correction curve ({opt.Mode})", p.Python,
+                                   Prepend(p.LiveTest, args), p.ToolsDir, onLine, ct, log.ToString());
+    }
+
+    public Task<RunEntry> CompareAsync(string config, IReadOnlyDictionary<string, string> before,
+                                       IReadOnlyDictionary<string, string> after, string mode,
+                                       IReadOnlyDictionary<string, double>? referenceRms,
+                                       string? micCal, int smoothing, Action<string>? onLine, CancellationToken ct)
+    {
+        var args = new List<string> { "compare", "--config", config, "--mode", mode };
+        foreach (var (label, path) in before.OrderBy(kv => kv.Key, StringComparer.Ordinal))
+        {
+            if (!after.TryGetValue(label, out var a))
+                throw new InvalidOperationException($"No 'after' measurement for channel {label}.");
+            args.AddRange(new[] { "--before-ir", $"{label}={path}", "--after-ir", $"{label}={a}" });
+        }
+        foreach (var (label, rms) in referenceRms ?? new Dictionary<string, double>())
+            args.AddRange(new[] { "--reference-rms", $"{label}={F(rms)}" });
+        args.AddRange(CalArgs(micCal, smoothing));
+        return LiveTestAsync("compare", $"Correction result ({mode})", args, onLine, ct);
+    }
+
+    public Task<RunEntry> L2ConfigsAsync(CancellationToken ct)
+    {
+        var dir = Store.CreateRunDir("l2configs");
+        return RunInDirAsync(dir, "l2configs", "L2 test configs", _paths().Python,
+            Prepend(_paths().LiveTest, new[] { "l2configs", "--out-dir", dir }), _paths().ToolsDir, null, ct);
+    }
+
+    public Task<RunEntry> LoopbackAsync(string testId, string device, string? expectConfig, double amp,
+                                        Action<string>? onLine, CancellationToken ct)
+    {
+        var dir = Store.CreateRunDir($"loopback-{testId}");
+        var args = new List<string> { "--device", device, "--amp", F(amp) };
+        if (!string.IsNullOrWhiteSpace(expectConfig))
+        {
+            // Keep the exact expectation with the result, so a reopened run says what it judged against.
+            var copy = Path.Combine(dir, "expected_config.txt");
+            File.Copy(expectConfig, copy, overwrite: true);
+            args.AddRange(new[] { "--expect", copy });
+        }
+        return RunInDirAsync(dir, "loopback", $"{testId} loopback", _paths().Python,
+                             Prepend(_paths().Loopback, args), _paths().ToolsDir, onLine, ct);
+    }
+
+    // ── Plumbing ─────────────────────────────────────────────────────────────
+
+    private static List<string> Prepend(string script, IEnumerable<string> args) => new[] { script }.Concat(args).ToList();
+
+    private Task<RunEntry> LiveTestAsync(string kind, string title, IEnumerable<string> args,
+                                         Action<string>? onLine, CancellationToken ct)
+    {
+        var dir = Store.CreateRunDir(kind);
+        return RunInDirAsync(dir, kind, title, _paths().Python, Prepend(_paths().LiveTest, args),
+                             _paths().ToolsDir, onLine, ct);
+    }
+
+    private async Task<RunEntry> RunInDirAsync(string dir, string kind, string title, string exe,
+                                               List<string> args, string cwd, Action<string>? onLine,
+                                               CancellationToken ct, string logPrefix = "")
+    {
+        var reportPath = Path.Combine(dir, ResultsStore.ReportName);
+        args = args.Concat(new[] { "--json", reportPath }).ToList();
+        var started = DateTime.Now;
+        if (File.Exists(reportPath)) File.Delete(reportPath);
+        var result = await _runner.RunAsync(new ProcessRequest(exe, args, cwd), onLine, ct);
+
+        var log = new StringBuilder(logPrefix);
+        AppendLog(log, exe, args, result);
+        LiveTestReport report;
+        if (!result.Started)
+            report = LiveTestReport.Error(kind, title, new[]
+            {
+                result.StartError!,
+                "Check the Python path in Setup (it should be the repo's .venv\\Scripts\\python.exe).",
+            });
+        else if (result.Cancelled)
+            report = LiveTestReport.Error(kind, title, new[] { "Cancelled by the operator; playback was stopped." }
+                .Concat(Tail(result.Stderr)));
+        else if (File.Exists(reportPath))
+        {
+            try { report = LiveTestReport.Load(reportPath); }
+            catch (JsonException ex)
+            {
+                report = LiveTestReport.Error(kind, title, new[] { $"Unreadable report: {ex.Message}" }.Concat(Tail(result.Stderr)));
+            }
+        }
+        else
+            // The tool died before writing its report: an import error, a bad
+            // argument, argparse. Its stderr is the only explanation there is.
+            report = LiveTestReport.Error(kind, title,
+                new[] { $"{Path.GetFileName(args.FirstOrDefault() ?? exe)} exited with code {result.ExitCode} and wrote no report." }
+                    .Concat(Tail(result.Stderr.Length > 0 ? result.Stderr : result.Stdout)));
+
+        if (report.Kind.Length == 0) report.Kind = kind;
+        return Finish(dir, kind, title, started, args.Prepend(exe), result, report, log.ToString());
+    }
+
+    private static RunEntry Finish(string dir, string kind, string title, DateTime started, IEnumerable<string> command,
+                                   ProcessResult result, LiveTestReport report, string log)
+    {
+        var manifest = new RunManifest
+        {
+            Kind = kind, Title = report.Title.Length > 0 ? report.Title : title,
+            Started = started, Finished = DateTime.Now, ExitCode = result.ExitCode,
+            Cancelled = result.Cancelled, Verdict = report.Verdict, Command = command.ToList(),
+        };
+        try
+        {
+            ResultsStore.WriteManifest(dir, manifest);
+            File.WriteAllText(Path.Combine(dir, ResultsStore.LogName), log);
+            var reportPath = Path.Combine(dir, ResultsStore.ReportName);
+            if (!File.Exists(reportPath))
+                File.WriteAllText(reportPath, JsonSerializer.Serialize(report, new JsonSerializerOptions { WriteIndented = true }));
+        }
+        catch (IOException) { /* the result is still shown; only reopening it later is lost */ }
+        return new RunEntry { Folder = dir, Manifest = manifest, Report = report, Log = log };
+    }
+
+    private static void AppendLog(StringBuilder log, string exe, IEnumerable<string> args, ProcessResult r)
+    {
+        log.AppendLine("> " + string.Join(" ", new[] { exe }.Concat(args).Select(Quote)));
+        log.AppendLine($"exit {r.ExitCode}{(r.Cancelled ? " (cancelled)" : "")}{(r.StartError is { } e ? " -- " + e : "")}");
+        if (r.Stdout.Length > 0) log.AppendLine("--- stdout").Append(r.Stdout);
+        if (r.Stderr.Length > 0) log.AppendLine("--- stderr").Append(r.Stderr);
+        log.AppendLine();
+    }
+
+    private static string Quote(string a) => a.Contains(' ') ? $"\"{a}\"" : a;
+
+    private static IEnumerable<string> Tail(string text, int lines = 15) =>
+        text.Split('\n').Select(l => l.TrimEnd('\r')).Where(l => l.Length > 0).TakeLast(lines);
+}

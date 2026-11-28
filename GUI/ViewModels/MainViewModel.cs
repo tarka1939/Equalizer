@@ -88,6 +88,9 @@ public sealed class MainViewModel : ReactiveObject, IDisposable
     // ── Avalonia storage provider (set by View) ───────────────────────────────
     public IStorageProvider? StorageProvider { get; set; }
 
+    // ── Measure & Test tab (set by App, which owns the dialog window) ─────────
+    public MeasureViewModel? Measure { get; set; }
+
     // ── Constructor ───────────────────────────────────────────────────────────
     public MainViewModel()
     {

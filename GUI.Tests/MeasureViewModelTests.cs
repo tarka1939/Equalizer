@@ -1,0 +1,180 @@
+using System.Text.Json;
+using EqualizerGUI.Models;
+using EqualizerGUI.Services;
+using EqualizerGUI.ViewModels;
+using Xunit;
+
+namespace EqualizerGUI.Tests;
+
+/// <summary>
+/// The safety rules of the Measure &amp; Test tab. Every test here runs
+/// against <see cref="FakeRunner"/>: no process starts, nothing plays.
+/// </summary>
+public class MeasureViewModelTests : IDisposable
+{
+    private readonly TempDir _t = new();
+    private readonly FakeRunner _runner = new();
+    private readonly FakeDialogs _dialogs = new();
+    private readonly string _apo;
+
+    public MeasureViewModelTests()
+    {
+        _apo = _t.Sub("apo");
+        File.WriteAllText(Path.Combine(_apo, "config.txt"), "ORIGINAL\n");
+        var settings = new LiveTestSettings
+        {
+            PythonPath = "py.exe", CurveGenDir = _t.Sub("CurveGen"), ResultsRoot = _t.Sub("results"),
+            EqApoConfigDir = _apo, OutputDevice = "Spk", InputDevice = "Mic", LoopbackDevice = "Spk",
+        };
+        settings.Save(SettingsPath);
+    }
+
+    private string SettingsPath => Path.Combine(_t.Path, "settings.json");
+
+    private MeasureViewModel Vm() =>
+        new(_dialogs, _runner, a => a(), SettingsPath) { ReloadDelay = TimeSpan.Zero };
+
+    public void Dispose() => _t.Dispose();
+
+    [Fact]
+    public void Startup_RunsNothing_AndStartsQuiet()
+    {
+        var vm = Vm();
+        Assert.Empty(_runner.Calls);
+        Assert.Empty(_dialogs.Asked);
+        Assert.Equal(LiveTestSafety.DefaultAcousticDb, vm.LevelDb);
+        Assert.Equal("Spk", vm.SelectedOutput?.Name);
+    }
+
+    [Fact]
+    public void Level_IsCapped()
+    {
+        var vm = Vm();
+        vm.LevelDb = 0;
+        Assert.Equal(LiveTestSafety.MaxAcousticDb, vm.LevelDb);
+        vm.LevelDb = -200;
+        Assert.Equal(LiveTestSafety.MinAcousticDb, vm.LevelDb);
+    }
+
+    [Fact]
+    public async Task LevelCheck_Declined_PlaysNothing()
+    {
+        var vm = Vm();
+        _dialogs.Answer = false;
+        await vm.LevelCheckAsync();
+        Assert.Single(_dialogs.Asked);
+        Assert.Empty(_runner.Calls);
+    }
+
+    [Fact]
+    public async Task LevelCheck_Confirmed_PassesTheShownLevel()
+    {
+        var vm = Vm();
+        _dialogs.Answer = true;
+        vm.LevelDb = -40;
+        await vm.LevelCheckAsync();
+        var call = Assert.Single(_runner.Calls);
+        Assert.Equal("0.01", FakeRunner.Arg(call, "--amp"));
+        Assert.Contains("-40.0 dBFS", _dialogs.Asked[0].Message);
+        Assert.Contains("Spk", _dialogs.Asked[0].Message);
+    }
+
+    [Fact]
+    public async Task LoudLevel_IsFlaggedInTheConfirmation()
+    {
+        var vm = Vm();
+        _dialogs.Answer = false;
+        vm.LevelDb = -10;
+        await vm.LevelCheckAsync();
+        Assert.True(_dialogs.Asked[0].Loud);
+    }
+
+    [Fact]
+    public async Task MeasureLR_AsksBeforeEachChannel_AndStopsOnDecline()
+    {
+        var vm = Vm();
+        new EqApoSession(_apo).Begin();
+        vm.EqApoConfigDir = _apo; // re-read the live_test.txt label
+        vm.ChannelIndex = 2; // L then R
+        int asked = 0;
+        _dialogs.Answer = true;
+        _runner.Behaviour = r =>
+        {
+            asked++;
+            _dialogs.Answer = false; // decline the second channel
+            return FakeRunner.WriteReport(r, "pass", files: new() { ["take1"] = FakeRunner.Arg(r, "--prefix") + "_take1.wav" });
+        };
+        await vm.MeasureAsync("before");
+        Assert.Equal(1, asked);
+        Assert.Equal(2, _dialogs.Asked.Count);
+        Assert.Equal("L", FakeRunner.Arg(_runner.Calls[0], "--channel"));
+    }
+
+    [Fact]
+    public async Task Loopback_WithoutSession_DoesNothing()
+    {
+        var vm = Vm();
+        _dialogs.Answer = true;
+        await vm.LoopbackAsync("L2.1");
+        Assert.Empty(_runner.Calls);
+        Assert.False(File.Exists(Path.Combine(_apo, "live_test.txt")));
+    }
+
+    [Fact]
+    public async Task FullScaleLoopback_Declined_PlaysNothing_ButTheWarningIsLoud()
+    {
+        var vm = Vm();
+        new EqApoSession(_apo).Begin();
+        _runner.Behaviour = r => FakeRunner.WriteReport(r, "info", files: new()
+        {
+            ["synthetic"] = WriteConfig("synthetic.txt"), ["bypass"] = WriteConfig("bypass.txt"),
+        });
+        _dialogs.Answer = false;
+        await vm.LoopbackAsync("L2.4");
+        Assert.Single(_runner.Calls); // l2configs only: writes files, plays nothing
+        Assert.Equal("l2configs", _runner.Calls[0].Arguments[1]);
+        Assert.True(_dialogs.Asked.Single().Loud);
+        Assert.Contains("DISCONNECT", _dialogs.Asked.Single().Message);
+    }
+
+    [Fact]
+    public async Task Session_StartAndRestore_LeaveTheOriginalIntact()
+    {
+        var vm = Vm();
+        _dialogs.Answer = true;
+        await vm.StartSessionAsync();
+        Assert.Contains("Include: live_test.txt", File.ReadAllText(Path.Combine(_apo, "config.txt")));
+        await vm.RestoreAsync();
+        Assert.Equal("ORIGINAL\n", File.ReadAllText(Path.Combine(_apo, "config.txt")));
+        Assert.Empty(_runner.Calls);
+    }
+
+    [Fact]
+    public async Task Session_Declined_ChangesNothing()
+    {
+        var vm = Vm();
+        _dialogs.Answer = false;
+        await vm.StartSessionAsync();
+        Assert.Equal("ORIGINAL\n", File.ReadAllText(Path.Combine(_apo, "config.txt")));
+        Assert.False(new EqApoSession(_apo).IsActive);
+    }
+
+    [Fact]
+    public async Task ReopenedSession_ShowsItsRuns()
+    {
+        var vm = Vm();
+        await vm.RefreshDevicesAsync();
+        var dir = Directory.GetDirectories(Path.Combine(_t.Path, "results")).Single();
+        var vm2 = Vm();
+        vm2.LoadSession(dir);
+        Assert.Single(vm2.Runs);
+        Assert.NotNull(vm2.SelectedRun);
+    }
+
+    private string WriteConfig(string name)
+    {
+        var p = Path.Combine(_t.Path, name);
+        File.WriteAllText(p, "Preamp: -6 dB\n");
+        return p;
+    }
+}
