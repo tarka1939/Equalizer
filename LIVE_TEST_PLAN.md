@@ -111,7 +111,7 @@ Equalizer APO does run there.
 | L2.3 | Parametric and per-channel configs, in the live engine | agent | ✅ pass in `eq-win`, 0.000 dB each — after fixing F20 (silence before); same on the host (Run 5) |
 | L2.4 | Auto-preamp prevents clipping in the live engine | agent + you | ✅ pass in `eq-win`, 0.135 dB at full scale — peak criterion replaced (F22); host 0.135 dB too (Run 5) |
 | L3 | Acoustic loop with the current solvers | you + agent | ⛔ after L2.2 (F1, F2, F4 fixed) |
-| L4 | **In-repo `Equalizer.dll` processes live audio** | agent, in the `eq-win` VM | ✅ pass in `eq-win` with the legacy `,5` key, 0.014 dB — after fixing F15–F17 (Run 4); composite key alone not loaded; on the host: not run (needs an elevated shell) |
+| L4 | **In-repo `Equalizer.dll` processes live audio** | agent, in the `eq-win` VM | ✅ pass in `eq-win` with the legacy `,5` key, 0.014 dB — after fixing F15–F17 (Run 4); composite key alone not loaded; ✅ **pass on the host DC04U, 0.014 dB** (Run 6) |
 | L5 | Linux daemon: first compile, then a live PipeWire graph | agent, in the `eq-linux` VM | ✅ pass — after fixing F8–F10 (`TEST_RESULTS.md` Run 3) |
 | L6 | GUI smoke on Windows | agent | ⏳ |
 
