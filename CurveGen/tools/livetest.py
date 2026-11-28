@@ -232,11 +232,13 @@ def channel_index(label):
 
 
 def correction_db(chan, freqs, sr):
-    """What the config does to one channel: cascade + preamp, absolute dB."""
+    """What the config does to one channel: cascade + shelves + preamp, absolute dB."""
+    import loopback
+    shelves = loopback.shelves_db(chan, freqs, sr)
     if not chan["filters"]:
-        return np.full(len(freqs), chan["preamp"], dtype=float)
+        return chan["preamp"] + shelves
     fc, gain, q = zip(*chan["filters"])
-    return chan["preamp"] + evaluate_eq_response_db(freqs, fc, gain, list(q), sample_rate=sr)
+    return chan["preamp"] + shelves + evaluate_eq_response_db(freqs, fc, gain, list(q), sample_rate=sr)
 
 
 def predicted(meas, chan):

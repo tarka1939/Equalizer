@@ -231,7 +231,8 @@ def test_l2configs_writes_every_config_loopback_can_model(tmp_path):
     assert not any(ln.strip().lower() == "channel: all" for ln in leak)
     chans = loopback.parse_eqapo(r["files"]["leak"])
     assert (1000.0, 6.0, 1.0) in chans[1]["filters"] and (1000.0, 6.0, 1.0) not in chans[0]["filters"]
-    assert loopback.parse_eqapo(r["files"]["bypass"])[0] == {"preamp": 0.0, "filters": []}
+    assert loopback.parse_eqapo(r["files"]["bypass"])[0] == {"preamp": 0.0, "filters": [],
+                                                             "shelves": []}
 
 
 # ---------------------------------------------------------------- level check
@@ -403,6 +404,66 @@ def test_loopback_rig_failure_report_is_an_error_not_a_fail():
     rep = loopback.rig_failure_report({"device": "x", "sample_rate": 44100, "amp": 0.05,
                                        "expect": None, "tolerance_db": 0.25}, 2, 8)
     assert rep["verdict"] == "error" and rep["data"]["exit_code"] == 2
+
+
+# ---------------------------------------------------------------- EQ-layer configs
+
+LAYERED = """Preamp: -4.00 dB
+
+# Auto-EQ (best fit to the measurement)
+Filter: ON PK Fc 125.00 Hz Gain -8.00 dB Q 1.00
+Filter: OFF PK Fc 2000.00 Hz Gain 6.00 dB Q 1.00
+
+# User parametric EQ
+Filter: ON LSC Fc 100.00 Hz Gain 4.00 dB Q 0.71
+Filter: ON HSC Fc 8000.00 Hz Gain -3.00 dB Q 0.71
+"""
+
+
+def test_layered_config_is_parsed_off_filters_apply_nothing(tmp_path):
+    p = tmp_path / "layers.txt"
+    p.write_text(LAYERED)
+    chan = loopback.parse_eqapo(str(p))[0]
+    assert chan["preamp"] == -4.0
+    assert chan["filters"] == [(125.0, -8.0, 1.0)]                    # the OFF one is skipped
+    assert chan["shelves"] == [("LSC", 100.0, 4.0, 0.71), ("HSC", 8000.0, -3.0, 0.71)]
+
+
+def test_shelves_reach_their_gain_and_half_of_it_at_fc():
+    f = np.array([10.0, 100.0, 20000.0])
+    lo = loopback.shelf_db("LSC", 100.0, 6.0, 0.707, f, SR)
+    hi = loopback.shelf_db("HSC", 1000.0, -6.0, 0.707, np.array([20.0, 1000.0, 20000.0]), SR)
+    assert lo[0] == pytest.approx(6.0, abs=0.1) and lo[1] == pytest.approx(3.0, abs=0.01)
+    assert lo[2] == pytest.approx(0.0, abs=0.05)
+    assert hi[0] == pytest.approx(0.0, abs=0.05) and hi[1] == pytest.approx(-3.0, abs=0.01)
+    assert hi[2] == pytest.approx(-6.0, abs=0.2)
+
+
+def test_shelves_match_curvegen_layers_when_it_is_there():
+    layers = pytest.importorskip("curvegen.layers")
+    f = np.geomspace(20, 20000, 50)
+    for kind in ("LSC", "HSC"):
+        ours = loopback.shelf_db(kind, 300.0, 5.0, 0.9, f, SR)
+        theirs = layers.filter_response_db(f, {"type": kind, "fc": 300.0, "q": 0.9,
+                                               "gain_db": 5.0}, SR)
+        assert np.allclose(ours, theirs, atol=1e-9)
+
+
+def test_compare_predicts_a_layered_config_with_shelves(tmp_path):
+    p = tmp_path / "layers.txt"
+    p.write_text(LAYERED)
+    before = write_ir(tmp_path / "before.wav", ROOM)
+    chan = loopback.parse_eqapo(str(p))[0]
+    # A perfect chain through the layered config: every filter as a real biquad.
+    ir = np.zeros(16384)
+    ir[0] = 1.0
+    ir = filt(ir, ROOM + [(fc, q, g) for fc, g, q in chan["filters"]])
+    for kind, fc, g, q in chan["shelves"]:
+        ir = sg.lfilter(*loopback.shelf_coeffs(kind, fc, g, q, SR), ir)
+    after = str(tmp_path / "after.wav")
+    wav.write(after, SR, np.concatenate([np.zeros(120), ir])[:16384].astype(np.float32))
+    r = livetest.compare_report(str(p), [("L", before)], [("L", after)])
+    assert {c["id"]: c for c in r["criteria"]}["L3.3"]["value"] < 0.1, r["summary"]
 
 
 # ---------------------------------------------------------------- measurement methods
