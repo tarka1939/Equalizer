@@ -43,6 +43,14 @@ param(
 # Stop at the first error instead of carrying on with half the steps done.
 $ErrorActionPreference = 'Stop'
 
+# Same as in host_l4.ps1: when this is started elevated from PowerShell 7,
+# Windows PowerShell 5.1 inherits PowerShell 7's module path and loads modules
+# it cannot use. Use the machine-wide default instead, which also keeps
+# user-writable module folders out of an elevated process.
+if ($PSVersionTable.PSEdition -eq 'Desktop') {
+    $env:PSModulePath = [Environment]::GetEnvironmentVariable('PSModulePath', 'Machine')
+}
+
 # ---------------------------------------------------------------- constants --
 # This script sits in <repo>\Equalizer\tests\live\, so the repo root is three
 # folders up.

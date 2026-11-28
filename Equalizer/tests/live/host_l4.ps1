@@ -59,6 +59,34 @@ param([switch] $DryRun)
 # end still runs, so an error after a change is followed by the undo.
 $ErrorActionPreference = 'Stop'
 
+# Module search path. Started from PowerShell 7 with "Start-Process -Verb
+# RunAs", this Windows PowerShell 5.1 process inherits PowerShell 7's
+# PSModulePath. It then loads PowerShell 7's Microsoft.PowerShell.Utility
+# module, which under 5.1 has no Get-FileHash, so the first hash check fails.
+# That is what closed the first real run on 2026-11-28 before it changed
+# anything. Use the machine-wide default instead. It also keeps an elevated
+# script from loading modules out of folders a normal user can write to, such
+# as Documents\PowerShell\Modules. PowerShell 7 itself ('Core') finds its own
+# modules anyway, so this applies to 5.1 ('Desktop') only.
+if ($PSVersionTable.PSEdition -eq 'Desktop') {
+    $env:PSModulePath = [Environment]::GetEnvironmentVariable('PSModulePath', 'Machine')
+}
+
+# Catch-all for anything unexpected outside the try/catch further down, which
+# in practice means the pre-flight checks. Instead of the window closing at
+# once, print the error and where it happened, then wait for Enter.
+# [Console] is used rather than Write-Host and Read-Host, because those come
+# from a module, and a module that failed to load may be the error.
+trap {
+    [Console]::ForegroundColor = 'Red'
+    [Console]::WriteLine("UNEXPECTED ERROR: $_")
+    [Console]::WriteLine($_.InvocationInfo.PositionMessage)
+    [Console]::ResetColor()
+    [Console]::WriteLine('If this happened during the pre-flight checks, nothing was changed.')
+    if (-not $DryRun) { [Console]::Write('Press Enter to close'); [void][Console]::ReadLine() }
+    exit 1
+}
+
 # ----------------------------------------------------------------- settings --
 # This script sits in <repo>\Equalizer\tests\live\, so the repo is three up.
 $repo    = (Resolve-Path "$PSScriptRoot\..\..\..").Path
@@ -98,7 +126,7 @@ $pinned = [ordered]@{
     $srcDll              = '09898C8485F737AF56377D623E9D1D36145C374DB00CF0C384AD8565EB3666FB'
     $setfx               = 'FCDABF035A2A6AEBDA01800F5B584865459BABB3CC239B9B35ED2B9EED3DF48B'
     "$tools\loopback.py" = 'C60CD00DF6E57BF3B977B6D190A47DEAB8DA998EEE8B2AF1252EDAD3300CE63D'
-    $restore             = 'D61E63B16441F4C5F191562A45C218B06D9BE3CA1B8EB86F8A058DA6C58615CF'
+    $restore             = '111808473A56D82E97E682BFCBC6B14C20226229FDDE685D7506B22871A01115'
 }
 
 # ------------------------------------------------------------------ helpers --
