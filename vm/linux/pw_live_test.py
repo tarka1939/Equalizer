@@ -60,6 +60,15 @@ AMP = 0.25                                                    # -12 dBFS: room f
 TEST_GAINS = [4.0, -3.0, 2.0, 0.0, -4.0, 3.0, 0.0, -2.0, 5.0, 1.0]
 ALT_GAINS = [-g for g in TEST_GAINS]
 FIR_TAPS = [0.25, 0.5, 0.25]   # |H| = cos^2(pi f / fs): -12 dB at fs/3, a clear, known shape
+# set_filters (DSP::FilterBank): each filter its own type, Fc and Q; the last
+# one is off and must not be heard (+9 dB at 3 kHz would be obvious).
+TEST_FILTERS = [
+    {"type": "PK", "fc": 1000.0, "q": 2.0, "gain_db": 6.0, "enabled": True},
+    {"type": "LSC", "fc": 80.0, "q": 0.7, "gain_db": 4.0, "enabled": True},
+    {"type": "HSC", "fc": 8000.0, "q": 0.7, "gain_db": -3.0, "enabled": True},
+    {"type": "PK", "fc": 250.0, "q": 8.0, "gain_db": -5.0, "enabled": True},
+    {"type": "PK", "fc": 3000.0, "q": 1.0, "gain_db": 9.0, "enabled": False},
+]
 
 
 # ── Daemon and IPC ───────────────────────────────────────────────────────────
@@ -255,6 +264,14 @@ def eq_db(freqs, fs, gains, preamp=0.0, fir=None):
     return db
 
 
+def filters_db(freqs, fs, filters, preamp=0.0):
+    """CurveGen's model of a filter list (curvegen.layers, the RBJ formulas
+    DSP/FilterBank.cpp copies); disabled filters contribute nothing."""
+    from curvegen.layers import filter_response_db
+    freqs = np.asarray(freqs, float)
+    return preamp + sum((filter_response_db(freqs, f, fs) for f in filters), np.zeros(len(freqs)))
+
+
 def compare(rec, sig, fs, expected_fn, tolerance):
     """Per channel: max |measured - expected| over 30 Hz-16 kHz, and band table."""
     grid = grid_for(fs)
@@ -390,6 +407,10 @@ def run(args):
                           lambda: curvegen_e2e(rig, fs, tol, out, record)),
                          ("L5.4g live set_bands under audio (28 flips)",
                           lambda: live_update(rig, fs, record)),
+                         ("L5.4i set_filters: PK / LSC / HSC list",
+                          lambda: set_filters_scenario(rig, fs, tol, record)),
+                         ("L5.4j EQ project via layers --preset + send",
+                          lambda: layers_e2e(rig, fs, tol, out, record)),
                          ("L5.4h graph rate change to 44.1 kHz",
                           lambda: rate_change(rig, record, tol))):
             try:
@@ -467,6 +488,66 @@ def curvegen_e2e(rig, fs, tol, out, record):
            preset_gains_db=gains, preset_preamp_db=pre,
            room_rms_dev_db=round(dev(room_db), 2), corrected_rms_dev_db=round(dev(resid), 2),
            send_output=s.stdout.strip().splitlines(), channels=ch)
+
+
+def set_filters_scenario(rig, fs, tol, record):
+    """A free filter list replaces the 10 bands; set_bands then takes over again."""
+    name = "L5.4i set_filters: PK / LSC / HSC list"
+    configure()
+    ipc_ok({"cmd": "set_filters", "filters": TEST_FILTERS})
+    time.sleep(0.4)
+    state = ipc({"cmd": "get_state"})
+    sig = sweep_signal(fs)
+    rec = rig.measure(sig)
+    ch = compare(rec, sig, fs, lambda f: filters_db(f, fs, TEST_FILTERS), tol)
+    back = configure(gains=TEST_GAINS)
+    ok = (all(c["pass"] for c in ch) and state.get("curve") == "filters"
+          and len(state.get("filters", [])) == len(TEST_FILTERS)
+          and back.get("curve") == "bands" and back.get("filters") == [])
+    record(name, ok, filters=TEST_FILTERS, state_curve=state.get("curve"),
+           state_filters=len(state.get("filters", [])), after_set_bands=back.get("curve"),
+           peak_dbfs=round(peak_dbfs(rec), 2), channels=ch)
+
+
+def layers_e2e(rig, fs, tol, out, record):
+    """The GUI's EQ tab, minus the GUI: an EQ project (auto + 31-band ISO
+    graphic + user shelves) -> `eq-curvegen layers --preset` (version 2) ->
+    `eq-curvegen send` (set_filters) -> the daemon, measured."""
+    from curvegen import export, layers
+    name = "L5.4j EQ project via layers --preset + send"
+    p = layers.new_project(fs, 31)
+    p["auto"]["filters"] = [layers.make_filter("PK", 90, 5, -6.0), layers.make_filter("PK", 1800, 3, -4.0),
+                            layers.make_filter("PK", 2500, 2, -3.0, enabled=False)]
+    p["graphic"]["gains_db"][layers.ISO_BANDS[31].index(1000)] = 2.0
+    p["graphic"]["gains_db"][layers.ISO_BANDS[31].index(8000)] = -1.5
+    p["user"]["filters"] = [layers.make_filter("LSC", 80, 0.7, 3.0), layers.make_filter("HSC", 9000, 0.7, -2.0)]
+    proj, preset = out / "eq_project.json", out / "engine.json"
+    layers.save_project(p, str(proj))
+    configure()
+    cli = [sys.executable, "-m", "curvegen.cli"]
+    env = dict(os.environ, PYTHONPATH=str(REPO / "CurveGen"))
+    r = subprocess.run([*cli, "layers", "--project", str(proj), "--preset", str(preset)],
+                       capture_output=True, text=True, env=env)
+    s = subprocess.run([*cli, "send", "--preset", str(preset)], capture_output=True, text=True, env=env)
+    if r.returncode or s.returncode:
+        record(name, False, stderr=(r.stderr + s.stderr)[-800:], stdout=s.stdout[-400:])
+        return
+    filters, pre = export.preset_to_filters(export.read_preset(str(preset)))
+    time.sleep(0.4)
+    state = ipc({"cmd": "get_state"})
+    sig = sweep_signal(fs)
+    rec = rig.measure(sig)
+    ch = compare(rec, sig, fs, lambda f: filters_db(f, fs, filters, pre), tol)
+    # The preset is the project's chain, rounded for the file: the daemon
+    # delivers what the EQ tab draws (layers.total_response_db) too.
+    grid = grid_for(fs)
+    drawn = layers.total_response_db(p, grid) + layers.preamp_db(p)
+    meas = transfer_db(rec[:, 0].astype(float), sig[:, 0].astype(float), fs, grid)
+    vs_drawn = float(np.max(np.abs(meas - drawn)))
+    record(name, all(c["pass"] for c in ch) and vs_drawn <= tol and state.get("curve") == "filters",
+           filters=len(filters), active=sum(f["enabled"] for f in filters), preamp_db=pre,
+           max_err_vs_project_db=round(vs_drawn, 4), send_output=s.stdout.strip().splitlines(),
+           channels=ch)
 
 
 def live_update(rig, fs, record):
