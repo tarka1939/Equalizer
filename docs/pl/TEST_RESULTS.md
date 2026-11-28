@@ -837,6 +837,54 @@ zmieniała.
 
 ---
 
+## Przebieg 8 — 2026-11-28, krzywe docelowe i warstwa krzywej: L5 w `eq-linux`
+
+**Co się zmieniło:** auto-EQ może celować we własną krzywą docelową / domową
+(`--target`, format `Hz dB` z REW) zamiast w płaską, a projekt EQ ma czwartą
+warstwę: krzywą podaną jako punkty częstotliwość / wzmocnienie. Equalizer APO
+dostaje ją jako linię `GraphicEQ`, demon jako minimalnofazowy FIR z 4096
+współczynnikami w presecie w wersji 2 (`"fir"`), wysyłany przez `set_fir` po
+sprawdzeniu częstotliwości próbkowania (`ARCHITECTURE.md` §6.3).
+**Commity:** od `1a3048c` do `55ad955`; bez zmian w C++.
+**Przebieg w VM:** `D:\VMs\results\linux-20261128-214628`.
+**Wynik:** wszystko zielone. Demon daje warstwę krzywej z dokładnością
+0,0001 dB względem współczynników i 0,21 dB względem rysowanej krzywej, a
+preset zaprojektowany dla innej częstotliwości odrzuca, niczego nie zmieniając.
+
+| Zestaw | Gdzie | Wynik |
+|---|---|---|
+| `ctest` | `eq-linux` (GCC) | ✅ 9/9 |
+| CurveGen `pytest` | `eq-linux` | ✅ 349 zaliczonych, łącznie z przypadkami `send` przez gniazdo uniksowe |
+| CurveGen `pytest` | host | ✅ 344 zaliczone, 5 pominiętych (przypadki z gniazdem uniksowym) |
+| `GUI.Tests` | host | ✅ 59 zaliczonych, łącznie z testem z prawdziwym CurveGen |
+| `gui_build` | `eq-linux` | ✅ |
+| L5 w żywym grafie | `eq-linux` | ✅ 15/15 scenariuszy |
+
+| Scenariusz | | Wynik |
+|---|---|---|
+| **L5.4k** warstwa krzywej → `layers --preset` → `send` | ✅ | 4096 współczynników przy 48 kHz, `fir_length` w `get_state` 4096; maks. \|błąd\| 0,0001 dB względem współczynników, 0,2096 dB względem rysowanej krzywej (próg 0,3 dB); preset dla 44,1 kHz odrzucony, demon bez zmian |
+
+Te 0,21 dB to błąd projektu FIR (4096 współczynników nie odtworzy dokładnie
+ostrych narożników rysowanej krzywej), a nie silnika; same współczynniki
+przechodzą niemal bit w bit.
+
+Strona Equalizer APO jest sprawdzona względem jego kodu źródłowego, jeszcze
+nie pomiarem. W `GainIterator::gainAt` Equalizer APO `GraphicEQ` interpoluje
+liniowo w dB po log-częstotliwości i trzyma wartości końcowe, czyli tak, jak
+modelują to `fir.curve_db` i `parse_eqapo`. Jego liczby nie podlegają regule
+trzech miejsc po przecinku z `getFreq`. Equalizer APO realizuje tę linię
+własnym minimalnofazowym FIR z 16384 współczynnikami.
+
+### Nie uruchomiono
+
+- Pętli zwrotnej L2 z konfiguracją `GraphicEQ` w `eq-win` ani na DC04U.
+- Zmiany częstotliwości grafu z zainstalowanym FIR krzywej: backend odtwarza
+  współczynniki, więc krzywa przesunęłaby się w częstotliwości (opisane, nie
+  przetestowane).
+- Akustycznego sprawdzenia warstwy krzywej.
+
+---
+
 ## Załącznik — narzędzia przechwytywania
 
 Napisane na potrzeby tego przebiegu i **teraz część repozytorium**, w

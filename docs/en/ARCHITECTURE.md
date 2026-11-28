@@ -913,11 +913,13 @@ L5.4j).
 
 The curve layer is not a filter list, so it takes a different road to each
 host. Equalizer APO gets one `GraphicEQ: f g; f g; ...` line (frequencies
-through `_format_hz`, so never three decimals). As far as we know from its
-source, Equalizer APO interpolates those points the way `fir.curve_db` does
-(linear in log-frequency, ends held), but that has not been measured in the
-`eq-win` VM yet; `loopback.parse_eqapo` models the line that way, so an L2
-run would show any difference. The daemon gets the curve as FIR taps
+through `_format_hz`, so never three decimals). Equalizer APO's source
+(`GainIterator::gainAt`) interpolates those points the way `fir.curve_db`
+does: linear in dB over log-frequency, end values held. It realises them as
+a 16384-tap minimum-phase FIR. Its `GraphicEQ` numbers do not get
+`getFreq`'s three-decimal rule. None of this has been measured in `eq-win`
+yet; `loopback.parse_eqapo` models the line the same way, so an L2 run
+would show any difference. The daemon gets the curve as FIR taps
 (`engine_fir`): minimum phase (real cepstrum on a 16x oversampled FFT grid,
 folded to its causal part, truncated to 4096 taps with a raised-cosine
 fade), so it adds almost no delay. The taps come within 0.2 dB of the curve

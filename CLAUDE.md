@@ -277,9 +277,9 @@ English paths below; every file has a Polish twin under `docs/pl/`.
   and send nothing on a mismatch. Don't drop that check. A *later* graph
   rate change is not caught: the PipeWire backend replays the old taps
   after re-`Prepare()`. The Equalizer APO side (`GraphicEQ:`) is
-  rate-independent, but its interpolation is assumed from Equalizer APO's
-  source (log-f linear, ends held) and has not been measured in `eq-win`
-  yet.
+  rate-independent. Its interpolation, read from Equalizer APO's
+  `GainIterator::gainAt` (dB linear in log-f, ends held), is what
+  `fir.curve_db` models, but it has not been measured in `eq-win` yet.
 - **`set_bands` and `set_filters` replace each other — last wins.** They are
   two ways of setting the one IIR curve, not two stacked stages;
   `get_state`'s `"curve"` says which is live. `FilterBank::SetFilters`

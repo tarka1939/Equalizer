@@ -792,6 +792,52 @@ resolve); its build and `ctest` had passed. The rerun above changed nothing.
 
 ---
 
+## Run 8 — 2026-11-28, target curves and the curve layer: L5 in `eq-linux`
+
+**What changed:** the auto-EQ can aim at your own target / house curve
+(`--target`, REW's `Hz dB` format) instead of flat, and an EQ project has a
+fourth layer, a curve given as frequency / gain points. Equalizer APO gets
+that curve as a `GraphicEQ` line, the daemon as a 4096-tap minimum-phase FIR
+in the version-2 preset (`"fir"`), sent with `set_fir` after a sample-rate
+check (`ARCHITECTURE.md` §6.3). **Commits:** `1a3048c` to `55ad955`; no C++
+changed. **VM run:** `D:\VMs\results\linux-20261128-214628`.
+**Outcome:** all green. The daemon delivers the curve layer within 0.0001 dB
+of the taps and 0.21 dB of the drawn curve, and refuses a preset designed for
+another rate without changing anything.
+
+| Suite | Where | Result |
+|---|---|---|
+| `ctest` | `eq-linux` (GCC) | ✅ 9/9 |
+| CurveGen `pytest` | `eq-linux` | ✅ 349 passed, the `send` cases over a Unix socket included |
+| CurveGen `pytest` | host | ✅ 344 passed, 5 skipped (Unix-socket cases) |
+| `GUI.Tests` | host | ✅ 59 passed, the real-CurveGen test included |
+| `gui_build` | `eq-linux` | ✅ |
+| L5 live graph | `eq-linux` | ✅ 15/15 scenarios |
+
+| Scenario | | Result |
+|---|---|---|
+| **L5.4k** curve layer → `layers --preset` → `send` | ✅ | 4096 taps at 48 kHz, `get_state` `fir_length` 4096; max \|error\| 0.0001 dB vs the taps, 0.2096 dB vs the drawn curve (bar 0.3 dB); a 44.1 kHz preset refused, daemon unchanged |
+
+The 0.21 dB is the FIR's design error (4096 taps cannot follow the drawn
+curve's sharp corners exactly), not the engine; the taps themselves come
+through bit-near.
+
+Equalizer APO's side is checked against its source, not yet by measurement.
+In Equalizer APO's `GainIterator::gainAt`, `GraphicEQ` interpolates linearly
+in dB over log-frequency and holds the end values, which is what
+`fir.curve_db` and `parse_eqapo` model. Its numbers are not subject to
+`getFreq`'s three-decimal rule. Equalizer APO realises the line as a
+16384-tap minimum-phase FIR of its own.
+
+### Not run
+
+- An L2 loopback of a `GraphicEQ` config in `eq-win` or on the DC04U.
+- A graph rate change with a curve FIR installed: the backend replays the
+  taps, so the curve would shift in frequency (documented, not tested).
+- An acoustic check of the curve layer.
+
+---
+
 ## Appendix — capture tooling
 
 Written for this run and **now part of the repo**, at

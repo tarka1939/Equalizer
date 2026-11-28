@@ -968,11 +968,13 @@ rysuje projekt (`LIVE_TEST_PLAN.md` L5.4j).
 Warstwa krzywej nie jest listą filtrów, więc do każdego hosta trafia inną
 drogą. Equalizer APO dostaje jedną linię `GraphicEQ: f g; f g; ...`
 (częstotliwości przez `_format_hz`, więc nigdy z trzema miejscami po
-przecinku). Z tego, co wiemy z jego kodu źródłowego, Equalizer APO
-interpoluje te punkty tak samo jak `fir.curve_db` (liniowo w skali
-log-częstotliwości, końce trzymane), ale nie zostało to jeszcze zmierzone w
-maszynie wirtualnej `eq-win`; `loopback.parse_eqapo` modeluje linię w ten
-sposób, więc przebieg L2 pokazałby każdą różnicę. Demon dostaje krzywą jako
+przecinku). Kod źródłowy Equalizer APO (`GainIterator::gainAt`)
+interpoluje te punkty tak samo jak `fir.curve_db`: liniowo w dB po
+log-częstotliwości, z trzymanymi wartościami końcowymi. Realizuje je jako
+minimalnofazowy FIR z 16384 współczynnikami. Liczby w `GraphicEQ` nie
+podlegają regule trzech miejsc po przecinku z `getFreq`. Nic z tego nie
+zostało jeszcze zmierzone w `eq-win`; `loopback.parse_eqapo` modeluje linię
+tak samo, więc przebieg L2 pokazałby każdą różnicę. Demon dostaje krzywą jako
 współczynniki FIR (`engine_fir`): minimalnofazowe (cepstrum rzeczywiste na
 16-krotnie nadpróbkowanej siatce FFT, złożone do części przyczynowej,
 przycięte do 4096 współczynników z wygaszeniem podniesionym kosinusem), więc
