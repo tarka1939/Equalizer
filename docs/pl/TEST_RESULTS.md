@@ -927,6 +927,53 @@ EQ.
 
 ---
 
+## Przebieg 10 — 2026-11-28, krzywe osobne dla kanałów w silniku i demonie: testy kompilacji i L5 w `eq-linux`
+
+**Co się zmieniło:** filtr w `DSP::FilterBank` może być zawężony do części
+kanałów (`FilterSpec::channelMask`, zawężanie `Channel:` z Equalizer APO),
+a lista filtrów może nieść do 8 wzmocnień kanałów (`Preamp` pod `Channel:`
+w Equalizer APO), publikowanych i zastępowanych razem z filtrami.
+`set_filters` przyjmuje je jako `"channels"` przy filtrze i
+`"channel_gains_db"`, a `get_state` zgłasza jedno i drugie. `eqapo --preset`
+zapisuje korekcję osobną dla głośników dla demona, a `send` ją przekazuje;
+to samo robi **Apply to eq-daemon** w GUI. `EqPipeline` nie pomija już
+listy samych filtrów bez wzmocnienia (LP / HP / BP / NO / AP) jak przejścia
+bez zmian (`ARCHITECTURE.md` §2.4, §6; `ipc_protocol.md`).
+**Commity:** od `f8babc8` do `70a1957`. **Przebieg w VM:**
+`D:\VMs\results\linux-20261128-223617`. Była to pierwsza kompilacja nowego
+testu IPC (`IpcServer_SetFiltersTakesChannelsAndChannelGains`, tylko POSIX).
+**Wynik:** wszystko zielone. W działającym demonie każdy głośnik dostaje
+własną korekcję, z dokładnością 0,00003 dB względem presetu i 0,0021 dB
+względem zapisanej razem z nim konfiguracji Equalizer APO.
+
+| Zestaw | Gdzie | Wynik |
+|---|---|---|
+| `ctest` | `eq-linux` (GCC) | ✅ 9/9 |
+| CurveGen `pytest` | `eq-linux` | ✅ 417 zaliczonych |
+| CurveGen `pytest` | host | ✅ 411 zaliczonych, 6 pominiętych (przypadki z gniazdem uniksowym) |
+| `GUI.Tests` | host | ✅ 61 zaliczonych, łącznie z testem z prawdziwym CurveGen |
+| `ctest` | host (MSVC) | ✅ 8/8 |
+| `EqualizerComExportsTests` | host (MSVC) | ✅ 74 sprawdzenia, 0 błędów |
+| `gui_build` | `eq-linux` | ✅ |
+| L5 w żywym grafie | `eq-linux` | ✅ 18/18 scenariuszy, 0 xrunów |
+
+| Scenariusz | | Wynik |
+|---|---|---|
+| **L5.4m** `set_filters` osobno dla kanałów | ✅ | PK 1 kHz +6 dB tylko na L, LP 4 kHz tylko na R, LSC 100 Hz +3 dB na obu i R przycięty o −4 dB przez `channel_gains_db`. Maks. \|błąd\| względem własnego modelu każdego kanału: L 0,000001 dB, R 0,00003 dB. `get_state` zgłasza zawężenia jako `[[0], [1], brak]`, a wzmocnienia jako `[0, -4]` |
+| **L5.4n** korekcja osobna dla głośników → `eqapo --preset` → `send` | ✅ | Dwa syntetyczne pomieszczenia (L: mod +9 dB przy 70 Hz i 2 dB ciszej; R: dołek −7 dB przy 3 kHz), R podany pierwszy. Po jednym filtrze na głośnik, filtr L na kanale 0, filtr R na kanale 1. Przycięcia `--match-channels` to `[0, −2,37]` dB, a wspólny preamp −6,62 dB. Maks. \|błąd\|: 0,00003 dB względem presetu; względem konfiguracji Equalizer APO (`parse_eqapo`) 0,0021 dB na L i 0,0007 dB na R |
+| L5.4a–l | ✅ | Bez zmian względem Przebiegu 9 |
+
+### Nie uruchomiono
+
+- Pętli zwrotnej L2 w `eq-win` z konfiguracją osobną dla kanałów:
+  zawężanie `Channel:` w Equalizer APO jest sprawdzone jako tekst
+  (`test_eqapo_multichannel.py`) i zamodelowane przez `parse_eqapo`, jeszcze
+  nie zmierzone w Equalizer APO.
+- Krzywych osobnych dla kanałów w projekcie EQ i w etapie FIR: oba to nadal
+  jedna krzywa dla wszystkich kanałów.
+
+---
+
 ## Załącznik — narzędzia przechwytywania
 
 Napisane na potrzeby tego przebiegu i **teraz część repozytorium**, w

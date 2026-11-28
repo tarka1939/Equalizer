@@ -878,6 +878,52 @@ of what the EQ tab draws.
 
 ---
 
+## Run 10 — 2026-11-28, per-channel curves in the engine and daemon: build tests and L5 in `eq-linux`
+
+**What changed:** a filter in `DSP::FilterBank` can be limited to some
+channels (`FilterSpec::channelMask`, Equalizer APO's `Channel:` scoping), and
+a filter list can carry up to 8 per-channel gains (Equalizer APO's `Preamp`
+under `Channel:`), published and replaced with the filters. `set_filters`
+takes them as `"channels"` per filter and `"channel_gains_db"`, and
+`get_state` reports both. `eqapo --preset` writes a per-speaker correction
+for the daemon and `send` passes it; the GUI's **Apply to eq-daemon** does
+the same. `EqPipeline` no longer skips a list of only gainless filters
+(LP / HP / BP / NO / AP) as passthrough (`ARCHITECTURE.md` §2.4, §6;
+`ipc_protocol.md`).
+**Commits:** `f8babc8` to `70a1957`. **VM run:**
+`D:\VMs\results\linux-20261128-223617`. This was the first compile of the
+new IPC test (`IpcServer_SetFiltersTakesChannelsAndChannelGains`, POSIX-only).
+**Outcome:** all green. Each speaker gets its own correction in the live
+daemon, within 0.00003 dB of the preset and 0.0021 dB of the Equalizer APO
+config written with it.
+
+| Suite | Where | Result |
+|---|---|---|
+| `ctest` | `eq-linux` (GCC) | ✅ 9/9 |
+| CurveGen `pytest` | `eq-linux` | ✅ 417 passed |
+| CurveGen `pytest` | host | ✅ 411 passed, 6 skipped (Unix-socket cases) |
+| `GUI.Tests` | host | ✅ 61 passed, the real-CurveGen test included |
+| `ctest` | host (MSVC) | ✅ 8/8 |
+| `EqualizerComExportsTests` | host (MSVC) | ✅ 74 checks, 0 failures |
+| `gui_build` | `eq-linux` | ✅ |
+| L5 live graph | `eq-linux` | ✅ 18/18 scenarios, 0 xruns |
+
+| Scenario | | Result |
+|---|---|---|
+| **L5.4m** `set_filters` per channel | ✅ | A PK 1 kHz +6 dB on L only, an LP 4 kHz on R only, an LSC 100 Hz +3 dB on both, and R trimmed −4 dB with `channel_gains_db`. Max \|error\| against each channel's own model: L 0.000001 dB, R 0.00003 dB. `get_state` reports the scoping as `[[0], [1], none]` and the gains as `[0, -4]` |
+| **L5.4n** per-speaker correction → `eqapo --preset` → `send` | ✅ | Two synthetic rooms (L: a +9 dB mode at 70 Hz and 2 dB quieter; R: a −7 dB dip at 3 kHz), given R first. One filter on each speaker, L's on channel 0 and R's on channel 1. The `--match-channels` trims are `[0, −2.37]` dB and the shared preamp is −6.62 dB. Max \|error\|: 0.00003 dB against the preset; against the Equalizer APO config (`parse_eqapo`) 0.0021 dB on L and 0.0007 dB on R |
+| L5.4a–l | ✅ | Unchanged from Run 9 |
+
+### Not run
+
+- An L2 loopback in `eq-win` of a per-channel config: Equalizer APO's
+  `Channel:` scoping is checked as text (`test_eqapo_multichannel.py`) and
+  modelled by `parse_eqapo`, not yet measured in Equalizer APO.
+- Per-channel curves in an EQ project or in the FIR stage: both are still
+  one curve for every channel.
+
+---
+
 ## Appendix — capture tooling
 
 Written for this run and **now part of the repo**, at
