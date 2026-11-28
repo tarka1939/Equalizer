@@ -1,0 +1,1267 @@
+# Architektura
+
+*[English](../en/ARCHITECTURE.md) · Polski*
+
+Ten dokument opisuje, jak System Equalizer faktycznie działa w środku:
+przepływ danych przez każdy moduł, model współbieżności i bezpieczeństwa
+czasu rzeczywistego (RT), protokół IPC oraz konfigurację budowania i testów.
+Jest przeznaczony dla kogoś, kto nigdy wcześniej nie widział kodu. Polecenia
+budowania i listę katalogów zawiera [README.md](README.md). Opracowanie
+akademickie i uzasadnienie projektu zawiera raport projektu.
+
+---
+
+## 1. Mapa systemu
+
+Projekt to w rzeczywistości **dwa oddzielne systemy dzielące rdzeń DSP**,
+plus narzędzie w Pythonie, które dostarcza im obu presety:
+
+```
+                    ┌─────────────────────────┐
+                    │   DSP/  (C++ header lib)  │
+                    │   Biquad + Equalizer10Band │
+                    └───────────┬────────────┬──┘
+                                │            │
+              ┌─────────────────┘            └─────────────────┐
+              ▼                                                 ▼
+  ┌───────────────────────────┐                 ┌───────────────────────────┐
+  │  Equalizer/  (Windows)     │                 │  daemon/  (cross-platform) │
+  │  Windows Audio Processing  │                 │  Unix socket / named pipe  │
+  │  Object (APO), COM, WASAPI │                 │  IPC server + PipeWire     │
+  │  → Equalizer.dll           │                 │  (Linux) backend           │
+  └───────────────────────────┘                 └──────────────┬────────────┘
+                                                                  │ JSON-line IPC
+                                                                  ▼
+                                                    ┌───────────────────────────┐
+                                                    │  GUI/  (Avalonia / C#)     │
+                                                    │  10-band sliders, presets  │
+                                                    └───────────────────────────┘
+
+              ┌───────────────────────────┐
+              │  CurveGen/  (Python)       │   measurement → smoothing →
+              │  mic recording → preset    │   inversion → JSON preset,
+              │  JSON, independent of      │   optionally pushed to the
+              │  which host runs the DSP   │   daemon over the same IPC
+              └───────────────────────────┘   protocol (`eq-curvegen send`)
+```
+
+**Ważne i łatwe do przeoczenia:** ścieżka APO dla Windows i ścieżka demona
+to dwie niezależne implementacje „hostowania rdzenia DSP w czasie
+rzeczywistym”, a nie jeden system działający na dwóch platformach. Nie
+dzielą procesu, stanu ani IPC — każda linkuje `DSP/` bezpośrednio i działa
+po swojemu. GUI i polecenie `send` z CurveGen rozmawiają wyłącznie z
+**demonem**, przez gniazdo JSON-line. Na Windows nie ma obecnie żadnego
+pomostu między GUI/CurveGen a DLL APO — zob.
+[§7 Znane problemy](#7-znane-problemy-i-rozbieżności). CurveGen ma też
+trzecią, *offline'ową* ścieżkę wyjścia (`eq-curvegen eqapo`), która całkowicie
+omija zarówno APO, jak i demona — zob. §6.
+
+Widok krok po kroku tego, co faktycznie się wykonuje i w jakiej kolejności,
+dają dwa diagramy w [`docs/diagrams/`](../diagrams):
+[`dsp_execution_pipeline.svg`](../diagrams/dsp_execution_pipeline.svg)
+(ścieżka audio RT plus boczne ścieżki APO dla Windows/WavEqTest/OverlapAdd,
+§2 i §7.1) oraz
+[`curvegen_data_flow_pipeline.svg`](../diagrams/curvegen_data_flow_pipeline.svg)
+(pomiar → korekcja → preset, §6, łącznie z dwoma rozszerzeniami z gałęzi
+funkcjonalnych, które nie są jeszcze scalone do `main`).
+
+---
+
+## 2. Rdzeń DSP (`DSP/`)
+
+To jedyna część kodu, którą oba hosty faktycznie współdzielą. Nie wie nic o
+COM, WASAPI, PipeWire ani gniazdach — tylko bufory float na wejściu i bufory
+float na wyjściu.
+
+### 2.1 `Biquad` — jeden filtr szczytowy RBJ
+
+Biquad to filtr IIR drugiego rzędu:
+
+```
+y[n] = b0·x[n] + b1·x[n-1] + b2·x[n-2] − a1·y[n-1] − a2·y[n-2]
+```
+
+`SetPeaking(centerHz, Q, gainDb)` wyprowadza `{b0,b1,b2,a1,a2}` ze
+standardowego wzoru RBJ („Audio EQ Cookbook”) na korektor szczytowy:
+
+```
+omega = 2π·centerHz / sampleRate
+alpha = sin(omega) / (2·Q)
+A     = 10^(gainDb / 40)          # pierwiastek z liniowego wzmocnienia mocy
+
+b0 = 1 + alpha·A       a0 = 1 + alpha/A
+b1 = −2·cos(omega)     a1 = −2·cos(omega)
+b2 = 1 − alpha·A       a2 = 1 − alpha/A
+
+# zapisane współczynniki są znormalizowane tak, że a0 = 1:
+c.b0 = b0/a0,  c.b1 = b1/a0,  c.b2 = b2/a0,  c.a1 = a1/a0,  c.a2 = a2/a0
+```
+
+Użyteczna, nieoczywista własność, na której polega zestaw testów
+(`DSP/tests/test_biquad.cpp`): przy **wzmocnieniu 0 dB** `A = 1`, co czyni
+`b1 == a1` i `b2 == a2` dokładnie (oba to odpowiednio `-2cos(omega)/a0` i
+`(1∓alpha)/a0`) — więc licznik i mianownik transmitancji są identyczne, a
+`H(z) = 1` dokładnie. Pasmo szczytowe 0 dB jest dowodliwie idealnym
+przepustem, a nie tylko „blisko jedności”. Na tym opierają się
+`Biquad_ZeroDbPeakingIsPassthrough` i
+`Equalizer10Band_AllZeroGainsIsPassthrough`.
+
+**Bezpieczeństwo RT.** `Biquad` jest zaprojektowany tak, żeby można go było
+przekonfigurować z wątku spoza czasu rzeczywistego, podczas gdy callback
+audio czasu rzeczywistego równolegle wywołuje `Process()`:
+
+- Współczynniki są w dwuelementowej tablicy (`m_coeffs[2]`), podwójnie
+  buforowane.
+- `SetCoefficients()` (nie-RT) zapisuje do *nieaktywnego* slotu, potem
+  atomowo przełącza `m_activeIndex` (`memory_order_release`).
+- `Process()` (RT) czyta `m_activeIndex` raz na wywołanie
+  (`memory_order_acquire`) i używa tej migawki dla całego bufora — bez
+  blokad, bez alokacji, bez rozdartych odczytów zestawu współczynników.
+- Historia filtra dla każdego kanału (`x1,x2,y1,y2`) jest w `m_states`,
+  rozmiarowana raz w `Prepare()`. `Process()` nigdy nie zmienia rozmiaru ani
+  nie alokuje.
+
+To ten sam wzorzec podwójnego bufora z atomowym indeksem, użyty piętro wyżej w
+`eq::EqState` dla wzmocnień (§4.1) — cały kod opiera się na tej jednej
+technice przekazywania RT/nie-RT zamiast na blokadach.
+
+### 2.2 `Equalizer10Band` — 10 kaskadowych `Biquad`ów
+
+Stałe 10 pasm (`BandCount = 10`), standardowe środki w stylu ISO
+`{31, 62, 125, 250, 500, 1000, 2000, 4000, 8000, 16000}` Hz, jedno wspólne
+`Q` dla wszystkich pasm. `Process()` uruchamia pasma jedno po drugim, wyjście
+każdego zasila następne (`m_bands[0].Process(input, output, …)`, potem
+`m_bands[i].Process(output, output, …)` dla `i = 1..9`), więc działa
+poprawnie niezależnie od tego, czy `input == output` (w miejscu), czy nie —
+sprawdzone przez `Equalizer10Band_InPlaceMatchesOutOfPlace`.
+
+**Zachowanie, gdy nigdy nie wywołano `Prepare()`** (`m_channels == 0`):
+`Process()` degraduje się do prostego kopiowania wejścia na wyjście
+(odpowiednik `memcpy`), *bez* żadnego filtrowania, zamiast się wysypać albo
+po cichu nic nie robić. Wygląda to na celowy kod obronny — ale zob. §7.1, bo
+dokładnie to zachowanie „nieprzygotowana instancja po cichu nic nie robi”
+sprawia, że prawdziwy błąd w APO dla Windows jest niewidoczny.
+
+### 2.3 `OverlapAdd` — splot blokowy FFT (silnik FIR)
+
+**Stan: podpięty, tylko w demonie linuksowym i `WavEqTest`.** Od
+`DSP/EqPipeline.{h,cpp}` (§2.4) `OverlapAdd` jest prawdziwym etapem potoku
+wykonania dla tych dwóch hostów — reguły kolejności FIR/IIR opisuje §2.4.
+Nadal **nie** jest podpięty do APO dla Windows (`Equalizer/`, §3) ani do
+backendów WASAPI/CoreAudio, które nadal używają samego `Equalizer10Band`, bez
+zmian. Istnieje (i pierwotnie został napisany) po to, żeby funkcja filtrów
+FIR — zmierzone odpowiedzi impulsowe korekcji pomieszczenia, zwrotnice
+liniowofazowe itd. — miała gdzie się podłączyć bez projektowania maszynerii
+splotu od zera; projekt APO dla Windows już to sugerował (`Equalizer.h` ma od
+dawna zakomentowane `#include "kiss_fftr.h"  // if using real FFT`, a
+`kiss_fft.c`/`kiss_fftr.c` były już kompilowane w `Equalizer.vcxproj`, ale
+nie w tym wieloplatformowym buildzie CMake, dopóki ich tam po raz pierwszy nie
+dodano).
+
+`OverlapAdd` implementuje klasyczny blokowy algorytm splotu FFT
+(„Overlap-Add”), zbudowany na dołączonym **KissFFT**
+(`Equalizer/kissfft-131.2.0/`, BSD-3-Clause; kompilowane są tylko
+`kiss_fft.c`/`kiss_fftr.c`, czyli podzbiór FFT rzeczywistego — nie
+`kiss_fftnd`/`kfc`, których nic tu nie potrzebuje):
+
+- Wejście przychodzi jako ciągły strumień i jest wewnętrznie grupowane w
+  stałe bloki analizy po `blockSize` (B) ramek.
+- Każdy blok jest dopełniany zerami do `fftSize` (N), rozmiaru o czynnikach
+  pierwszych tylko z `{2,3,5}` i `N ≥ B + M − 1` (M = najdłuższa odpowiedź
+  impulsowa, jaką kiedykolwiek dostanie `SetImpulseResponse()`), a potem
+  transformowany przez `kiss_fftr`.
+- Przetransformowany blok jest mnożony prążek po prążku przez wstępnie
+  obliczone widmo filtra i transformowany odwrotnie (`kiss_fftri`). Ponieważ
+  `N ≥ B + M − 1`, ten blokowy splot *kołowy* równa się prawdziwemu splotowi
+  *liniowemu* tego bloku z filtrem — bez zawijania.
+- „Ogony” kolejnych bloków (te `N − B` próbek każdego wyniku odwrotnej FFT,
+  które wychodzą poza bieżący blok) są przenoszone dalej i dodawane do
+  wyjścia następnego bloku — to „Add” w Overlap-Add — i to składa ciągły
+  splot liniowy z niezależnych blokowych splotów kołowych.
+
+**Normalizacja.** Para `kiss_fftr`/`kiss_fftri` z KissFFT *nie* jest
+normalizowana osobno — przejście w przód i z powrotem skaluje każdą próbkę
+dokładnie przez N (potwierdzone empirycznie przez skompilowanie dołączonych
+źródeł z samodzielnym testem przejścia tam i z powrotem, a nie założone na
+podstawie dokumentacji). Zamiast płacić dzieleniem na próbkę na ścieżce RT,
+`SetImpulseResponse()` (nie-RT) raz przeskalowuje widmo filtra przez `1/N`:
+jeśli `X = kiss_fftr(block)` i `H = kiss_fftr(padded taps)`, to użycie
+`H' = H/N` daje `kiss_fftri(X · H') == prawdziwe wyjście splotu liniowego`
+bezpośrednio, bez dodatkowej arytmetyki w `Process()`.
+
+**Bezpieczeństwo RT** podąża za tym samym wzorcem co `Biquad` (§2.1):
+reprezentacja filtra w dziedzinie częstotliwości jest podwójnie buforowana
+(`m_filterSpectrum[2]`) za indeksem `std::atomic<uint32_t>`, zapisywanym z
+`memory_order_release` przez `SetImpulseResponse()` (nie-RT) i czytanym z
+`memory_order_acquire` raz na ukończony blok przez ścieżkę RT. Sam
+`Process()` nigdy nie alokuje — wszystkie bufory (bloki, widma, ogony i
+bufory pierścieniowe każdego kanału) są rozmiarowane raz w `Prepare()`.
+Same wywołania transformat KissFFT też nie alokują dla każdego realistycznego
+`fftSize`, jaki produkuje ta klasa: prześledzenie `kf_factor()`/`kf_work()` w
+`kiss_fft.c` pokazuje, że dla dowolnego rozmiaru `{2,3,5}`-gładkiego ≥ 2
+każdy etap FFT idzie przez radix 2, 3, 4 lub 5 — nigdy przez jedyną
+wewnętrzną ścieżkę KissFFT, która może wywołać `alloca()`/`malloc()` na
+transformatę (`kf_bfly_generic()`, używaną tylko dla innych radixów). Jedynym
+wyjątkiem jest zdegenerowany przypadek `fftSize == 2`
+(`blockSize == maxImpulseLength == 1`), bez znaczenia dla każdego
+prawdziwego rozmiaru bloku audio. Jest to sprawdzone linia po linii względem
+`kiss_fft.c` i potwierdzone krzyżowo przez
+`OverlapAdd_FftSizeIsAlwaysTwoThreeFiveSmooth` w zestawie testów niżej — a
+nie tylko stwierdzone w komentarzu.
+
+**Opóźnienie.** `GetLatencySamples()` zwraca dokładnie `blockSize − 1`:
+splotu bloku nie da się obliczyć, dopóki nie dotrą wszystkie `blockSize`
+jego próbek wejściowych, więc pierwsze `blockSize − 1` próbek wyjścia
+strumienia to cisza. `Process(frames, ...)` przyjmuje dowolną, niewyrównaną
+do bloku i zmienną między wywołaniami liczbę `frames` — wewnętrzne
+buforowanie i mały wyjściowy bufor pierścieniowy (pojemność `4× blockSize`;
+zajętość jest ograniczona znacznie poniżej tego, zob. komentarz w
+`OverlapAdd::Process()`) pochłaniają różnicę między tym, jak wywołujący tnie
+audio, a stałym rozmiarem bloku analizy.
+
+`SetImpulseResponse()` stosuje ten sam FIR do każdego kanału (brak jeszcze
+obsługi filtrów osobnych dla kanałów — niepotrzebna, dopóki coś faktycznie
+nie podepnie tego silnika do łańcucha sygnałowego).
+
+---
+
+## 3. APO dla Windows (`Equalizer/`)
+
+Windows Audio Processing Object: komponent COM (`CLSID_Equalizer`), który
+`audiodg.exe` ładuje bezpośrednio do systemowego silnika audio po jego
+zarejestrowaniu (`regsvr32`) i podpięciu do `FxProperties` urządzenia
+wyjściowego (pełny taniec z rejestrem opisuje `LOCAL_TEST_GUIDE.md` — to ta
+część projektu, która pochłonęła najwięcej wysiłku przy debugowaniu; zob.
+`REPORT_APO_INSTALL_ATTEMPTS.md`).
+
+Liczą się dwa punkty wejścia COM:
+
+- **`LockForProcess()`** — wywoływany raz, gdy silnik audio blokuje format.
+  Odczytuje wynegocjowaną częstotliwość próbkowania i liczbę kanałów z
+  `WAVEFORMATEX`, potem buduje `DSP::Equalizer10Band`, wywołuje `Prepare()` i
+  `SetBandsPeaking()` z domyślną krzywą w kształcie V z `BandEqualizer` i
+  wywołuje na nim `Reset()`.
+- **`APOProcess()`** — wywoływany na wątku czasu rzeczywistego dla każdego
+  bufora audio. Stosuje wzmocnienie preampu, przepuszcza sygnał przez
+  `Equalizer10Band`, a potem twardo obcina do `[-1, 1]`.
+
+Matematyka wzmocnienia/EQ/obcinania z `APOProcess()` znajduje się teraz w
+`ApoDsp::ProcessBlock()` (`Equalizer/ApoDsp.{h,cpp}`) — wydzielona właśnie
+po to, żeby nie zależała od `APO_CONNECTION_PROPERTY`/COM i dała się testować
+jednostkowo na każdej platformie (`Equalizer/tests/test_apo_dsp.cpp`, część
+głównego buildu CMake). Sam `APOProcess()` jest teraz cienką otoczką, która
+rozpakowuje bufory połączeń i ją wywołuje — bez zmiany zachowania. Podobnie
+pomocnicze funkcje zapisu rejestru stojące za
+`DllRegisterServer`/`DllUnregisterServer` (`ComExports.cpp`) są teraz w
+`Equalizer/RegistryUtil.{h,cpp}`, sparametryzowane głównym `HKEY` i ścieżką
+klucza, żeby dało się je testować na kluczu roboczym w `HKEY_CURRENT_USER`
+zamiast na prawdziwej rejestracji w `HKEY_LOCAL_MACHINE`. Co faktycznie jest
+gdzie sprawdzane, opisuje §9.
+
+§7.1 opisuje konkretne, poważne ustalenie dotyczące tego, czy dostarczany kod
+w ogóle stosuje skonfigurowaną krzywą EQ, a §7.7 — dlaczego audiodg w ogóle
+nie tworzył instancji APO.
+
+**Model obiektowy COM.** Silnik audio tworzy każde APO *zagregowane*
+(`CoCreateInstance` z własnym kontrolującym `IUnknown` i `IID_IUnknown`),
+więc `Equalizer` nie jest WRL-owym `RuntimeClass` (tych nie da się
+agregować). Implementuje `IUnknown` ręcznie: metody `IUnknown` jego
+interfejsów delegują do kontrolującego `IUnknown`, a zagnieżdżony,
+niedelegujący `InnerUnknown` posiada licznik referencji i odpowiada na
+`QueryInterface` dla `IAudioProcessingObject`, `IAudioProcessingObjectRT`,
+`IAudioProcessingObjectConfiguration` i `IAudioSystemEffects`. Każdy
+`Equalizer` dolicza się do licznika obiektów modułu WRL, który czyta
+`DllCanUnloadNow()`; fabryka klas nadal jest `RuntimeClass`.
+
+---
+
+## 4. Demon (`daemon/`)
+
+Wieloplatformowa alternatywa dla APO: samodzielny proces (`eq-daemon`),
+który otwiera własny backend audio i wystawia mały protokół sterujący
+JSON-line.
+
+### 4.1 `EqState` — przekazywanie RT/nie-RT
+
+```cpp
+struct EqState {
+    std::array<float, 10> pending_gains;   // written by IPC thread
+    std::atomic<bool>     pending_dirty;
+    std::atomic<float>    preamp_db;
+    std::atomic<bool>     enabled;
+
+    std::array<float, 10> current_gains;   // for get_state reads only
+    float sample_rate; uint32_t channels;
+
+    void SetGains(gains)                 { pending_gains = gains; pending_dirty.store(true, release); }
+    bool ConsumePending(std::array&out)  { if (!dirty.load(acquire)) return false;
+                                            dirty.store(false, release); out = pending_gains; return true; }
+};
+```
+
+**Kto to konsumuje i dlaczego to już nie jest bez blokad.** Dawniej opisywano
+to jako ten sam wzorzec podwójnego bufora z flagą co zamiana współczynników w
+`Biquad`, gdzie *callback audio* odpytywał `ConsumePending()` raz na bufor.
+Dwie rzeczy były w tym błędne:
+
+1. To nie był podwójny bufor. Jest jedna tablica `pending_gains` (i jedno
+   `pending_ir`), więc drugi `SetGains()` mógł ją nadpisać, gdy czytający był
+   w połowie kopiowania — wyścig danych, a nie tylko nieaktualny odczyt.
+2. Konsumowanie na wątku RT oznaczało, że wątek RT musiał też *zastosować*
+   wynik, a zastosowanie to `SetBandsPeaking()` (10× `sin`/`cos`/`pow`) albo
+   `SetImpulseResponse()` (alokacja na stercie i pełna FFT). Obie są
+   udokumentowane jako nie-RT. Każde polecenie `set_fir` alokowało wewnątrz
+   callbacku audio.
+
+Konsumentem jest więc teraz dedykowany **wątek sterujący**, należący do
+backendu audio (`PipeWireBackend::ControlLoop`, §4.3). Callback RT czyta tylko
+atomowe `enabled` i `preamp_db`. Skoro oba końce przekazania są poza ścieżką
+RT, tablice oczekujących wartości chroni zwykły mutex, a wątek sterujący
+blokuje się na `EqState::WaitForUpdate()` zamiast odpytywać. Semantyka
+„raz, potem false” `ConsumePending*()` się nie zmieniła.
+
+**Prawdziwy szew, o którym warto wiedzieć** (pokryty wprost przez
+`EqState_SetGainsMarksDirtyAndStoresPending` w
+`daemon/tests/test_eq_state.cpp`): `SetGains()` dotyka wyłącznie
+`pending_gains`. `current_gains` — tablica, którą `get_state` zwraca
+klientom — jest aktualizowana osobno, przez `IpcServer::ProcessCommand`, *po*
+udanym `set_bands` (`m_state->current_gains = gains;` w `ipc_server.cpp`).
+Sam `EqState` nie synchronizuje tych dwóch tablic; jeśli kiedykolwiek
+wywołasz `SetGains()` z innego miejsca niż obsługa IPC `set_bands`,
+`get_state` będzie po cichu zgłaszać nieaktualne wartości.
+
+### 4.2 `IpcServer` — protokół JSON-line
+
+Pełny opis protokołu: [`ipc_protocol.md`](ipc_protocol.md).
+Uwagi implementacyjne nieoczywiste z dokumentu protokołu:
+
+- **Transport**: gniazdo domeny Unix w `/tmp/eq-daemon.sock` na
+  Linux/macOS. Ścieżka nazwanego potoku Windows jest zadeklarowaną stałą
+  (`kPipeName = \\.\pipe\eq-daemon`), ale `Start()` na `_WIN32` tylko loguje
+  „not yet implemented” i zwraca `false` — nie ma jeszcze implementacji
+  strony serwera tego protokołu dla Windows.
+- **Parsowanie JSON jest pisane ręcznie**, nie biblioteką: `ipc_server.cpp`
+  ma własne `JsonGetString`/`JsonGetFloat`/`JsonGetBool`/`JsonGetGains`,
+  które szukają podciągów zamiast naprawdę parsować. Wystarcza to dla
+  stałego, małego zestawu poleceń, który obecnie obsługuje, ale to nie jest
+  ogólny parser JSON — zniekształcone, ale wiarygodnie wyglądające wejście
+  może go zmylić w sposób, w jaki prawdziwy parser by się nie dał (np. nie
+  zna zagnieżdżonych obiektów ani escapowania w łańcuchach).
+- **Wątki**: `AcceptLoop()` działa na własnym wątku, odpytując gniazdo
+  nasłuchujące co 200 ms (żeby `Stop()` mógł go odblokować); każdy przyjęty
+  klient jest obsługiwany na własnym **odłączonym** wątku (`HandleClient`),
+  który w pętli czyta polecenia rozdzielone znakami nowej linii, dopóki klient
+  się nie rozłączy.
+- **`load_preset` to zaślepka.** Sprawdza, czy podano `path`, a potem
+  bezwarunkowo zwraca `{"ok":false,"error":"load_preset not yet
+  implemented"}` — wczytanie pliku i zastosowanie go to TODO w źródle.
+  Pokryte wprost przez `IpcServer_LoadPresetIsNotYetImplemented`, więc ta
+  regresja będzie głośna (jako porażka testu, co jest dobrą wiadomością),
+  jeśli ktoś to zaimplementuje bez aktualizacji testu.
+
+Sprawdzone od początku do końca w `daemon/tests/test_ipc_server.cpp` przez
+faktyczne podłączenie klienta przez prawdziwe gniazdo Unix (a nie przez
+bezpośrednie wywołanie `ProcessCommand`, choć to byłoby prostsze) — to
+sprawdza prawdziwy kod akceptowania/wątków/gniazd, a nie tylko logikę JSON.
+
+### 4.3 Backendy audio (`audio_backend.h` + `.cpp` dla platformy)
+
+`AudioBackend` to maleńki abstrakcyjny interfejs (`Open()`, `Close()`,
+`Name()`); `CreateAudioBackend()` to fabryka zaimplementowana raz dla każdej
+platformy, wybierana w czasie kompilacji przez `BACKEND_PIPEWIRE` /
+`BACKEND_WASAPI` / `BACKEND_COREAUDIO` (ustawiane przez
+`daemon/CMakeLists.txt` na podstawie `PLATFORM_LINUX` / `PLATFORM_WINDOWS` /
+`PLATFORM_MAC`).
+
+- **PipeWire (Linux) — zbudowany i uruchomiony na PipeWire 1.0.5.**
+  `pipewire_backend.cpp` rejestruje węzeł *filtra* PipeWire z 2 portami
+  wejściowymi i 2 wyjściowymi, przeplata planarne bufory, które daje mu
+  PipeWire, przepuszcza je przez `EqPipeline` (FIR, potem IIR), stosuje
+  preamp i obcinanie `[-1,1]` składające NaN, i rozplata z powrotem na
+  wyjście.
+
+  Wątki są podzielone na trzy: callback RT (`OnProcess`) robi audio i nic
+  więcej; **wątek sterujący** (`ControlLoop`) posiada każde wywołanie DSP
+  spoza RT — `Prepare`, `SetBandsPeaking`, `SetImpulseResponse` — i to on
+  konsumuje oczekujące wzmocnienia i IR z `EqState`. Częstotliwość
+  próbkowania pochodzi z zegara grafu (`position->clock.rate`), który
+  `OnProcess` sprawdza w każdym cyklu i publikuje dwoma zapisami atomowymi,
+  gdy się zmieni; wątek sterujący wtedy ponownie wywołuje `Prepare()` *i
+  przeprojektowuje pasma* (Prepare zachowuje współczynniki starej
+  częstotliwości), więc cała rekonfiguracja dzieje się na jednym wątku. Nie
+  `OnParamChanged`: porty DSP filtra negocjują format bez częstotliwości,
+  więc przez długi czas demon pozostawał zaprojektowany dla 48 kHz, przy
+  jakiejkolwiek częstotliwości działał graf — 0,9 dB błędu na grafie
+  44,1 kHz, wychwycone przez test na żywo. Ponieważ `Prepare()` realokuje
+  bufory, które czyta `Process()`, działa on za uzgodnieniem
+  `BeginReconfigure()` / `EndReconfigure()` (para flag seq_cst w stylu
+  Dekkera), podczas którego wątek RT przechodzi na przepust. Nic innego nie
+  potrzebuje tego uzgodnienia: pozostałe settery publikują przez istniejące
+  atomowe zamiany slotów.
+
+  **Historia.** Przez długi czas żadna maszyna deweloperska nie miała
+  `libpipewire-0.3-dev`, więc ten plik był tylko przeglądany względem API (co
+  poprawiło obie sygnatury callbacków i pomylenie
+  `pw_filter_get_dsp_buffer()` / `pw_filter_dequeue_buffer()`). Jego pierwsza
+  prawdziwa kompilacja, w VM `eq-linux` (`vm.md`), i tak nie przeszła na
+  trzech kolejnych rzeczach, które przeoczyła lektura: deklaracji
+  zapowiadającej `struct spa_pod` wewnątrz `namespace eq`, inicjalizatorach
+  desygnowanych w złej kolejności i różnicy w const w
+  `spa_format_audio_raw_build()` z PipeWire 1.0. Jego pierwsze
+  *uruchomienie* znalazło potem opisany wyżej defekt częstotliwości i
+  sporadyczny SIGSEGV przy zamykaniu: `Close()` (wątek główny) wywołuje
+  `pw_main_loop_quit()`, które wykonuje kod wtyczki pętli SPA na wątku
+  wywołującego, podczas gdy wątek pętli mógł już sprzątać i wywoływać
+  `pw_deinit()` — wyładowując tę wtyczkę. `Close()` i jedyna ścieżka
+  sprzątania (`TearDown()`) trzymają teraz `m_lifecycleMutex`; zrzut pamięci
+  to potwierdził, a wszystkie 13 uruchomień demona od poprawki zakończyło się
+  czysto, tam gdzie wcześniej mniej więcej połowa się wysypywała.
+  `LIVE_TEST_PLAN.md` L5 jest teraz testem regresji: bypass jest bit w bit, a
+  efekt każdego polecenia IPC mierzy się w granicach 0,05 dB od modelu
+  CurveGen w działającym grafie PipeWire.
+- **WASAPI (Windows) — zadeklarowany, ale niezaimplementowany.**
+  `wasapi_backend.h` istnieje jako nagłówek bez odpowiadającego mu `.cpp`.
+  Gałąź Windows w `daemon/CMakeLists.txt` wymieniała kiedyś jako źródło ten
+  nieistniejący `wasapi_backend.cpp`, więc konfiguracja od razu się nie
+  udawała; teraz buduje zaślepkę samego nagłówka, która się linkuje
+  (`Open()` loguje i zwraca `false`). Sam nagłówek jest zaślepką (`Open()`
+  loguje i zwraca `false`) bez żadnych prawdziwych wywołań Win32/WASAPI, i
+  właśnie dzięki temu `daemon/tests/test_wasapi_backend.cpp` może obecnie
+  budować się i działać na każdej platformie — zob. §9.
+- **CoreAudio (macOS) — w ogóle go nie ma**: nie istnieje ani
+  `coreaudio_backend.cpp`, ani `.h`. Gałąź CMake, która się do nich odwoływała
+  (i gałąź zapasowa odwołująca się do równie nieobecnego
+  `stub_backend.cpp`), teraz pomija cel `eq-daemon` z komunikatem
+  wyjaśniającym, zamiast zawodzić w czasie konfiguracji. Testy jednostkowe
+  DSP i IPC nadal się na tych platformach budują i działają.
+
+Dziś więc `eq-daemon` jest w praktyce binarką tylko dla Linuksa i tylko dla
+PipeWire, mimo rusztowania CMake dla trzech platform.
+
+---
+
+## 5. GUI (`GUI/`)
+
+Avalonia 11 / .NET 8, MVVM przez ReactiveUI. Rozmawia z demonem tym samym
+protokołem IPC co polecenie `send` z CurveGen — to cienki klient, sam nie
+linkuje `DSP/`.
+
+- **`IpcClient`** (`Services/IpcClient.cs`): łączy `UnixDomainSocketEndPoint`
+  z `/tmp/eq-daemon.sock`. Na Windows `ConnectAsync()` od razu zwraca
+  `false` (`// TODO: implement Named Pipe client`) — zgodnie z
+  niezaimplementowaną stroną IPC Windows po stronie demona z §4.2. Obie
+  połowy ścieżki IPC na Windows są obecnie zaślepkami.
+- **`MainViewModel`**: trzyma 10 `BandViewModel` (każdy ograniczony do
+  ±12 dB) plus preamp (±20 dB) i przełącznik włączenia. Zmiany wzmocnień pasm
+  są scalane, **dławione do 120 ms** i wysyłane jako jedno wywołanie
+  `set_bands` — więc przeciąganie suwaka nie zalewa demona poleceniem na każdy
+  piksel ruchu. Zmiany preampu i włączenia są dławione i wysyłane niezależnie.
+- **Wejście/wyjście presetów** to bezpośredni odczyt/zapis pliku JSON przez
+  `System.Text.Json` względem `GUI/Models/EqPreset.cs` — nie przechodzi przez
+  logikę schematu Pythona z `CurveGen/curvegen/export.py`, ale obie mają być
+  zgodne z tym samym
+  [`shared/preset_schema.json`](../../shared/preset_schema.json). Nic poza
+  ręczną konwencją nie wymusza, żeby te dwa niezależne (de)serializatory
+  pozostały zgodne.
+- **Przycisk „Room Correction”** (`RunCurveGenAsync`) uruchamia CLI
+  `eq-curvegen` jako podproces (`measure --input <wav> --output <tmp>
+  --harman`), a potem wczytuje wynikowy preset JSON. To jedyne połączenie
+  między GUI a CurveGen — nie ma współpracy z Pythonem w procesie, tylko
+  wywołanie CLI i wspólny plik JSON.
+
+---
+
+## 6. CurveGen (`CurveGen/`)
+
+Python 3, potok pomiaru i generowania krzywych korekcji pomieszczenia. Pięć
+modułów, każdy dający się testować niezależnie i teraz niezależnie
+przetestowany:
+
+```
+measurement.py          flatten.py               parametric.py         export.py         eqapo_export.py       cli.py
+──────────────          ──────────               ─────────────         ─────────         ───────────────       ──────
+load_wav /              compute_correction:      compute_parametric_   write_preset /    write_eqapo_config /  measure / eqapo /
+load_impulse_response     target curve             correction:         read_preset /     render_eqapo_config   visualize / plot /
+  → (freqs, mag_db, sr)     (invert, ref 1 kHz,    greedy seed +       preset_to_gains                         send
+smooth_octave               optional Harman)       joint refine of
+                          solve_cascade_gains      (Fc, Q, gain)                         ↑ only these two can
+                            (bounded LSQ over    solve_parametric_                         express per-filter Q
+                             the whole cascade)    filters                                 and N != 10 filters
+
+                        GRAPHIC: fixed grid,     PARAMETRIC: solver
+                        gains only               picks Fc and Q too
+```
+
+- **`measurement.py`**: `load_wav` używa metody Welcha
+  (`scipy.signal.welch`, `nperseg=4096`) do oszacowania PSD z surowego
+  nagrania — jednokanałowo, więc własne widmo pobudzenia zostaje w wyniku
+  (szum różowy wygląda jak pomieszczenie o −3 dB/oktawę); zachowane tylko dla
+  starych nagrań. `load_impulse_response` robi zamiast tego okienkowaną FFT
+  odpowiedzi impulsowej, czyli tego, co daje każda obecna metoda pomiaru (jej
+  ciało to `spectrum_of_ir`, wspólne z IR trzymanymi w pamięci).
+
+- **Metody pomiaru** — trzy sposoby uzyskania tej odpowiedzi impulsowej,
+  wybierane dla każdego pomiaru i porównywalne obok siebie:
+  - *Sweep logarytmiczny* (`tools/sweep.py`, Farina): domyślny;
+    zniekształcenia lądują przed IR i są odcinane.
+  - *MLS* (`excitation.make_mls` / `mls_ir`): kołowa korelacja wzajemna
+    uśrednionych okresów ustalonych (pierwszy okres odrzucany) z ciągiem
+    +/-1, dokładna przez `h = (c + sum(c)) / (L+1)`. Zniekształcenia i dryf
+    zegara DAC/ADC rozmazują się wzdłuż całej IR, zamiast się oddzielić;
+    współczynnik szczytu 1, więc `pick_level` steruje nim 3 dB niżej.
+  - *Dwukanałowy szum, H1* (`excitation.make_noise` / `h1_ir`): różowy lub
+    biały; `H1 = Gxy / Gxx` z uśrednionych metodą Welcha widm wzajemnych i
+    własnych względem dokładnie odtworzonego sygnału, więc barwa szumu się
+    znosi; zwraca też koherencję kwadratową modułu. Opóźnienie całkowite jest
+    najpierw usuwane, z dokładnością do `H1_MARGIN` próbek — opóźnienie
+    pozostawione wewnątrz segmentu Welcha zaniża H1 i koherencję
+    (~(1 - d/nperseg)^2).
+  - `excitation.compare_responses` kładzie dowolny ich zestaw na jednej
+    siatce logarytmicznej, odniesiony do 1 kHz, z różnicą każdego od sweepu.
+
+  Oba loadery najpierw normalizują całkowitoliczbowe PCM do float32
+  (`_norm_audio`: int16/32 dzielone przez pełną skalę, uint8 przesuwane i
+  skalowane, bo 8-bitowe PCM w WAV jest bez znaku). `smooth_octave` stosuje
+  uśrednianie ułamkowooktawowe w przestrzeni logarytmu częstotliwości, pasmo
+  po paśmie, z twardym pominięciem dla `f ≤ 0` (prążek DC), żeby uniknąć
+  `log10(0)`.
+
+- **`flatten.py`**: `compute_correction` buduje *krzywą docelową*, a potem
+  **rozwiązuje** wzmocnienia pasm, które ją dają.
+
+  Cel to `target(f) = level(1kHz) − level(f) + blend·harman(f)`
+  (`_target_curve`). Odniesienie do 1 kHz istnieje, bo wyjście
+  `measurement.py` jest w *dowolnej, nieskalibrowanej* skali (jednostki PSD
+  Welcha albo surowy moduł FFT — nie dBFS ani SPL), więc bez przyjęcia
+  konwencji nie ma sensownego bezwzględnego „0 dB”. 1 kHz to standardowy
+  punkt odniesienia w inżynierii audio.
+
+  **Prawdziwy defekt leżący dokładnie przy 1 kHz jest dla tego algorytmu z
+  konstrukcji niewidoczny** — wszystko jest mierzone *względem* tego punktu,
+  więc dostarczona odpowiedź jest tam zawsze ~0 dB, niezależnie od tego, co
+  się faktycznie dzieje. To nie tyle błąd, co nieodłączne ograniczenie
+  zakotwiczenia w jednej częstotliwości odniesienia bez niezależnej
+  kalibracji; jest pokryte wprost przez
+  `test_boost_at_reference_frequency_is_self_cancelling` w
+  `tests/test_flatten.py`, właśnie po to, żeby to zachowanie pozostało
+  widoczne i zamierzone, zamiast być później odkrywane jako niespodzianka.
+
+  **Solver wzmocnień (`solve_cascade_gains`).**
+
+  Oczywista implementacja — i to, co ten moduł robił do niedawna — to
+  `gain[i] = target(band_hz[i])`: odczytaj cel w środku każdego pasma i
+  poproś dokładnie o to. **To jest poprawne tylko wtedy, gdy pasma są
+  niezależne, a nie są.** To kaskada szczytowych biquadów, a przy domyślnym
+  Q równym 1,0 każdy ma szerokość około oktawy, podczas gdy środki leżą co
+  oktawę, więc korekcja każdego pasma przecieka do sąsiadów.
+
+  Zmierzone na prawdziwym sprzęcie (`TEST_RESULTS.md` i [issue #3]):
+  korekcja −6,85 dB przy 62 Hz ściągnęła 125 Hz o dodatkowe ~2–3 dB w dół,
+  więc pasmo, które *przed* korekcją mierzyło +1,40 dB, wyszło *po* niej na
+  −3,16 dB. Iterowanie przenosiło błąd, zamiast go usuwać.
+
+  `solve_cascade_gains` rozwiązuje zamiast tego cały wektor naraz,
+
+  ```
+  minimise ‖A·g − target‖²  +  damping·‖g‖²     subject to |g[j]| ≤ max_gain_db
+  ```
+
+  na siatce o logarytmicznym rozstawie, gdzie `A[i][j]` to wkład w dB przy
+  częstotliwości siatki `i` pasma `j` przy jednostkowym wzmocnieniu.
+  Kaskadowe biquady mnożą się w liniowym module, a więc **dodają się w dB**
+  (`response.evaluate_eq_response_db`, §2.2), i to czyni problem liniowym
+  względem `g`, pozwalając `scipy.optimize.lsq_linear` bezpośrednio obsłużyć
+  ograniczenia.
+
+  Liniowość nie jest całkiem dokładna — kształt *zboczy* filtra szczytowego
+  zależy lekko od jego własnego wzmocnienia, więc `A` jest pochodną przy
+  jednostkowym wzmocnieniu, a nie bazą niezależną od wzmocnienia — dlatego
+  rozwiązanie iteruje w stylu Gaussa-Newtona względem prawdziwej odpowiedzi
+  kaskady. Zbiega do 4. iteracji, a zbieżna odpowiedź jest lepsza niż
+  dokładne rozwiązanie bez ograniczeń jednorazowego układu liniowego
+  (0,564 wobec 0,612 dB RMS na prawdziwym pomiarze), co pokazuje, że
+  doprecyzowanie koryguje prawdziwą nieliniowość, a nie poleruje błędy
+  zaokrągleń.
+
+  **Konsekwencja warta przyswojenia: wzmocnień pasm nie da się już
+  interpretować pojedynczo.** Wzmocnienie −1 dB w paśmie, którego zmierzona
+  odpowiedź jest płaska, to nie błąd; to udział tego pasma w krzywej, która
+  ma sens tylko jako całość. Oceniaj solver po *dostarczonej* odpowiedzi,
+  nigdy przez porównanie jednego wzmocnienia z jedną zmierzoną wartością.
+
+  `solver="pointwise"` nadal wybiera dawne odwracanie pasmo po paśmie.
+  Istnieje po to, żeby defekt dał się odtworzyć w testach, a nie jako
+  wspierany tryb.
+
+  Obliczanie automatycznego preampu (`response.cascade_peak_db`) już
+  wcześniej uwzględniało kaskadę; to wyrównało z nim solver wzmocnień.
+
+  *(Uwaga historyczna: krok odniesienia miał kiedyś błąd znaku — `-=` zamiast
+  `+=` — który sprawiał, że korekcja każdego pasma na prawdziwych pomiarach
+  dochodziła do limitu obcinania. Naprawione; zob. historię git i sekcję
+  „Testy” niżej, jak to wychwycono.)*
+
+  [issue #3]: https://github.com/tarka1939/Equalizer/issues/3
+
+- **`parametric.py`**: alternatywa dla stałej siatki — solver wybiera
+  **częstotliwość środkową i Q** każdego filtra, a nie tylko wzmocnienie
+  (`eq-curvegen eqapo --mode parametric`, **domyślnie od 2026-11-28** —
+  „dopasowany auto-EQ”; `--mode graphic` wybiera stałą siatkę, a `measure`,
+  które zapisuje 10-pasmowy preset JSON, jest zawsze graficzne). `flatten.py`
+  odpowiada na pytanie „jakie wzmocnienia, przy tych dziesięciu pasmach i tym
+  Q?”; ten moduł — „jakie filtry?”.
+
+  Istnieje, bo pomieszczenia nie umieszczają swoich defektów w środkach pasm
+  ISO, i bo dwa typowe kształty defektów ciągną w przeciwne strony. **Wąski
+  mod pomieszczenia** — dominujący problem niskich częstotliwości — wymaga
+  filtra o wysokim Q umieszczonego dokładnie na nim; pasmo Q=1 szerokie na
+  oktawę wyżłabia szeroką dziurę wokół modu, ledwie go wgniatając.
+  **Szerokie nachylenie** to odwrotność: stałe pasma Q=1 zużywają na nie
+  kilka filtrów i zostawiają falowanie. Zmierzone na syntetycznych
+  pomieszczeniach, których odpowiedź jest znana w postaci zamkniętej:
+
+  | Syntetyczne pomieszczenie | stała siatka 10-pasmowa | parametryczny |
+  |---|---|---|
+  | +10 dB przy 90 Hz, Q 6 | 6,70 dB najgorsze | **0,56 dB** (1 filtr) |
+  | cztery defekty, Q 0,8–5 | 4,25 dB | **0,47 dB** (4 filtry) |
+  | pomieszczenie fazy 2 (§ wyżej) | 1,09 dB | **0,01 dB** (2 filtry) |
+  | nachylenie −6 dB/dekadę | 5,12 dB | **1,90 dB** (8 filtrów) |
+
+  Nachylenie to uczciwy słaby przypadek: chce *półki*, a filtry szczytowe
+  ograniczone do Q ≥ 0,5 mogą ją tylko przybliżyć.
+
+  Metoda to zachłanne rozsiewanie (umieść filtr na największym pozostałym
+  odchyleniu, z Q zainicjowanym z szerokości tego odchylenia w połowie
+  wysokości), po którym następuje wspólne doprecyzowanie wszystkich
+  (Fc, Q, gain) naraz, potem pętla scalania i ponownego doprecyzowania, potem
+  przycinanie. Trzy szczegóły są nośne i są szczegółowo wyjaśnione w
+  docstringu modułu: Fc jest optymalizowane w **log10** (inaczej zakresy
+  parametrów różnią się o trzy dekady, a rozwiązanie się wlecze); reszta jest
+  **wycentrowana**, bo stałe przesunięcie w dB to głośność, a nie kształt, i
+  pozwolenie solverowi go gonić marnuje filtry; a liczbą filtrów steruje
+  **wczesne zatrzymanie**, a nie kara za wzmocnienie — kara L2 nagradza
+  dzielenie jednego filtra na kilka, czyli dokładnie tę degenerację, której
+  miała zapobiegać.
+
+  **Gdzie krzywa parametryczna może faktycznie trafić: tylko do Equalizer
+  APO.** To zostało sprawdzone, a nie założone. `eqapo_export` i `response`
+  już obsługują dowolną liczbę filtrów i Q na filtr, ale
+  `shared/preset_schema.json` przypina `bands` do dokładnie 10 wpisów,
+  `DSP::Equalizer10Band` ma `BandCount = 10` z *jednym wspólnym* Q, a
+  polecenie IPC `set_bands` niesie tylko wzmocnienia — bez środków, bez Q.
+  Dlatego `measure` (preset JSON) pozostaje tylko graficzne, a poszerzenie
+  DSP, schematu i protokołu to osobna praca. Zob. issue #4.
+
+- **`channels.py`**: tożsamość kanałów i kontener krzywych wielokanałowych.
+  Korekcja pomieszczenia jest osobna dla każdego głośnika — lewy głośnik w
+  rogu i prawy obok drzwi nie mają wspólnej odpowiedzi, a jedna krzywa nie
+  koryguje żadnego z nich. `ChannelCurve` trzyma filtry jednego głośnika;
+  `MultiChannelCurve` trzyma ich zestaw.
+
+  Nazewnictwo kanałów odpowiada udokumentowanemu poleceniu `Channel:` z
+  Equalizer APO (skróty `L R C LFE RL RR RC SL SR`, numery od 1 albo `all`),
+  sprawdzonemu z oficjalną dokumentacją konfiguracji. Uwaga: to `LFE`, nie
+  `SUB`.
+
+  Dwie decyzje są tu łatwe do pomylenia:
+
+  **Preamp jest wspólny dla kanałów, a nie osobny dla każdego.** Krzywa
+  każdego kanału ma własne wymaganie zapasu, a preamp na kanał pasowałby
+  ciaśniej — ale zmieniłby też poziom jednego głośnika względem drugiego, co
+  przesuwa obraz stereo. Korekcja osobna dla kanałów ma poprawiać *odpowiedź*
+  każdego głośnika, a nie równoważyć parę, więc stosowany preamp to
+  najbardziej ujemny, jakiego potrzebuje którykolwiek kanał.
+
+  **Niezrównoważenie poziomów między kanałami to wzmocnienie i domyślnie jest
+  wyłączone.** Jeśli lewy głośnik mierzy ogólnie o 2 dB ciszej, *nie* jest to
+  korygowane, chyba że podano `--match-channels`. Przy jednym mikrofonie
+  zmierzone niezrównoważenie równie dobrze może wynikać z położenia
+  mikrofonu, co z głośników, a jego korekcja przesunęłaby obraz na stałe. Gdy
+  jest zażądana, `level_offsets_db` ścina głośniejsze kanały do najcichszego
+  (nigdy nie podbija, więc dopasowanie nie może wprowadzić przesterowania), a
+  przycięcie jest emitowane jako linia `Preamp` *wewnątrz* bloku tego kanału.
+
+  Przycięcie musi być wzmocnieniem, a nie filtrem, a oczywista alternatywa
+  nie działa: odniesienie krzywej docelowej każdego kanału do wspólnego
+  poziomu nie może wyrazić niezrównoważenia, bo `flatten._target_curve` jest
+  niezmiennicze względem stałego przesunięcia wejścia, a
+  `parametric.solve_parametric_filters` celowo rzutuje każdą stałą poza swoją
+  resztę. Różnica poziomów między głośnikami jest dokładnie taką stałą.
+
+- **`export.py`**: czyta i zapisuje format presetu JSON zdefiniowany przez
+  [`shared/preset_schema.json`](../../shared/preset_schema.json) —
+  `write_preset` sam nie waliduje względem JSON Schema (brak wywołania
+  `jsonschema.validate`, mimo że zależność jest w `pyproject.toml`), tylko
+  ręcznie sprawdza, czy `len(gains_db) == len(band_hz)`.
+
+- **`eqapo_export.py`** — **offline'owa ścieżka walidacji w prawdziwym
+  świecie.** Zapisuje plik konfiguracji
+  [Equalizer APO](https://equalizerapo.com) (`Preamp: <dB>` + linie
+  `Filter <n>: ON PK Fc <Hz> Gain <dB> Q <q>`, format sprawdzony z
+  [oficjalną dokumentacją konfiguracji Equalizer APO](https://sourceforge.net/p/equalizerapo/wiki/Configuration%20reference/))
+  zamiast własnego formatu presetu JSON tego projektu. Typ filtra `PK` w
+  Equalizer APO ma ten sam kształt szczytowego biquada, który implementują
+  `DSP::Biquad`/`Equalizer10Band` (§2.1), więc to wierny zamiennik własnego
+  kształtu filtra projektu, a nie inne przybliżenie. Częstotliwości mają co
+  najwyżej dwa miejsca po przecinku: Equalizer APO czyta trzecie jako
+  separator tysięcy i mnoży przez 1000 (`_format_hz`; `LIVE_TEST_PLAN.md`
+  F20).
+
+  Powód, dla którego to istnieje jako *osobna* ścieżka eksportu, a nie
+  rozszerzenie `export.py`: własny kod hostujący audio tego projektu ma
+  obecnie prawdziwe luki, które czynią go nieprzydatnym do walidacji
+  matematyki generowania krzywych na faktycznym odtwarzaniu na Windows —
+  repozytoryjne APO nigdy faktycznie nie stosuje skonfigurowanej krzywej
+  (§7.1), a ścieżka IPC Windows demona/GUI to niezaimplementowana zaślepka po
+  obu stronach (§7.2), przy czym demon nawet nie buduje się na Windows
+  (§7.3). Equalizer APO to dojrzały, niezależnie zweryfikowany i szeroko
+  używany silnik, więc przepuszczenie przez niego wygenerowanej krzywej
+  oddziela pytanie „czy matematyka generowania krzywych jest poprawna” od
+  „czy własne APO/demon tego projektu działa” — a to dokładnie rozróżnienie
+  potrzebne, gdy próbuje się dziś zwalidować poprawność w prawdziwym
+  pomieszczeniu, na prawdziwym sprzęcie.
+
+  `render_eqapo_config()` to czysty budowniczy łańcucha (`gains_db`,
+  `band_hz`, `preamp_db`, `q` na wejściu → tekst konfiguracji na wyjściu);
+  `write_eqapo_config()` zapisuje go na dysk.
+  `render_multichannel_eqapo_config()` przyjmuje
+  `channels.MultiChannelCurve` i emituje blok `Channel:` dla każdego
+  głośnika.
+
+  Dwie własności kolejności w wyjściu wielokanałowym są nośne, bo
+  `Channel:` obejmuje **zarówno** `Filter`, jak i `Preamp`:
+
+  - Wspólny preamp jest emitowany **przed pierwszą linią `Channel:`**, więc
+    dotyczy każdego kanału. Zapisany wewnątrz bloku tłumiłby jeden głośnik,
+    a pozostałe zostawiał przesterowane.
+  - Plik **kończy się `Channel: all`**. Zwykle jest dołączany linią
+    `Include:`, a wybór kanału przez nią przechodzi, więc bez tego resetu
+    cokolwiek użytkownik napisałby dalej, po cichu dotyczyłoby tylko
+    ostatniego kanału tego pliku.
+
+  Obie są utrwalone przez `CurveGen/tests/test_eqapo_multichannel.py`, bo
+  każdy z tych błędów daje konfigurację, którą Equalizer APO ładuje bez
+  zastrzeżeń i stosuje niepoprawnie. Ten moduł tylko *zapisuje* format — nie
+  parsuje z powrotem plików konfiguracji Equalizer APO i nie ma żadnego
+  związku w czasie działania z własnym DSP projektu; jest generowany raz i w
+  całości konsumowany przez oddzielną, zewnętrzną aplikację Equalizer APO.
+
+- **`cli.py`**: `measure` uruchamia cały potok i zapisuje preset; **`eqapo`
+  uruchamia dokładnie ten sam potok pomiaru i korekcji** (oba polecenia
+  wywołują wspólną funkcję `_analyse()` — celowo, żeby `eqapo` nie mógł po
+  cichu zacząć testować innej ścieżki kodu niż ta, którą faktycznie
+  dostarcza `measure`) **ale zamiast tego zapisuje konfigurację Equalizer
+  APO**; `plot` robi potok plus wykres matplotlib (surowa vs. wygładzona
+  odpowiedź, wykres słupkowy wzmocnień pasm); `send` wczytuje preset z
+  powrotem i wysyła go do działającego demona przez to samo gniazdo Unix /
+  protokół JSON-line co GUI (`set_preamp`, potem `set_bands`), całkowicie
+  niezależnie od GUI; `visualize` buduje 4-etapowy raport walidacyjny opisany
+  w §6.1.
+
+### 6.1 Narzędzie wizualizacji (`curvegen/visualize.py`, `eq-curvegen visualize`)
+
+Istnieje, żeby odpowiedzieć wizualnie, od początku do końca, na jedno
+pytanie: czy wygenerowana krzywa korekcji faktycznie robi to, co mówi
+matematyka, gdy zostanie zastosowana w prawdziwym pomieszczeniu? Rysuje
+cztery panele, każdy na dwa sposoby:
+
+1. **Nagrane wejście** — pomiar „przed”, prosto z `loaders.load()` (§6.2),
+   wygładzony przez `measurement.smooth_octave`.
+2. **Wygenerowana krzywa** — ciągła odpowiedź EQ, którą faktycznie dają 10
+   kaskadowych pasm szczytowych, obliczona w każdym punkcie syntetycznej
+   siatki częstotliwości o logarytmicznym rozstawie (`synthetic_freq_grid`,
+   500 punktów, 20 Hz – min(20 kHz, ~Nyquist)) przez
+   `evaluate_eq_response_db`, bezpośredni port do Pythona dokładnego wzoru
+   RBJ z `DSP::Biquad::SetPeaking` (to samo wyprowadzenie `omega`/`alpha`/`A`
+   co w `DSP/Biquad.cpp`, zob. jego komentarze) — nie przybliżenie, więc ten
+   panel odzwierciedla tę samą matematykę, którą zastosowałby demon,
+   niezależnie od tego, czy demon albo APO faktycznie działa (§7.1–§7.3).
+   Pasma są kaskadowane przez **sumowanie dB**, zgodnie z łańcuchem
+   jedno-po-drugim w `Equalizer10Band::Process()` (wzmocnienia liniowe się
+   mnożą ⇒ wzmocnienia w dB się dodają). Pomarańczowe kropki to *własne*
+   żądane wzmocnienie każdego pasma przy *jego własnej* częstotliwości
+   środkowej — dokładne z konstrukcji dla izolowanego filtra szczytowego
+   RBJ — ale w ogólności **nie** są równe wartości całkowitej krzywej kaskady
+   przy tej samej częstotliwości, bo zbocza sąsiednich pasm się nakładają i
+   dodają; wykres opisuje je jako „Requested band gains”, zamiast sugerować,
+   że leżą na niebieskiej krzywej.
+3. **Oczekiwane wyjście** — etap 1 (interpolowany w logarytmie
+   częstotliwości na siatkę etapu 2) plus etap 2 plus preamp, obliczone
+   matematycznie. To przewidywanie, a nie pomiar.
+4. **Nagrane wyjście** — drugi prawdziwy pomiar „po”, jeśli podano
+   `--recorded-output`. Opcjonalny: gdy go pominąć, ten panel rysuje
+   zastępnik i jest oznaczany `available=False` w obiekcie `Report`, zamiast
+   po cichu fałszować dane. Gdy jest obecny, krzywa etapu 3 jest na niego
+   nałożona (przerywana), żeby przewidywanie i rzeczywistość dało się
+   porównać na oko.
+
+**FFT vs. CPB**, stosowane identycznie do każdego z czterech etapów, który
+ma dane: „FFT” to surowy wynik w rozdzielczości prążków, zwrócony przez
+loader/ewaluator; „CPB” (Constant Percentage Bandwidth, czyli wygładzanie
+ułamkowooktawowe) to te same dane przepuszczone przez istniejące
+`measurement.smooth_octave` z konfigurowalnym ułamkiem (`--cpb-fraction`,
+domyślnie 1/3 oktawy). Oba są nakładane na każdym panelu — CPB nie zastępuje
+FFT, to drugi, standardowy w praktyce widok tej samej krzywej, bo surowy
+przebieg FFT jest zwykle zbyt poszarpany, żeby porównać go na oko z gładką
+krzywą EQ.
+
+**Z czym to sprawdzono, a z czym nie**: `plot_report()` sprawdzono pod kątem
+poprawnego rysowania w tym (bezgłowym, bez ekranu) linuksowym sandboksie,
+używając backendu `Agg` matplotlib, na czysto syntetycznych plikach WAV (tło
+szumu różowego z wstrzykniętym szczytem rezonansowym i wąskim pikiem,
+„skorygowane” drugim syntetycznym WAV z tym szczytem stłumionym) — zob.
+`CurveGen/tests/test_visualize.py` i `test_cli_visualize.py`. **Nie**
+sprawdzono tego z prawdziwym pomiarem akustycznym ani z prawdziwym wyjściem
+Equalizer APO / eq-daemon; sama matematyka biquada to bezpośredni port linia
+po linii wzoru z `DSP/Biquad.cpp`, a nie reimplementacja z podręcznika, co
+jest najmocniejszą dostępną tu gwarancją poza tym testem sprzętowym od
+początku do końca.
+
+### 6.2 Rejestr loaderów pomiarów (`curvegen/loaders.py`)
+
+Mały rejestr wtyczek — `register_loader(name, fn, extensions=[...])` —
+dodany po to, żeby `visualize` (a docelowo `measure`/`plot`) mógł czytać
+pliki pomiarowe w formatach innych niż oparty na WAV format tego projektu,
+bez przebudowy architektury. `load(path, fmt=None, ...)` wybiera loader po
+jawnym `fmt`, w przeciwnym razie po rozszerzeniu pliku (`detect_format`), w
+przeciwnym razie wraca do `"wav"`. Jedynym obecnie zarejestrowanym loaderem
+jest `"wav"`, cienka otoczka wokół istniejących `measurement.load_wav` /
+`load_impulse_response`.
+
+**Celowo implementuje to tylko punkt rozszerzenia, a nie drugi format** —
+użytkownik ma pomiary w innym, obecnie nieokreślonym formacie, które
+zamierza zwizualizować później; zgadywanie tutaj układu kolumn, jednostek i
+nagłówków tego formatu groziłoby cichym błędnym odczytem prawdziwych danych.
+Dodanie go ma być małe: napisz funkcję zgodną z
+`loader(path, channel=0, ir=False) -> (freqs, magnitude_db, sample_rate)` i
+wywołaj `register_loader`. Pełny kontrakt, łącznie z tym, że `sample_rate`
+może być `None` dla formatów, które jej nie niosą, opisuje docstring modułu
+w `curvegen/loaders.py`.
+
+  Przykład: `eq-curvegen eqapo --input room.wav --output config.txt --harman`,
+  potem zainstaluj [Equalizer APO](https://equalizerapo.com) i albo wklej
+  zawartość `config.txt` do jego głównego `config.txt`, albo odwołaj się do
+  niego linią `Include: <path>`.
+
+---
+
+
+### 6.3 Warstwowy projekt EQ (`curvegen/layers.py`, `eq-curvegen autoeq` / `layers`)
+
+To, co stroi użytkownik, to nie jedna krzywa, lecz trzy warstwy, zsumowane
+(kaskadowe biquady dodają się w dB) i zapisane jako jedna konfiguracja
+Equalizer APO:
+
+| Warstwa | Filtry | Pochodzi z |
+|---|---|---|
+| `auto` | `PK`, dowolne Fc/Q/gain | `parametric.compute_parametric_correction` na pomiarze (`autoeq`); włączanie/wyłączanie każdego filtra |
+| `graphic` | `PK` w nominalnych środkach ISO 266, stałe Q dla szerokości pasma | 10 (1/1 okt., Q 1,414), 15 (2/3 okt., Q 2,145) albo 31 (1/3 okt., Q 4,318, domyślnie) suwaków, +/-12 dB; pasma 0 dB i pasma >= 0,45 fs nie są zapisywane |
+| `user` | `PK`, `LSC`, `HSC` (książka kucharska RBJ, z Q) | użytkownik |
+
+Preamp to `"auto"` — minus największe podbicie *sumy* w zakresie
+10 Hz–20 kHz, więc połączony łańcuch nie może przesterować — albo stała
+wartość. Półki są zapisywane jako `LSC Fc .. Gain .. Q ..`, w postaci z
+własnych konfiguracji Equalizer APO użytkownika; filtry `OFF` zostają w
+pliku, widocznie wyłączone.
+
+Projekt to plik JSON (schemat w docstringu `layers.py`; nieznane klucze
+przetrwają wczytanie i zapis, więc GUI trzyma tam swój stan). Może nieść
+pomiar, do którego go dopasowano, odniesiony do 1 kHz na 400-punktowej
+siatce logarytmicznej, więc „zmierzone” i „przewidywane = zmierzone + suma”
+da się narysować bez pliku WAV. `autoeq` na istniejącym projekcie zastępuje
+tylko `auto`; przełączanie zestawów pasm (`layers --bands N`) próbkuje
+ponownie *odpowiedź* warstwy graficznej w nowych środkach, więc ogólny
+kształt przetrwa 31 -> 10 -> 31.
+
+Każda konfiguracja, jaką zapisuje, musi się parsować przez
+`tools/loopback.parse_eqapo`, czyli model, względem którego oceniają L2 oraz
+przewidywanie/porównanie w GUI; na potrzeby tego poszerzono go o
+`LSC`/`HSC` i `OFF` (`EqFilter.type`, nadal 3-krotka dla starych
+wywołujących).
+
+Nie do zastosowania przez własny silnik projektu: `DSP::Equalizer10Band`,
+schemat presetu JSON i IPC `set_bands` to 10 pasm szczytowych przy jednym
+wspólnym Q. Ich poszerzenie to planowany kolejny krok po Equalizer APO.
+
+## 7. Znane problemy i rozbieżności
+
+Rzeczy warte poznania, zanim zaufa się twierdzeniu o tym, co ten system
+robi; znalezione przy pisaniu testów i tego dokumentu, a nie założone na
+podstawie raportu.
+
+### 7.1 APO dla Windows nigdy nie stosowało skonfigurowanej krzywej EQ (NAPRAWIONE)
+
+W `Equalizer/Equalizer.cpp`:
+
+```cpp
+HRESULT Equalizer::LockForProcess(...) {
+    ...
+    static DSP::Equalizer10Band s_eq;      // function-local static #1
+    s_eq.Prepare(sampleRate, channels);
+    s_eq.SetBandsPeaking(centers, gains, 1.0f);
+    s_eq.Reset();
+    return S_OK;
+}
+
+void Equalizer::APOProcess(...) {
+    ...
+    static DSP::Equalizer10Band s_eq;      // function-local static #2 — DIFFERENT OBJECT
+    s_eq.Process(out, out, frameCount, channels);
+    ...
+}
+```
+
+`static` wewnątrz funkcji określa *czas życia* zmiennej, a nie jej
+*tożsamość między funkcjami* — `s_eq` z `LockForProcess` i `s_eq` z
+`APOProcess` to dwie całkowicie oddzielne instancje `Equalizer10Band`, które
+przypadkiem mają tę samą nazwę. Ta, która dostaje faktyczną krzywą pasm
+(`LockForProcess`), nigdy więcej nie jest dotykana. Ta, która faktycznie
+przetwarza audio (`APOProcess`), nigdy nie dostaje `Prepare()`, więc zgodnie z
+udokumentowanym w §2.2 zachowaniem nieprzygotowanej instancji
+(`m_channels == 0`) jej wywołanie `Process()` to cicha kopia-przepust — żadne
+filtrowanie się nie odbywa. Jedyny słyszalny efekt `APOProcess` to mnożenie
+przez preamp i zabezpieczające obcinanie `[-1,1]`.
+
+Znalezione przez uważne czytanie kodu przy pisaniu
+`Equalizer10Band_UnpreparedActsAsPassthrough` (w
+`DSP/tests/test_biquad.cpp`) — ten test istnieje właśnie po to, żeby
+utrwalić, *dlaczego* to zachowanie przepustu dla nieprzygotowanej instancji
+ma znaczenie, a nie tylko to, że jest lekko wygodnym zachowaniem domyślnym.
+Nie dało się tego sprawdzić na prawdziwym sprzęcie audio Windows w tym
+środowisku (brak tu Windows/COM/WASAPI), więc traktuj to jako mocne,
+konkretne, sprawdzalne w tekście ustalenie, a nie potwierdzoną obserwację z
+terenu — ale kod czyta się jednoznacznie. Jeśli prawdziwe odsłuchy
+kiedykolwiek sugerowały, że „krzywa EQ z APO chyba nic nie robi”, to niemal
+na pewno dlatego.
+
+**Praktyczne obejście:** dopóki to nie jest naprawione, `eq-curvegen eqapo`
+(§6) pozwala nadal walidować algorytm generowania krzywych na prawdziwym
+sprzęcie Windows, przepuszczając wygenerowaną krzywą przez Equalizer APO
+zamiast przez własne (obecnie niedziałające) APO projektu.
+
+**Naprawione.** EQ to teraz jedno pole, `Equalizer::m_eq`, które
+`LockForProcess()` przygotowuje i konfiguruje, a przez które `APOProcess()`
+przepuszcza audio. Statyczna zmienna lokalna funkcji była też stanem
+współdzielonym w całym procesie przez wszystkie instancje `Equalizer`; to
+dziś problem uśpiony, a nie aktywny, bo `GetRegistrationProperties()`
+zgłasza `u32MaxInstances = 1`, ale pole składowe to i tak właściwy kształt.
+
+Jedno ograniczenie, które to wprowadza, opisane przy deklaracji pola:
+`m_eq.Prepare()` zmienia rozmiar wektora stanu każdego kanału w każdym
+`Biquad`, więc realokuje bufory, które czyta `APOProcess()`. Jest to
+bezpieczne tylko dlatego, że kontrakt APO ogranicza `APOProcess()` do okresu
+między `LockForProcess()` a `UnlockForProcess()` — ten sam kontrakt, który już
+pozwala `m_channels` / `m_maxFrameCount` / `m_formatLocked` przechodzić przez
+te wywołania bez synchronizacji. To ograniczenie nie istniało, dopóki dwie
+zmienne statyczne były oddzielnymi obiektami, więc dodana tu ścieżka
+rekonfiguracji w locie wymagałaby najpierw odgrodzenia callbacku RT (zob.
+§4.1 i `BeginReconfigure`/`EndReconfigure` w `daemon/pipewire_backend.cpp`).
+
+Sprawdzone na prawdziwym kodzie, a nie przez czytanie:
+`ApoProcess_AppliesTheCurveConfiguredByLockForProcess`
+(`Equalizer/tests/test_com_exports.cpp`) przechodzi prawdziwą ścieżką —
+minimalna zaślepka `IAudioMediaType`, `LockForProcess()` z formatem 48 kHz
+float32, potem `APOProcess()` — i sprawdza, że domyślna krzywa
+`BandEqualizer` jest słyszalna: ton 62 Hz leży na paśmie +3 dB i musi wyjść
+głośniejszy, niż wszedł, a ton 1 kHz leży na paśmie 0 dB i musi wyjść mniej
+więcej z jednostkowym wzmocnieniem. Na kodzie sprzed poprawki wszystkie
+cztery jego asercje zawodzą. Uwaga: test potrafi odróżnić „krzywa
+zastosowana” od „przepust” tylko dlatego, że domyślna krzywa nie jest płaska
+(„uśmiech” +5/+3/+2 dB); jeśli ta domyślna krzywa kiedyś zostanie
+spłaszczona, test przestanie rozróżniać i będzie potrzebował jawnej krzywej.
+
+### 7.2 IPC na Windows to zaślepka po obu stronach
+
+`daemon/ipc_server.cpp::Start()` odmawia startu na `_WIN32`
+(`"[IPC] Windows named pipe not yet implemented."`), a
+`GUI/Services/IpcClient.cs::ConnectAsync()` na Windows od razu zwraca `false`
+(`// TODO: implement Named Pipe client`). Żadna strona protokołu jeszcze nie
+istnieje dla Windows, więc GUI nie może obecnie niczym sterować na Windows —
+ani demonem (który teraz się tam buduje i uruchamia, ale nie ma backendu
+audio ani IPC; zob. §7.3), ani DLL APO (która nie ma żadnego IPC, zob. §3).
+
+### 7.3 `eq-daemon` nie ma backendu audio poza Linuksem (awarie buildu NAPRAWIONE)
+
+Ta sekcja mówiła kiedyś, że demon w ogóle nie buduje się na Windows ani
+macOS, bo gałęzie `PLATFORM_WINDOWS` i `PLATFORM_MAC` w
+`daemon/CMakeLists.txt` wymieniały jako źródła `wasapi_backend.cpp` /
+`coreaudio_backend.cpp`, a żaden z tych plików nigdy nie istniał — CMake
+zawodził na etapie generowania. **To jest naprawione** (mechanikę opisuje
+§4.3, łącznie z tym, dlaczego samo wymienienie nagłówka w `DAEMON_SOURCES`
+nie wystarczało i `main.cpp` musi bezpośrednio dołączać `wasapi_backend.h`):
+
+| Platforma | Konfiguracja | Build/linkowanie | Uruchomienie |
+|---|---|---|---|
+| Linux | ✅ (wymaga `libpipewire-0.3-dev`) | ✅ (Ubuntu 24.04, GCC 13, PipeWire 1.0.5) | ✅ w działającym grafie PipeWire — `LIVE_TEST_PLAN.md` L5 |
+| Windows | ✅ | ✅ | startuje, potem kończy się kodem 1 na zaślepce IPC |
+| macOS / inne | ✅ — cel pominięty z komunikatem | n/d | n/d |
+
+**Nie zmieniło się to, co ma znaczenie dla audio.** Binarka Windows linkuje
+zaślepkę `WasapiBackend` z samego nagłówka, której `Open()` loguje i zwraca
+`false`; nie ma kodu przechwytywania ani odtwarzania WASAPI. A ponieważ
+serwer IPC na Windows sam jest niezaimplementowany (§7.2), `eq-daemon` na
+Windows startuje, nie udaje mu się uruchomić serwera IPC i kończy się kodem
+1 — to cel, który się kompiluje, a nie demon, który działa. macOS nie ma
+żadnego źródła backendu, więc jego cel jest pomijany, a nie budowany.
+
+Wniosek jest więc ten sam, choć zmienił się sposób porażki: **`eq-daemon` w
+praktyce działa tylko na Linuksie z PipeWire.** Inne jest to, że build CMake
+całego repozytorium na Windows teraz się udaje, i to w ogóle pozwala uruchomić
+tam testy jednostkowe DSP i demona.
+
+Sprawdzone przez wykonanie, a nie przez czytanie: `TEST_RESULTS.md`,
+przebieg 1, faza 1.1 (7/7 ctest) i faza 1.6 (test dymny demona, kod 1 na
+zaślepce IPC) na Windows 11 / MSVC 14.51.
+
+### 7.4 Ograniczenie częstotliwości odniesienia w `flatten.py`
+
+Opisane wyżej w §6 — nie powtarzam tego tutaj, tylko odsyłam, żeby nikt
+przeglądający „Znane problemy” jako listę tego nie przeoczył. Uwaga: to
+ograniczenie *częstotliwości odniesienia*, nieodłączne i nadal obecne. Osobny
+defekt nakładania się kaskady, który kiedyś istniał obok niego (wzmocnienia
+pasm rozwiązywane niezależnie od siebie), jest naprawiony — zob. „Solver
+wzmocnień” w §6.
+
+### 7.5 Dwa niezależne (de)serializatory presetów
+
+`GUI/Models/EqPreset.cs` (`System.Text.Json`) i
+`CurveGen/curvegen/export.py` (Pythonowy `json`) oba czytają i zapisują
+pliki, które mają być zgodne z `shared/preset_schema.json`, ale żaden
+faktycznie nie waliduje względem tego schematu i nie ma wspólnego testu
+sprawdzającego, że oba serializatory pozostają zgodne. Zmiana schematu w
+jednym miejscu nie ma gwarancji, że zostanie wychwycona w drugim.
+
+### 7.6 `Equalizer::m_gain` miało domyślnie `0.0f`, a nie `80%`, jak twierdził komentarz (NAPRAWIONE)
+
+`Equalizer.h` miał kiedyś:
+
+```cpp
+float m_gain = 0.0f; // 80% volume
+```
+
+Komentarz mówił `80%` (czyli `0.8f`), ale pole było inicjalizowane na
+`0.0f`, a żadna ścieżka kodu w tym repozytorium nigdy go nie ustawiała. W
+połączeniu z §7.1 (etap EQ, który faktycznie uruchamiał `APOProcess`, był
+nieskonfigurowanym przepustem) dostarczane APO mnożyło każdą próbkę przez
+zero i wyprowadzało ciszę.
+
+**Naprawione: wartość domyślna to teraz `1.0f`.** Jedność, a nie `0.8f`.
+`0.8f` zgadzałoby się ze starym komentarzem, ale oznaczałoby, że APO po cichu
+tłumi o ~1,9 dB, bez możliwości zobaczenia czy zmiany tego przez
+użytkownika; każda zmiana poziomu należy do krzywej pasm albo do jawnego
+preampu. `ApoProcess_AppliesTheCurveConfiguredByLockForProcess` (§7.1)
+utrwala słyszalny wynik.
+
+`ProcessBlock_ZeroGainProducesSilence` (`Equalizer/tests/test_apo_dsp.cpp`)
+nadal istnieje i nadal przechodzi — przekazuje `0.0f` do
+`ApoDsp::ProcessBlock()` jawnie, więc testuje matematykę wzmocnienia tej
+funkcji, a nie zmienioną już wartość domyślną.
+
+### 7.7 audiodg ładował APO, ale nigdy nie tworzył jego instancji: brak agregacji COM (NAPRAWIONE)
+
+Znalezione w VM `eq-win` (`LIVE_TEST_PLAN.md` F17). Gdy APO było już w
+prawdziwym katalogu (F15), a slot efektu strumienia urządzenia na nie
+wskazywał (F16), audiodg ładował `Equalizer.dll` — a wyjście pozostawało bit
+w bit nieprzetworzone (0,000 dB od bypassu, 6,14 dB brakujące do
+wkompilowanej krzywej). Z APO zarówno w slocie strumienia, jak i trybu, każdy
+strumień nie otwierał się z `0x80040110`.
+
+Build diagnostyczny (`EQUALIZER_ENABLE_FILE_LOG`; loguje każde
+`QueryInterface` i każde wywołanie APO) pokazał dlaczego: audiodg wywołuje
+`IClassFactory::CreateInstance` z niezerowym `pUnkOuter` i `IID_IUnknown`,
+czyli agreguje APO, a fabryka klas odpowiadała `CLASS_E_NOAGGREGATION`
+(`0x80040110`). `Equalizer` był WRL-owym `RuntimeClass`, którego nie da się
+agregować, a test jednostkowy utrwalał tę odmowę jako poprawną. Silnik
+wyrzucał wtedy APO z łańcucha albo, przy APO w dwóch slotach, odrzucał
+strumień.
+
+**Naprawione:** `Equalizer` sam implementuje `IUnknown`, z delegującą
+zewnętrzną twarzą i niedelegującym `InnerUnknown` (§3, „Model obiektowy
+COM”); fabryka przyjmuje agregację, gdy prosi się o `IID_IUnknown`, jak
+wymaga COM; klasa odpowiada też na `IAudioSystemEffects`, interfejs
+znacznikowy, który implementują APO efektów systemowych. Z tym ten sam build
+diagnostyczny loguje całą sekwencję silnika: zagregowane `CreateInstance`,
+`QueryInterface` dla czterech interfejsów APO (wszystkie `S_OK`),
+`Initialize` (56 bajtów), `IsInputFormatSupported` (44,1 kHz float,
+przyjęte), `LockForProcess`, `APOProcess`, `UnlockForProcess`. Przy okazji
+naprawiono dwa mniejsze błędy w `APOProcess()`: APO nie działa w miejscu
+(`APO_FLAG_NONE`), więc to ono ma ustawiać `u32BufferFlags` połączenia
+wyjściowego, a nigdy tego nie robiło; i czytało niezdefiniowaną zawartość
+wejścia `BUFFER_SILENT` jako próbki. Teraz dla takiego bloku przepuszcza
+przez EQ ciszę i oznacza wyjście jako `BUFFER_VALID`.
+
+Utrwalone przez `ClassFactory_CreateInstance_SupportsAggregation` i
+`ClassFactory_CreateInstance_AggregationMustAskForIUnknown`
+(`Equalizer/tests/test_com_exports.cpp`), które zastępują test utrwalający
+odmowę: sprawdzają delegowanie `AddRef`/`QueryInterface` do obiektu
+zewnętrznego, tożsamość COM, to, że wewnętrzny `IUnknown` posiada czas życia,
+oraz `DllCanUnloadNow()`.
+
+---
+
+## 8. System budowania
+
+| Składnik | Narzędzie | Punkt wejścia |
+|---|---|---|
+| Biblioteka DSP + `eq-daemon` + `WavEqTest` + wszystkie nowe pliki wykonywalne testów | CMake ≥ 3.20 | główny `CMakeLists.txt` → `daemon/CMakeLists.txt` |
+| DLL APO dla Windows | MSBuild / Visual Studio | `Equalizer.sln` |
+| GUI | .NET 8 SDK | `GUI/GUI.csproj` |
+| CurveGen | pip / setuptools | `CurveGen/pyproject.toml` |
+
+Strona CMake ma opcję `EQUALIZER_BUILD_TESTS` (domyślnie `ON`), która dodaje
+pliki wykonywalne testów (`dsp_tests`, `overlap_add_tests`,
+`eq_pipeline_tests`, `band_equalizer_tests`, `apo_dsp_tests`,
+`eq_state_tests`, `ipc_server_tests`, `wasapi_backend_tests`) obok
+istniejących:
+
+```bash
+cmake -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build -j$(nproc)
+ctest --test-dir build --output-on-failure
+```
+
+`dsp_tests` / `overlap_add_tests` / `eq_pipeline_tests` (rdzeń DSP),
+`band_equalizer_tests` / `apo_dsp_tests` (niezależne od Windows części
+`Equalizer/`) oraz `eq_state_tests` / `ipc_server_tests` /
+`wasapi_backend_tests` (protokół i stan demona, plus zaślepka backendu
+WASAPI) budują się niezależnie od tego, czy zainstalowano
+`libpipewire-0.3-dev` — celowo trzymano je z dala od zależności od PipeWire,
+żeby nadal budowały się i działały w minimalnych środowiskach (łącznie z tym,
+w którym napisano ten dokument, gdzie nie było w ogóle binarki `cmake`,
+pakietu deweloperskiego PipeWire ani prawa zapisu dla menedżera pakietów;
+każdy test w tym dokumencie sprawdzono bezpośrednimi wywołaniami
+`g++ -std=c++17 -Wall -Wextra`, odwzorowującymi dokładnie to, co deklarują
+powyższe cele CMake, a nie założono na podstawie lektury plików CMake).
+
+Dwa kolejne pliki wykonywalne testów są w `Equalizer/tests/` jako
+samodzielne projekty Visual Studio (`EqualizerRegistryUtilTests.vcxproj`,
+`EqualizerComExportsTests.vcxproj`, oba dodane do `Equalizer.sln`), a nie w
+buildzie CMake, bo potrzebują prawdziwych nagłówków COM/rejestru Win32, które
+nie istnieją poza Windows. Żadnego z nich nie dało się skompilować ani
+uruchomić w środowisku, które je napisało — zbuduj je i uruchom w Visual
+Studio, żeby potwierdzić, że przechodzą. Co każdy z nich pokrywa, opisuje §9.
+
+Statyczna biblioteka `dsp` kompiluje teraz też `kiss_fft.c`/`kiss_fftr.c` z
+`Equalizer/kissfft-131.2.0` (dołączone, BSD-3-Clause) — zob. §2.3. Naprawione
+przy tej samej okazji: `WavEqTest` (`Tools/WavEqTest.cpp`) używa
+`BandEqualizer` (`Equalizer/BandEqualizer.{h,cpp}`), ale ten plik źródłowy
+nigdy nie został faktycznie dodany do celu CMake `WavEqTest`, więc narzędzie
+nigdy nie mogło się zlinkować w buildzie innym niż Windows
+(`undefined reference to BandEqualizer::BandEqualizer()`) — wcześniej
+istniejąca luka, niezwiązana z podpięciem kissfft, znaleziona przy ponownej
+weryfikacji pełnego buildu po jego dodaniu. `BandEqualizer.cpp` jest teraz
+częścią celu `WavEqTest`.
+
+---
+
+## 9. Strategia testów: co jest pokryte, a co nie
+
+### Pokryte
+
+| Obszar | Plik(i) | Co sprawdza |
+|---|---|---|
+| Matematyka biquada | `DSP/tests/test_biquad.cpp` | Tożsamość jedności/przepustu 0 dB, dokładność wzmocnienia RBJ w częstotliwości środkowej (tolerancja liniowa ±0,1–0,15), izolacja stanu między kanałami, czyszczenie stanu sprzężenia przez `Reset()` |
+| Kaskada 10 pasm | `DSP/tests/test_biquad.cpp` | Przepust nieprzygotowanej instancji (przyczyna źródłowa z §7.1), przepust przy wszystkich wzmocnieniach zerowych, podbicie jednego pasma, równoważność w miejscu i poza miejscem |
+| Przekazywanie wzmocnień RT/nie-RT | `daemon/tests/test_eq_state.cpp` | Stan domyślny, semantyka flagi dirty, jednokrotne konsumowanie, brak synchronizacji `pending_gains`/`current_gains` (§4.1) |
+| Protokół IPC | `daemon/tests/test_ipc_server.cpp` | `set_bands` (poprawne i o złej długości), `set_preamp`, `set_enabled`, `get_state`, `load_preset` (dokumentuje zaślepkę), nieznane polecenie, pusta linia — wszystko przez prawdziwe gniazdo Unix |
+| Metody pomiaru (MLS, szum H1) | `CurveGen/tests/test_excitation.py` | MLS to +/-1 z deltą jako kołową autokorelacją, dokładna skala i opóźnienie na czystym opóźnieniu, odzyskanie znanego pomieszczenia-biquada do <0,5 dB, minimum 2 okresów; H1 z szumem różowym i białym odzyskuje pomieszczenie do <0,5 dB ze zniesioną barwą szumu, bezwzględne wzmocnienie, koherencja >0,99 na czysto i <0,5 zakopana w szumie; nachylenie różowego −3 dB/okt.; ziarna powtarzalne; sweep, MLS i szum zgodne w granicach 0,5 dB, 40 Hz–16 kHz |
+| Pomiar WAV/PSD/FFT | `CurveGen/tests/test_measurement.py` | Normalizacja PCM (int16/int32/uint8/float32/float64), dokładność częstotliwości szczytu dla ścieżek Welch-PSD i FFT-IR, wybór kanału mono/stereo łącznie z zawijaniem modulo, wygładzanie ułamkowooktawowe (bezpieczeństwo prążka DC, wygładzanie pików, wrażliwość na ułamek) |
+| Kanały i eksport wielokanałowy | `CurveGen/tests/test_channels.py`, `CurveGen/tests/test_eqapo_multichannel.py`, `CurveGen/tests/test_cli_channels.py` | Tabela układów względem udokumentowanych skrótów Equalizer APO (łącznie z `LFE` zamiast `SUB`, mono na `C`, numeryczny fallback), parsowanie specyfikacji kanałów (przecinek/spacja, `all`, numery od 1, kolejność, duplikaty i każda ścieżka odrzucenia), walidacja `ChannelCurve`/`MultiChannelCurve` i wspólny preamp najgorszego przypadku, matematyka przesunięć poziomu (tylko cięcia, nigdy podbicia). Testy eksportu utrwalają dwie własności kolejności — globalny preamp przed pierwszym `Channel:`, końcowe `Channel: all` — plus numerację filtrów w kanałach i przycięcie poziomu wewnątrz bloku. Testy CLI przepuszczają dwa *różne* syntetyczne pomieszczenia (mod 70 Hz po lewej, dołek 3 kHz po prawej) przez obie formy wejścia i oba tryby solvera, sprawdzając, że właściwy filtr ląduje na właściwym głośniku i że oba kanały nie dostają tej samej krzywej. |
+| Solver parametryczny (dowolne Fc/Q/gain) | `CurveGen/tests/test_parametric.py`, `CurveGen/tests/test_cli_parametric.py` | Przypadek akceptacyjny z issue #4 (+10 dB przy 90 Hz Q 6: sąsiedzi zaburzeni <1 dB, a stała siatka ma ten sam przypadek *oblać*), odzyskanie pomieszczenia z czterema defektami do <1 dB z filtrem o poprawnym znaku przy każdym defekcie, pokonanie stałej siatki w jej najlepszym przypadku i przy szerokim nachyleniu, zgodność z ograniczeniami wzmocnienia/Q/częstotliwości, budżet filtrów, kolejność, niedodatni preamp, zdegenerowane ścieżki zerowego budżetu i płaskiego pomieszczenia, Harman przechylający dostarczoną krzywą oraz scalanie pokrywających się filtrów. Testy CLI przechodzą przez prawdziwy argparse od początku do końca na odpowiedzi impulsowej w postaci zamkniętej i sprawdzają Fc/Q/gain każdego filtra w wyemitowanej konfiguracji Equalizer APO, plus to, że pominięcie `--mode` daje bajt w bajt to samo co `--mode parametric` (domyślne od 2026-11-28), a `--mode graphic` to dawne wyjście dziesięciopasmowe bez zmian. |
+| Warstwowy projekt EQ | `CurveGen/tests/test_layers.py` | Zestawy pasm ISO i ich wartości stałego Q, PK identyczny z `response.py`, półki RBJ (pełne wzmocnienie z jednej strony, połowa przy Fc), walidacja filtrów i projektów, przejście tam i z powrotem z zachowaniem nieznanych kluczy, suma warstw i automatyczny preamp, wyłączone warstwy/filtry, przełączenie zestawu pasm z zachowaniem kształtu, pomijanie pasm przy Nyquiście i 0 dB, tekst dla APO (bez Fc z trzema miejscami po przecinku, postać `LSC`, Preamp na początku, `OFF`), odczytanie go z powrotem przez `loopback.parse_eqapo` z półkami zgodnymi z modelem do 0,01 dB, `autoeq` dopasowujący znane pomieszczenie (przewidywane RMS < 0,3× zmierzonego), ponowne dopasowanie zachowujące warstwy użytkownika, `layers --bands` oraz płaskie pomieszczenie zapisujące płaską konfigurację z kodem wyjścia 0 |
+| Matematyka krzywej korekcji | `CurveGen/tests/test_flatten.py` | Płaskie wejście/zerowa korekcja, odwrócenie podbicia, samoznoszenie przy 1 kHz zmierzone na *dostarczonej* odpowiedzi (§6), obcinanie, znak automatycznego preampu, mieszanie z Harmanem, dowolna liczba pasm. Plus `TestCascadeSolver`: pomieszczenie w postaci zamkniętej (dwa filtry szczytowe w środkach pasm) skorygowane do <0,5 dB w najgorszym przypadku, stosunek reszt kaskadowej i punktowej, już płaskie pasmo nieuszkodzone przez dużą korekcję sąsiada, zgodność z ograniczeniami, zgodność z punktowym, gdy pasma są zbyt daleko, by się nakładać, zachowanie przy szerokopasmowym nachyleniu i ograniczenie rzadkich pasm. Kilka testów celowo sprawdza *błędne* odpowiedzi starego solvera, żeby defekt pozostał utrwalony. |
+| Serializacja presetów | `CurveGen/tests/test_export.py` | Przejście tam i z powrotem, błędy niezgodności schematu, tworzenie katalogów |
+| Rejestr loaderów pomiarów | `CurveGen/tests/test_loaders.py` | Autowykrywanie rozszerzenia (łącznie z wielkimi literami), jawne nadpisanie formatu, fallback `wav` dla nierozpoznanych rozszerzeń, kierowanie flagi `--ir`, komunikat błędu nieznanego formatu, semantyka rejestracji/nadpisania |
+| Raport wizualizacji (ewaluacja biquada + budowa 4 etapów + rysowanie) | `CurveGen/tests/test_visualize.py`, `CurveGen/tests/test_cli_visualize.py` | Dokładny przepust przy wzmocnieniu 0 dB, odpowiedź jednego pasma równa jego własnemu wzmocnieniu w jego własnej częstotliwości środkowej (niezależnie od Q), addytywność w dB kaskadowych pasm, granice/monotoniczność `synthetic_freq_grid`, `build_report` z etapem 4 i bez, arytmetyka oczekiwanego wyjścia wobec ręcznego przeliczenia, faktycznie narysowany PNG (z etapem 4 i bez) przez backend `Agg` matplotlib, CLI od początku do końca na syntetycznych WAV |
+| Splot blokowy FFT | `DSP/tests/test_overlap_add.cpp` | Walidacja parametrów, `fftSize` zawsze `{2,3,5}`-gładki, opóźnienie == `blockSize − 1` dokładnie, zgodność z bezpośrednim splotem w dziedzinie czasu (jedno wywołanie i dowolne niewyrównane do bloku rozmiary wywołań), niezależność kanałów, `Reset()` czyści przeniesiony ogon, podmiana filtra w locie wpływa tylko na jeszcze nieobliczone bloki |
+| Eksport konfiguracji Equalizer APO | `CurveGen/tests/test_eqapo_export.py`, `CurveGen/tests/test_cli_eqapo.py` | Format linii preampu/filtrów przechodzi tam i z powrotem przez parser regex, użyty typ filtra `PK`, numeracja filtrów od 1 po kolei, domyślna i własna lista pasm, Q skalarne i na pasmo, walidacja parametrów, podpolecenie CLI `eqapo` od początku do końca na syntetycznym WAV oraz zgodność `eqapo` i `measure` co do wzmocnień/preampu (wspólny potok `_analyse()`) |
+| Połączony potok FIR+IIR | `DSP/tests/test_eq_pipeline.cpp` | Kierowanie tylko-IIR/tylko-FIR/oba/żadne zgodne z tabelą priorytetów (§2.4) bajt w bajt względem samodzielnych instancji wzorcowych `Equalizer10Band`/`OverlapAdd`, przepust nieprzygotowanej instancji, wszystkie wzmocnienia zerowe zostawiają IIR nieaktywne, odrzucenie zbyt długich współczynników, `Reset()` zachowuje flagi aktywności, `Prepare()` resetuje FIR, ale zachowuje IIR (łącznie z subtelnością nieaktualnych współczynników po zmianie częstotliwości) |
+| DSP bloku w APO (wzmocnienie/EQ/obcinanie) | `Equalizer/tests/test_apo_dsp.cpp` | Brak działania przy zerze ramek, przepust przy jednostkowym wzmocnieniu, wzmocnienie stosowane przed obcinaniem, zerowe wzmocnienie daje ciszę (§7.6), obcinanie dodatniego i ujemnego przekroczenia zakresu, równoważność w miejscu i poza miejscem, liczenie ramek przy wielu kanałach. Na każdej platformie (buduje się i działa bez Windows) — to `ApoDsp::ProcessBlock()`, wydzielone z `Equalizer::APOProcess()` właśnie po to, żeby to umożliwić. |
+| Domyślna krzywa `BandEqualizer` | `Equalizer/tests/test_band_equalizer.cpp` | Domyślna liczba/środki/kolejność 10 pasm, przejście tam i z powrotem get/set wzmocnienia, indeks spoza zakresu nic nie robi (a nie wysypuje się), zmiana pasma nie przecieka do częstotliwości środkowej sąsiednich pasm. Na każdej platformie. |
+| Backend WASAPI demona (zaślepka) | `daemon/tests/test_wasapi_backend.cpp` | `Open()` obecnie zwraca `false`, `Name()` przedstawia się jako zaślepka, `Close()`/destruktor są bezpieczne z wcześniejszym `Open()` i bez niego, fabryka `CreateAudioBackend()` zwraca działający `WasapiBackend`. Na każdej platformie *tylko dlatego, że backend jest nadal zaślepką* (§7.3) — musi trafić za `if(PLATFORM_WINDOWS)`, gdy dostanie prawdziwe wywołania WASAPI; zob. komentarz na początku pliku testu. |
+| Pomocnicze funkcje rejestru stojące za rejestracją APO | `Equalizer/tests/test_registry_util.cpp` (tylko Windows, `EqualizerRegistryUtilTests.vcxproj`) | Format `GuidToString`, przejście tam i z powrotem wartości string/DWORD, idempotentne usuwanie drzewa, przejście tam i z powrotem rejestracji/wyrejestrowania wpisu katalogu APO ze wszystkimi dwunastoma wartościami wpisu (łącznie z `APOInterface<i>`) — wszystkie zapisy na kluczu roboczym w `HKEY_CURRENT_USER`, nigdy na prawdziwych ścieżkach `HKEY_LOCAL_MACHINE`. Jedna kontrola tylko do odczytu na prawdziwym HKLM: czy `RegistryUtil::kApoCatalogKey` to miejsce, w którym maszyna uruchamiająca test wymienia swoje APO. Przez długi czas nie było (`LIVE_TEST_PLAN.md` F15), a testy na kluczu roboczym nie mogły tego zobaczyć, bo przyjmują lokalizację jako argument. |
+| Punkty wejścia COM + bezpośrednie wywołania `APOProcess()` | `Equalizer/tests/test_com_exports.cpp` (tylko Windows, `EqualizerComExportsTests.vcxproj`) | Dopasowanie CLSID w `DllGetClassObject`, `IClassFactory::CreateInstance` (agregacja COM tak, jak robi to audiodg, §7.7; daje działający `IAudioProcessingObjectRT`), `DllCanUnloadNow` śledzi liczenie referencji `LockServer` oraz `APOProcess()` wywoływane bezpośrednio z prawdziwymi strukturami `APO_CONNECTION_PROPERTY` (zachowanie wzmocnienia i obcinania łącznie z przypadkiem ciszy z §7.6, brak działania przy zerze połączeń wejściowych, brak działania przy zerze ramek). Celowo pomija same `DllRegisterServer`/`DllUnregisterServer` (prawdziwe zapisy do `HKLM`, wymagają administratora — zob. `LOCAL_TEST_GUIDE.md`). Nie uruchomione w środowisku, które je napisało; potrzebuje Visual Studio do potwierdzenia. |
+
+Uruchomienie wszystkiego:
+
+```bash
+# C++ (z katalogu skonfigurowanego buildu CMake)
+ctest --output-on-failure
+# — albo, bez CMake, skompiluj i zlinkuj każdy plik .cpp testu bezpośrednio
+#   ze źródłami, których potrzebuje (dokładne wywołanie g++ użyte do
+#   sprawdzenia go w tym środowisku podaje komentarz na początku każdego pliku)
+
+# Python
+cd CurveGen && pip install -e ".[dev]" && pytest tests/ -v
+```
+
+### Niepokryte (i dlaczego)
+
+- **`Equalizer::LockForProcess()`** — zbudowanie sztucznego
+  `IAudioMediaType`/`WAVEFORMATEX`, żeby sprawdzić negocjację formatu,
+  wymagałoby znacznie większej powierzchni atrap COM niż podejście z
+  bezpośrednim wywołaniem użyte dla `APOProcess()` (`test_com_exports.cpp`
+  wywołuje `APOProcess()` bezpośrednio, całkowicie omijając
+  `LockForProcess()` — `m_channels` po prostu wraca do domyślnej gałęzi 2).
+  Oznacza to, że faktyczna sekwencja wywołań `Prepare()`/`SetBandsPeaking()`
+  w `LockForProcess()` i ścieżka prawdziwego `WAVEFORMATEX` są nadal
+  nieprzetestowane. Rozsądny kolejny krok, jeśli to ma znaczenie: minimalna
+  zaślepka `IAudioMediaType` zwracająca stały `WAVEFORMATEX`.
+- **`DllRegisterServer` / `DllUnregisterServer`** (`ComExports.cpp`) —
+  przechodzą do prawdziwych zapisów w `HKEY_LOCAL_MACHINE` i wymagają praw
+  administratora; logika rejestru, od której zależą (`RegistryUtil.cpp`),
+  jest zamiast tego testowana jednostkowo na kluczu roboczym w
+  `HKEY_CURRENT_USER` (`test_registry_util.cpp`), ale same te dwa punkty
+  wejścia są nadal sprawdzane tylko ręcznie przez `regsvr32` według
+  `LOCAL_TEST_GUIDE.md`.
+- **`pipewire_backend.cpp`** — wymaga działającego grafu PipeWire (albo
+  przynajmniej `libpipewire-0.3-dev` do kompilacji); nieprzetestowany tutaj z
+  tego samego powodu, z którego demona nie dało się zbudować od początku do
+  końca w tym środowisku.
+- **`coreaudio_backend.h`** — nie istnieje odpowiadający mu `.cpp` do
+  przetestowania, a w odróżnieniu od `wasapi_backend.h` nie ma też zaślepki
+  w samym nagłówku do sprawdzenia (§7.3).
+- **GUI** (`GUI/`) — w środowisku, w którym to napisano, nie było .NET SDK,
+  a nie istnieje żaden projekt testów GUI do rozszerzenia. Logika ViewModel
+  (dławienie, ograniczanie, przejście presetów tam i z powrotem) to rozsądny
+  kolejny cel, jeśli doda się projekt testów.
+- **Drugi format pliku pomiarowego** — `curvegen/loaders.py` ma
+  zaimplementowany tylko punkt rozszerzenia (§6.2); żaden drugi format nie
+  jest jeszcze zarejestrowany ani przetestowany, bo jego dokładny układ nie
+  był znany, gdy to pisano.
+- **Wyjście `visualize` wobec prawdziwego pomiaru akustycznego albo
+  prawdziwego audio z Equalizer APO / eq-daemon** — sprawdzone tylko na
+  syntetycznych WAV w tym sandboksie (§6.1); matematyka biquada to
+  bezpośredni port `DSP/Biquad.cpp`, co jest najbliższym dostępnym
+  zamiennikiem takiego testu sprzętowego od początku do końca.
+- **`Tools/WavEqTest.cpp`** — to CLI do ręcznej inspekcji, a nie coś z
+  asercjami zaliczone/niezaliczone; nadal przydatne jako szybka kontrola od
+  początku do końca (`WavEqTest in.wav out.wav`) i tak jest używane przy
+  ręcznych testach w stylu `LOCAL_TEST_GUIDE.md`, ale nie jest częścią
+  automatycznego zestawu. Jego wyjście FIR+IIR zostało jednak niezależnie
+  sprawdzone krzyżowo poza własnymi testami i narzędziami tego repozytorium —
+  względem napisanych od zera wzorcowych implementacji w NumPy/SciPy (splot
+  liniowy i samodzielna rekursja biquada RBJ w dziedzinie czasu)
+  uruchomionych na wyjściu WAV prawdziwej skompilowanej binarki; maks. błąd
+  ~1e-4, zgodny z precyzją float32.
+- **`DSP/OverlapAdd.{h,cpp}` zintegrowany z działającym łańcuchem
+  sygnałowym** — pokryty przez `DSP/tests/test_overlap_add.cpp` pod kątem
+  poprawności i bezpieczeństwa RT samego silnika oraz przez
+  `DSP/tests/test_eq_pipeline.cpp` pod kątem połączenia z `Equalizer10Band`
+  wewnątrz `EqPipeline` (§2.4). Nadal niepokryte: `EqPipeline` działający
+  wewnątrz faktycznego callbacku RT PipeWire (zob. punkt o
+  `pipewire_backend.cpp` wyżej), a do APO dla Windows ani backendów
+  WASAPI/CoreAudio w ogóle nie jest podpięty (§2.3, §4.3).
+- **Sam Equalizer APO** — wyjście `eq-curvegen eqapo` sprawdzono względem
+  formatu dokumentowanego przez Equalizer APO i względem ręcznie napisanego
+  parsera testowego, ale nie przepuszczono go przez faktyczną instalację
+  Equalizer APO w tym środowisku (brak tu Windows). Traktuj wygenerowaną
+  konfigurację jako poprawną formatowo i spójną z potokiem, a nie jako
+  potwierdzoną w działaniu z prawdziwą aplikacją, dopóki ktoś nie zrobi tej
+  kontroli na prawdziwym sprzęcie Windows.
+
+---
+
+*Ten dokument opisuje kod według stanu z commitu, w którym go dodano. Jeśli
+naprawisz §7.1–§7.3, zaktualizuj ten plik w tej samej zmianie — po to
+właśnie trzyma się go obok kodu, a nie w PDF-ie pracy dyplomowej.*

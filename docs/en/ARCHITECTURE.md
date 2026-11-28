@@ -303,7 +303,7 @@ Two things were wrong with that:
    callback.
 
 So the consumer is now a dedicated **control thread** owned by the audio
-backend (`PipeWireBackend::ControlLoop`, section 5.1). The RT callback reads
+backend (`PipeWireBackend::ControlLoop`, §4.3). The RT callback reads
 only the `enabled` and `preamp_db` atomics. With both ends of the handoff off
 the RT path, the pending arrays are guarded by an ordinary mutex, and the
 control thread blocks on `EqState::WaitForUpdate()` rather than polling.
