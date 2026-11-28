@@ -3,7 +3,8 @@
  *
  * Implements a PipeWire "filter" node that:
  *   1. Receives PCM audio from the graph (any application's output).
- *   2. Applies the FIR + 10-band biquad EQ chain (DSP::EqPipeline).
+ *   2. Applies the FIR + biquad EQ chain (DSP::EqPipeline): either the
+ *      10-band set_bands curve or a set_filters list of PK/LSC/HSC filters.
  *   3. Passes the processed audio back out to the hardware sink.
  *
  * See pipewire_backend.h for the three-thread split; the short version is
@@ -52,6 +53,11 @@ static constexpr uint32_t kFirMaxImpulseLength = EqState::kMaxFirTaps;
 // stage silently did nothing at all. One constant now drives both. The sample
 // rate comes from the graph clock in OnProcess(); see the note there.
 static constexpr uint32_t kFilterChannels = 2;
+
+// eq_state.h spells the set_filters limit out so it needs no DSP header;
+// it must be the engine's own.
+static_assert(kMaxFilters == DSP::FilterBank::kMaxFilters,
+              "eq::kMaxFilters must equal DSP::FilterBank::kMaxFilters");
 
 // Upper bound on frames per callback that the interleave buffer is sized for.
 // The buffer is allocated once (non-RT) at this size and the RT path clamps
@@ -156,6 +162,7 @@ static std::array<float, kBandCount> CentreFrequencies() {
 void PipeWireBackend::ControlLoop() {
     // Everything in this loop is non-RT: it may allocate, lock, and run FFTs.
     std::array<float, EqState::kMaxFirTaps> irBuf{};
+    std::array<Filter, kMaxFilters> filterBuf{};
 
     while (m_controlRunning.load()) {
         // 1. Format change (published by OnParamChanged). Handled here rather
@@ -172,11 +179,11 @@ void PipeWireBackend::ControlLoop() {
                 m_eq->interleaved.assign(
                     static_cast<size_t>(kMaxFramesPerCallback) * kFilterChannels, 0.0f);
 
-                // Prepare() keeps the biquads' coefficients, and those were
-                // designed for the *old* rate: run unchanged at 44.1 kHz, a
-                // 48 kHz design lands every band 8.8% low (up to ~0.9 dB of
-                // error on the test curve). Redesign at the new rate.
-                m_eq->eq.SetBandsPeaking(CentreFrequencies(), m_eq->gains, 1.0f);
+                // Prepare() redesigns the IIR curve (bands or filter list)
+                // for the new rate by itself: DSP::FilterBank keeps the
+                // specs. Before it did, the biquads kept the old rate's
+                // coefficients -- a 48 kHz design run at 44.1 kHz lands
+                // every band 8.8% low (F9) -- and this had to re-send them.
 
                 // Prepare() preserves the IIR curve but drops the FIR (see
                 // EqPipeline::Prepare's contract), so replay the taps. Done
@@ -205,13 +212,30 @@ void PipeWireBackend::ControlLoop() {
             }
         }
 
-        // 2. Band gains. SetBandsPeaking() publishes through Biquad's atomic
-        //    coefficient swap, so it is safe to run while OnProcess() is
-        //    mid-block -- no handshake needed, unlike Prepare() above.
+        // 2. The curve: 10 band gains (set_bands) or a filter list
+        //    (set_filters); EqState hands over whichever came last. Both
+        //    publish through FilterBank's atomic table swap, so they are
+        //    safe to run while OnProcess() is mid-block -- no handshake
+        //    needed, unlike Prepare() above.
         std::array<float, kBandCount> newGains{};
         if (m_state->ConsumePending(newGains)) {
             m_eq->eq.SetBandsPeaking(CentreFrequencies(), newGains, 1.0f);
             m_eq->gains = newGains;
+        }
+        uint32_t filterCount = 0;
+        if (m_state->ConsumePendingFilters(filterBuf, filterCount)) {
+            std::array<DSP::FilterSpec, kMaxFilters> specs{};
+            for (uint32_t i = 0; i < filterCount; ++i) {
+                specs[i].type    = static_cast<DSP::FilterType>(filterBuf[i].type);
+                specs[i].fc      = filterBuf[i].fc;
+                specs[i].q       = filterBuf[i].q;
+                specs[i].gainDb  = filterBuf[i].gain_db;
+                specs[i].enabled = filterBuf[i].enabled;
+            }
+            if (!m_eq->eq.SetFilters(specs.data(), filterCount)) {
+                std::cerr << "[PipeWire] Rejected filter list ("
+                          << filterCount << " filters)\n";
+            }
         }
 
         // 3. FIR impulse response. Same story: OverlapAdd publishes the new

@@ -112,6 +112,75 @@ void EqState_SecondSetGainsOverwritesFirstBeforeConsume() {
         CHECK(out[i] == 7.0f);  // only the latest write survives
 }
 
+// ── Filter list (set_filters) ───────────────────────────────────────────
+
+eq::Filter MakeFilter(eq::FilterKind t, float fc, float q, float g, bool on = true) {
+    eq::Filter f;
+    f.type = t; f.fc = fc; f.q = q; f.gain_db = g; f.enabled = on;
+    return f;
+}
+
+void EqState_SetFiltersStoresPendingOnce() {
+    eq::EqState state;
+    const eq::Filter list[] = {
+        MakeFilter(eq::FilterKind::LSC, 80, 0.7f, 4),
+        MakeFilter(eq::FilterKind::PK, 1000, 2, -3, false),
+    };
+    state.SetFilters(list, 2);
+    CHECK(state.pending_filters_dirty.load() == true);
+
+    std::array<eq::Filter, eq::kMaxFilters> out{};
+    uint32_t n = 99;
+    CHECK(state.ConsumePendingFilters(out, n) == true);
+    CHECK(n == 2u);
+    CHECK(out[0].type == eq::FilterKind::LSC);
+    CHECK(out[0].fc == 80.0f);
+    CHECK(out[1].enabled == false);
+    CHECK(out[1].gain_db == -3.0f);
+    CHECK(state.ConsumePendingFilters(out, n) == false);
+    // SetFilters must not touch the get_state mirrors -- the IPC layer does.
+    CHECK(state.current_filter_count == 0u);
+    CHECK(state.current_is_filters == false);
+}
+
+void EqState_LastOfBandsAndFiltersWins() {
+    // A curve is either 10 bands or a filter list; whichever was sent last
+    // is the one the control thread sees, and only that one.
+    eq::EqState state;
+    std::array<float, eq::kBandCount> gains{};
+    gains.fill(1.0f);
+    const eq::Filter f = MakeFilter(eq::FilterKind::HSC, 8000, 0.7f, -2);
+    std::array<eq::Filter, eq::kMaxFilters> outF{};
+    std::array<float, eq::kBandCount> outG{};
+    uint32_t n = 0;
+
+    state.SetGains(gains);
+    state.SetFilters(&f, 1);
+    CHECK(state.ConsumePending(outG) == false);
+    CHECK(state.ConsumePendingFilters(outF, n) == true);
+    CHECK(n == 1u);
+
+    state.SetFilters(&f, 1);
+    state.SetGains(gains);
+    CHECK(state.ConsumePendingFilters(outF, n) == false);
+    CHECK(state.ConsumePending(outG) == true);
+    CHECK(outG[0] == 1.0f);
+}
+
+void EqState_SetFiltersClampsAndAcceptsEmpty() {
+    eq::EqState state;
+    std::vector<eq::Filter> many(eq::kMaxFilters + 5, MakeFilter(eq::FilterKind::PK, 500, 1, 1));
+    state.SetFilters(many.data(), static_cast<uint32_t>(many.size()));
+    std::array<eq::Filter, eq::kMaxFilters> out{};
+    uint32_t n = 0;
+    CHECK(state.ConsumePendingFilters(out, n) == true);
+    CHECK(n == eq::kMaxFilters);
+
+    state.SetFilters(nullptr, 0);   // an empty list clears the curve
+    CHECK(state.ConsumePendingFilters(out, n) == true);
+    CHECK(n == 0u);
+}
+
 // ── FIR impulse response state ──────────────────────────────────────────
 
 void EqState_FirDefaultsAreSane() {
@@ -202,6 +271,9 @@ int main() {
     RUN_TEST(EqState_SetGainsMarksDirtyAndStoresPending);
     RUN_TEST(EqState_ConsumePendingReturnsTrueOnceThenFalse);
     RUN_TEST(EqState_SecondSetGainsOverwritesFirstBeforeConsume);
+    RUN_TEST(EqState_SetFiltersStoresPendingOnce);
+    RUN_TEST(EqState_LastOfBandsAndFiltersWins);
+    RUN_TEST(EqState_SetFiltersClampsAndAcceptsEmpty);
     RUN_TEST(EqState_FirDefaultsAreSane);
     RUN_TEST(EqState_SetImpulseResponseMarksDirtyAndStoresPending);
     RUN_TEST(EqState_ConsumePendingIrReturnsTrueOnceThenFalse);

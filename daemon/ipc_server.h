@@ -57,6 +57,13 @@ public:
     static constexpr float kMinPreampDb = -60.f;
     static constexpr float kMaxPreampDb =  20.f;
 
+    /// Accepted ranges for each set_filters filter. The gain limit matches
+    /// CurveGen's EQ project (curvegen/layers.py::validate_filter, +/-30 dB).
+    /// Q is capped too: the RBJ design is fine far beyond it, but nothing a
+    /// room or a listener needs is narrower than Q 100.
+    static constexpr float kMaxFilterGainDb = 30.f;
+    static constexpr float kMaxFilterQ      = 100.f;
+
 private:
     void AcceptLoop();
     void HandleClient(int fd);

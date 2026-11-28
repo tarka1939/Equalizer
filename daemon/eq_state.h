@@ -18,6 +18,24 @@ static constexpr float kDefaultGainDb[kBandCount] = {
     0.f, 0.f, 0.f, 0.f, 0.f, 0.f, 0.f, 0.f, 0.f, 0.f
 };
 
+/// Longest filter list `set_filters` takes. Equal to
+/// DSP::FilterBank::kMaxFilters (pipewire_backend.cpp static_asserts it);
+/// spelled out here so this header stays free of the DSP library, which the
+/// header-only eq_state/wasapi tests do not link.
+static constexpr uint32_t kMaxFilters = 128;
+
+/// Filter types, in DSP::FilterType's order: PK, LSC, HSC.
+enum class FilterKind : uint8_t { PK = 0, LSC = 1, HSC = 2 };
+
+/// One filter of a `set_filters` curve, as the IPC layer validated it.
+struct Filter {
+    FilterKind type    = FilterKind::PK;
+    float      fc      = 1000.f;   // Hz
+    float      q       = 1.f;
+    float      gain_db = 0.f;
+    bool       enabled = true;
+};
+
 /// Shared state between the IPC server and the audio backend.
 ///
 /// Threading model (changed -- read this before adding a caller):
@@ -56,6 +74,21 @@ struct EqState {
     std::atomic<float>            preamp_db{0.f};
     std::atomic<bool>             enabled{true};
 
+    // Filter list handed to the control thread (set_filters). A curve is
+    // either 10 bands (pending_gains) or a filter list (pending_filters):
+    // each Set*() clears the other's dirty flag under the same mutex, so
+    // whichever was sent last is the one the control thread applies.
+    std::array<Filter, kMaxFilters> pending_filters{};         // guarded by `mutex`
+    uint32_t                        pending_filter_count{0};   // guarded by `mutex`
+    std::atomic<bool>               pending_filters_dirty{false};
+
+    // For get_state (IPC thread only; ipc_server.cpp keeps them current).
+    // current_is_filters says which of current_gains / current_filters is
+    // the curve in use.
+    std::array<Filter, kMaxFilters> current_filters{};
+    uint32_t                        current_filter_count{0};
+    bool                            current_is_filters{false};
+
     // For IPC state queries. current_gains is IPC-thread-only; the format
     // fields are written by the audio backend's format-change callback and
     // read by get_state on the IPC thread, so they are atomic.
@@ -73,9 +106,41 @@ struct EqState {
         {
             std::lock_guard<std::mutex> lock(mutex);
             pending_gains = g;
+            pending_filters_dirty.store(false, std::memory_order_release);
+            pending_dirty.store(true, std::memory_order_release);
         }
-        pending_dirty.store(true, std::memory_order_release);
         NotifyUpdate();
+    }
+
+    /// Publish a filter list (set_filters). Called from the IPC handler
+    /// thread; `count` is clamped to kMaxFilters as a backstop -- the IPC
+    /// layer rejects longer lists itself.
+    void SetFilters(const Filter* filters, uint32_t count) {
+        const uint32_t n = count > kMaxFilters ? kMaxFilters : count;
+        {
+            std::lock_guard<std::mutex> lock(mutex);
+            if (n > 0 && filters != nullptr)
+                std::copy(filters, filters + n, pending_filters.begin());
+            pending_filter_count = (filters != nullptr) ? n : 0;
+            pending_dirty.store(false, std::memory_order_release);
+            pending_filters_dirty.store(true, std::memory_order_release);
+        }
+        NotifyUpdate();
+    }
+
+    /// Consume a pending filter list if dirty. Same once-then-false contract
+    /// as ConsumePending(). Called from the control thread (non-RT).
+    bool ConsumePendingFilters(std::array<Filter, kMaxFilters>& out, uint32_t& outCount) {
+        if (!pending_filters_dirty.load(std::memory_order_acquire))
+            return false;
+        std::lock_guard<std::mutex> lock(mutex);
+        // Re-check under the lock: a SetGains() may have superseded it.
+        if (!pending_filters_dirty.load(std::memory_order_acquire))
+            return false;
+        pending_filters_dirty.store(false, std::memory_order_release);
+        out = pending_filters;
+        outCount = pending_filter_count;
+        return true;
     }
 
     /// Consume pending gains if dirty. Returns true if gains were updated.
@@ -85,6 +150,9 @@ struct EqState {
             return false;
         {
             std::lock_guard<std::mutex> lock(mutex);
+            // Re-check under the lock: a SetFilters() may have superseded it.
+            if (!pending_dirty.load(std::memory_order_acquire))
+                return false;
             // Clear the flag while holding the lock, so a SetGains() that
             // lands between the copy and the clear is not swallowed: it
             // blocks on the mutex, then sets the flag again afterwards.
@@ -177,7 +245,7 @@ struct EqState {
     void WakeWaiters() { NotifyUpdate(); }
 
 private:
-    std::mutex              mutex;         // guards pending_gains / pending_ir(_length)
+    std::mutex              mutex;         // guards pending_gains / pending_filters / pending_ir(_length)
     std::mutex              notify_mutex;  // guards notify_seq / last_seen_seq
     std::condition_variable notify_cv;
     uint64_t                notify_seq{0};
