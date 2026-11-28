@@ -139,11 +139,14 @@ def test_parametric_places_a_narrow_filter_on_a_narrow_mode(tmp_path, monkeypatc
     assert strongest["q"] > 3.0, f"expected a narrow filter, got Q {strongest['q']}"
 
 
-def test_graphic_mode_is_the_default_and_unchanged(tmp_path, monkeypatch):
-    """Issue #4's third acceptance criterion: existing behaviour is the default.
+def test_parametric_is_the_default_and_graphic_is_unchanged(tmp_path, monkeypatch):
+    """Best-fit auto-EQ (parametric) is eqapo's default since 2026-11-28.
 
-    Ten filters, all on ISO centres, all at the shared Q -- byte-for-byte the
-    behaviour that existed before parametric mode was added.
+    Issue #4 originally required graphic to stay the default; the user asked
+    for best-fit auto-EQ as the default instead. What this still pins:
+    omitting --mode is byte-identical to --mode parametric, and --mode
+    graphic is the old behaviour unchanged -- ten filters on the ISO
+    centres at the shared Q.
     """
     ir = tmp_path / "room.wav"
     default_out = tmp_path / "default.txt"
@@ -152,12 +155,14 @@ def test_graphic_mode_is_the_default_and_unchanged(tmp_path, monkeypatch):
 
     assert _run_cli(["eqapo", "--input", str(ir), "--ir",
                      "--output", str(default_out)], monkeypatch) == 0
-    assert _run_cli(["eqapo", "--input", str(ir), "--ir", "--mode", "graphic",
+    assert _run_cli(["eqapo", "--input", str(ir), "--ir", "--mode", "parametric",
                      "--output", str(explicit_out)], monkeypatch) == 0
-
     assert default_out.read_text(encoding="utf-8") == explicit_out.read_text(encoding="utf-8")
 
-    _, filters = _parse(default_out.read_text(encoding="utf-8"))
+    graphic_out = tmp_path / "graphic.txt"
+    assert _run_cli(["eqapo", "--input", str(ir), "--ir", "--mode", "graphic",
+                     "--output", str(graphic_out)], monkeypatch) == 0
+    _, filters = _parse(graphic_out.read_text(encoding="utf-8"))
     assert len(filters) == 10
     assert [f["fc"] for f in filters] == [31, 62, 125, 250, 500, 1000, 2000, 4000, 8000, 16000]
     assert {f["q"] for f in filters} == {1.0}

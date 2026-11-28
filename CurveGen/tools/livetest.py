@@ -229,8 +229,10 @@ def correction_db(chan, freqs, sr):
     """What the config does to one channel: cascade + preamp, absolute dB."""
     if not chan["filters"]:
         return np.full(len(freqs), chan["preamp"], dtype=float)
-    fc, gain, q = zip(*chan["filters"])
-    return chan["preamp"] + evaluate_eq_response_db(freqs, fc, gain, list(q), sample_rate=sr)
+    # loopback.expected_db models shelves too (EqFilter.type), which a
+    # layered EQ project's user layer can contain.
+    import loopback        # imports no audio module until a device is used
+    return loopback.expected_db(chan, np.asarray(freqs, dtype=float), sr)
 
 
 def predicted(meas, chan):

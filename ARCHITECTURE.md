@@ -576,7 +576,9 @@ smooth_octave               optional Harman)       joint refine of
 
 - **`parametric.py`**: the alternative to the fixed grid — the solver
   chooses each filter's **centre frequency and Q** as well as its gain
-  (`eq-curvegen eqapo --mode parametric`). `flatten.py` answers "what gains,
+  (`eq-curvegen eqapo --mode parametric`, **the default since 2026-11-28** --
+  "best-fit auto-EQ"; `--mode graphic` selects the fixed grid, and `measure`,
+  which writes the 10-band JSON preset, is always graphic). `flatten.py` answers "what gains,
   given these ten bands at this Q?"; this answers "what filters?".
 
   It exists because rooms do not put their defects on ISO band centres, and
@@ -796,6 +798,40 @@ may be `None` for formats that don't carry one.
   an `Include: <path>` line.
 
 ---
+
+
+### 6.3 Layered EQ project (`curvegen/layers.py`, `eq-curvegen autoeq` / `layers`)
+
+What the user tunes is not one curve but three layers, summed (cascaded
+biquads add in dB) and written as one Equalizer APO config:
+
+| Layer | Filters | Comes from |
+|---|---|---|
+| `auto` | `PK`, free Fc/Q/gain | `parametric.compute_parametric_correction` on a measurement (`autoeq`); per-filter on/off |
+| `graphic` | `PK` at ISO 266 nominal centres, constant Q for the bandwidth | 10 (1/1-oct, Q 1.414), 15 (2/3-oct, Q 2.145) or 31 (1/3-oct, Q 4.318, default) sliders, +/-12 dB; 0 dB bands and bands >= 0.45 fs are not written |
+| `user` | `PK`, `LSC`, `HSC` (RBJ cookbook, with Q) | the user |
+
+The preamp is `"auto"` -- minus the largest boost of the *sum* over
+10 Hz-20 kHz, so the combined chain cannot clip -- or a fixed value. Shelves
+are written `LSC Fc .. Gain .. Q ..`, the form in the user's own Equalizer APO
+configs; `OFF` filters stay in the file, visibly disabled.
+
+The project is a JSON file (schema in `layers.py`'s docstring; unknown keys
+survive a load/save, so the GUI keeps its state there). It may carry the
+measurement it was fitted to, 1 kHz-referenced on a 400-point log grid, so
+"measured" and "predicted = measured + sum" can be drawn without the WAV.
+`autoeq` on an existing project replaces only `auto`; switching band sets
+(`layers --bands N`) re-samples the graphic layer's *response* at the new
+centres, so the broad shape survives 31 -> 10 -> 31.
+
+Every config it writes must parse with `tools/loopback.parse_eqapo`, which is
+the model L2 and the GUI's predict/compare judge against; it was widened for
+this to `LSC`/`HSC` and `OFF` (`EqFilter.type`, still a 3-tuple for old
+callers).
+
+Not applicable by this project's own engine: `DSP::Equalizer10Band`, the JSON
+preset schema and IPC `set_bands` are 10 peaking bands at one shared Q.
+Widening them is the planned next step after Equalizer APO.
 
 ## 7. Known issues and discrepancies
 
@@ -1073,7 +1109,8 @@ of the `WavEqTest` target.
 | Measurement methods (MLS, H1 noise) | `CurveGen/tests/test_excitation.py` | MLS is +/-1 with a delta circular autocorrelation, exact scale and lag on a pure delay, recovery of a known biquad room to <0.5 dB, the 2-period minimum; H1 with pink and white noise recovers the room to <0.5 dB with the noise colour cancelled, absolute gain, coherence >0.99 clean and <0.5 buried in noise; pink slope -3 dB/oct; seeds reproducible; sweep, MLS and noise agree within 0.5 dB, 40 Hz-16 kHz |
 | WAV/PSD/FFT measurement | `CurveGen/tests/test_measurement.py` | PCM normalization (int16/int32/uint8/float32/float64), peak-frequency accuracy for both Welch-PSD and FFT-IR paths, mono/stereo channel selection incl. modulo-wraparound, fractional-octave smoothing (DC-bin safety, spike smoothing, fraction sensitivity) |
 | Channels and multichannel export | `CurveGen/tests/test_channels.py`, `CurveGen/tests/test_eqapo_multichannel.py`, `CurveGen/tests/test_cli_channels.py` | Layout table against Equalizer APO's documented acronyms (incl. `LFE` not `SUB`, mono at `C`, numeric fallback), channel-spec parsing (comma/space, `all`, 1-based numbers, order, duplicates, and every rejection path), `ChannelCurve`/`MultiChannelCurve` validation and shared-worst-case preamp, level-offset maths (cuts only, never boosts). Export tests pin the two ordering properties — global preamp before the first `Channel:`, trailing `Channel: all` — plus per-channel filter numbering and the in-block level trim. CLI tests drive two *different* synthetic rooms (a 70 Hz mode on the left, a 3 kHz dip on the right) through both input forms and both solver modes, asserting the right filter lands on the right speaker and that the two channels do not get the same curve. |
-| Parametric solver (free Fc/Q/gain) | `CurveGen/tests/test_parametric.py`, `CurveGen/tests/test_cli_parametric.py` | The issue #4 acceptance case (+10 dB at 90 Hz Q 6: neighbours disturbed <1 dB, and the fixed grid asserted to *fail* the same case), recovery of a four-defect room to <1 dB with a correctly-signed filter near each defect, beating the fixed grid on its own best case and on a broad tilt, gain/Q/frequency bound compliance, filter budget, ordering, non-positive preamp, zero-budget and flat-room degenerate paths, Harman tilting the delivered curve, and the coincident-filter merge. CLI tests drive real argparse end to end against a closed-form impulse response and assert the emitted Equalizer APO config's Fc/Q/gain per filter, plus that graphic mode remains the byte-identical default. |
+| Parametric solver (free Fc/Q/gain) | `CurveGen/tests/test_parametric.py`, `CurveGen/tests/test_cli_parametric.py` | The issue #4 acceptance case (+10 dB at 90 Hz Q 6: neighbours disturbed <1 dB, and the fixed grid asserted to *fail* the same case), recovery of a four-defect room to <1 dB with a correctly-signed filter near each defect, beating the fixed grid on its own best case and on a broad tilt, gain/Q/frequency bound compliance, filter budget, ordering, non-positive preamp, zero-budget and flat-room degenerate paths, Harman tilting the delivered curve, and the coincident-filter merge. CLI tests drive real argparse end to end against a closed-form impulse response and assert the emitted Equalizer APO config's Fc/Q/gain per filter, plus that omitting `--mode` is byte-identical to `--mode parametric` (the default since 2026-11-28) and that `--mode graphic` is the old ten-band output unchanged. |
+| Layered EQ project | `CurveGen/tests/test_layers.py` | ISO band sets and their constant-Q values, PK identical to `response.py`, RBJ shelves (full gain one side, half at Fc), validation of filters and projects, round trip keeping unknown keys, layer sum and auto preamp, disabled layers/filters, band-set switch keeping the shape, Nyquist and 0 dB band skipping, the APO text (no three-decimal Fc, `LSC` form, Preamp first, `OFF`), `loopback.parse_eqapo` reading it back with shelves modelled to 0.01 dB, `autoeq` fitting a known room (predicted RMS < 0.3x measured), re-fit keeping the user's layers, `layers --bands`, and a flat room writing a flat config with exit 0 |
 | Correction-curve math | `CurveGen/tests/test_flatten.py` | Flat-input/zero-correction, boost inversion, 1kHz self-cancellation measured on the *delivered* response (§6), clipping, auto-preamp sign, Harman blending, arbitrary band counts. Plus `TestCascadeSolver`: a closed-form room (two peaking filters at band centres) corrected to <0.5 dB worst-case, cascade-vs-pointwise residual ratio, an already-flat band left undamaged by a large neighbouring correction, bound compliance, agreement with pointwise when bands are too far apart to overlap, broadband-tilt behaviour, and the sparse-band limitation. Several tests deliberately assert the *old* solver's wrong answers so the defect stays pinned. |
 | Preset serialization | `CurveGen/tests/test_export.py` | Round-trip, schema-mismatch errors, directory creation |
 | Measurement loader registry | `CurveGen/tests/test_loaders.py` | Extension auto-detection (incl. uppercase), explicit-format override, `wav` fallback for unrecognised extensions, `--ir` flag routing, unknown-format error message, register/overwrite semantics |

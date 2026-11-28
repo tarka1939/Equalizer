@@ -278,8 +278,22 @@ def transfer_db(rec, played, sr, freqs):
 # --------------------------------------------------------------------------
 
 _PREAMP = re.compile(r"^\s*Preamp:\s*([-+\d.]+)\s*dB", re.I)
-_FILTER = re.compile(r"^\s*Filter(?:\s+\d+)?:\s*ON\s+PK\s+Fc\s+([\d.]+)\s*Hz\s+"
+_FILTER = re.compile(r"^\s*Filter(?:\s+\d+)?:\s*(ON|OFF)\s+(PK|LSC|HSC)\s+Fc\s+([\d.]+)\s*Hz\s+"
                      r"Gain\s+([-+\d.]+)\s*dB\s+Q\s+([\d.]+)", re.I)
+
+
+class EqFilter(tuple):
+    """(fc, gain, q), as before, plus `.type`: "PK", "LSC" or "HSC".
+
+    A 3-tuple so every caller that unpacks `fc, gain, q` keeps working; only
+    code that models the response needs `.type` (expected_db does). Shelves
+    come from the user layer of an EQ project (curvegen/layers.py).
+    """
+
+    def __new__(cls, fc, gain, q, ftype="PK"):
+        self = super().__new__(cls, (fc, gain, q))
+        self.type = ftype
+        return self
 _CHANNEL = re.compile(r"^\s*Channel:\s*(.+?)\s*$", re.I)
 _CH_INDEX = {"L": 0, "R": 1}
 
@@ -287,7 +301,9 @@ _CH_INDEX = {"L": 0, "R": 1}
 def parse_eqapo(path, n_channels=2):
     """Per-channel (preamp_db, [(fc, gain, q), ...]) from a config file.
 
-    Covers what CurveGen emits: Preamp, PK filters and Channel scoping. Both
+    Covers what CurveGen emits: Preamp, PK / LSC / HSC filters (each with
+    Fc, Gain and Q), ON and OFF, and Channel scoping. OFF filters are skipped,
+    as Equalizer APO skips them. Both
     Preamp and Filter are scoped by the current Channel selection, exactly as
     Equalizer APO scopes them -- the property test_eqapo_multichannel.py pins
     textually and this tool checks in the live engine. Any other command is
@@ -311,11 +327,15 @@ def parse_eqapo(path, n_channels=2):
                 for c in selected:
                     chans[c]["preamp"] += float(m.group(1))
             elif m := _FILTER.match(line):
-                if re.fullmatch(r"\d+\.\d{3}", m.group(1)):
-                    raise SystemExit(f"{path}: Equalizer APO takes the point in Fc {m.group(1)} Hz as a "
-                                     f"thousands separator: it reads {float(m.group(1)) * 1000:.0f} Hz")
+                state, ftype, fc, gain, q = m.groups()
+                if re.fullmatch(r"\d+\.\d{3}", fc):
+                    raise SystemExit(f"{path}: Equalizer APO takes the point in Fc {fc} Hz as a "
+                                     f"thousands separator: it reads {float(fc) * 1000:.0f} Hz")
+                if state.upper() == "OFF":
+                    continue
                 for c in selected:
-                    chans[c]["filters"].append(tuple(float(v) for v in m.groups()))
+                    chans[c]["filters"].append(EqFilter(float(fc), float(gain), float(q),
+                                                        ftype.upper()))
             else:
                 raise SystemExit(f"{path}: unsupported line for --expect: {raw.strip()!r}")
     return chans
@@ -324,6 +344,14 @@ def parse_eqapo(path, n_channels=2):
 def expected_db(chan, freqs, sr):
     if not chan["filters"]:
         return np.full_like(freqs, chan["preamp"])
+    if any(getattr(f, "type", "PK") != "PK" for f in chan["filters"]):
+        from curvegen.layers import filter_response_db
+        total = np.zeros_like(np.asarray(freqs, dtype=float))
+        for f in chan["filters"]:
+            fc, gain, q = f
+            total += filter_response_db(freqs, {"type": getattr(f, "type", "PK"), "fc": fc,
+                                                "q": q, "gain_db": gain}, sr)
+        return chan["preamp"] + total
     fc, gain, q = zip(*chan["filters"])
     return chan["preamp"] + evaluate_eq_response_db(freqs, fc, gain, list(q), sample_rate=sr)
 

@@ -130,7 +130,7 @@ def apply_config_to_ir(tmp_path, name, room, config, sr=SR):
 
 def test_predict_reports_the_config_and_a_flatter_prediction(tmp_path):
     before = write_ir(tmp_path / "before.wav", ROOM)
-    cfg = make_curve(tmp_path, before)
+    cfg = make_curve(tmp_path, before, "--mode", "graphic")
     r = livetest.predict_report(cfg, [("L", before)])
     d = r["data"]["L"]
     assert d["rms_predicted_db"] < 0.5 * d["rms_before_db"]

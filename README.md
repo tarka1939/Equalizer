@@ -85,12 +85,14 @@ project's own JSON preset format:
 eq-curvegen eqapo --input my_room.wav --output my_curve.txt --harman
 ```
 
-By default this writes ten filters on the fixed ISO band centres at a shared
-Q — the shape `DSP::Equalizer10Band` can apply. Add `--mode parametric` to let
-the solver choose each filter's centre frequency and Q as well:
+By default this is a **best-fit auto-EQ**: the solver chooses each filter's
+centre frequency, Q and gain (`--mode parametric`, `--filters` caps the count).
+`--mode graphic` writes ten filters on the fixed ISO band centres at a shared
+Q instead — the shape `DSP::Equalizer10Band` can apply:
 
 ```bash
-eq-curvegen eqapo --input my_room.wav --ir --mode parametric --filters 8 --output my_curve.txt
+eq-curvegen eqapo --input my_room.wav --ir --filters 8 --output my_curve.txt
+eq-curvegen eqapo --input my_room.wav --ir --mode graphic --output my_graphic_curve.txt
 ```
 
 That fits real defects far better — a narrow room mode at 90 Hz that the fixed
@@ -98,6 +100,34 @@ grid leaves 6.7 dB out is corrected to 0.6 dB by a single filter — but the
 result is applicable **only through Equalizer APO**: the JSON preset schema and
 this project's own DSP are both fixed at ten bands with one shared Q. See
 [`ARCHITECTURE.md` §6](ARCHITECTURE.md#6-curvegen-curvegen).
+
+### Layered EQ: auto-EQ + ISO graphic EQ + your own filters
+
+For tuning by ear on top of the correction, CurveGen keeps an **EQ project**
+(JSON, `curvegen/layers.py`) with three layers, combined into one Equalizer
+APO config with a single auto preamp:
+
+1. **Auto-EQ** — the best-fit correction above, fitted to a measurement.
+2. **Graphic EQ** — ISO bands, selectable 10 (1/1-octave), 15 (2/3-octave) or
+   31 (1/3-octave, the default), ±12 dB each.
+3. **User parametric EQ** — your own `PK`, `LSC` and `HSC` filters.
+
+```bash
+eq-curvegen autoeq --ir room_L.wav --mic-cal umik.txt --project eq.json --eqapo eq.txt --json plot.json
+eq-curvegen layers --project eq.json --bands 15 --eqapo eq.txt     # after editing eq.json
+```
+
+Re-running `autoeq` on an existing project replaces only the auto layer; your
+graphic and parametric settings stay. `--json` writes a plot report (each
+layer, their sum, measured and predicted response) that the GUI draws.
+
+### Measurement methods
+
+Every method produces an impulse response, so all of the above works with any
+of them: the **log sweep** (`tools/sweep.py`, the default), **MLS** and
+**two-channel pink or white noise** (H1, with coherence) in
+`curvegen/excitation.py`, plus a comparison that overlays them. See
+[`CurveGen/tools/README.md`](CurveGen/tools/README.md).
 
 ### Per-channel (left/right) correction
 
@@ -221,6 +251,7 @@ Equalizer/
 │       ├── measurement.py  # WAV loading, PSD, smoothing
 │       ├── excitation.py   # MLS + two-channel pink/white noise (H1) -> IR; method comparison
 │       ├── flatten.py      # Graphic solver: gains on a fixed 10-band grid
+│       ├── layers.py       # EQ project: auto-EQ + ISO graphic (10/15/31) + user PK/LSC/HSC -> one APO config
 │       ├── parametric.py   # Parametric solver: picks Fc, Q and gain per filter
 │       ├── channels.py     # Channel layouts + per-channel curve containers
 │       ├── response.py     # Biquad cascade response model
@@ -228,7 +259,7 @@ Equalizer/
 │       ├── loaders.py      # Pluggable measurement-file loader registry
 │       ├── visualize.py    # 4-stage FFT+CPB validation report builder
 │       ├── eqapo_export.py   # Equalizer APO config export (offline validation)
-│       └── cli.py          # measure / visualize / plot / send
+│       └── cli.py          # measure / eqapo / autoeq / layers / visualize / plot / send
 ├── Equalizer/              # Windows APO DLL (existing)
 │   ├── ApoDsp.{h,cpp}      # Per-block gain/EQ/clamp math (cross-platform, unit tested)
 │   ├── RegistryUtil.{h,cpp} # Registry helpers behind Dll(Un)RegisterServer (Windows-only, unit tested)

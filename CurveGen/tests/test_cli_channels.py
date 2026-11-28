@@ -151,7 +151,7 @@ class TestSeparateFilesPerChannel:
         out = tmp_path / "mc.txt"
         assert _run(["eqapo", "--channel-input", f"L={rooms['L']}",
                      "--channel-input", f"R={rooms['R']}",
-                     "--ir", "--output", str(out)], monkeypatch) == 0
+                     "--ir", "--mode", "graphic", "--output", str(out)], monkeypatch) == 0
         _, blocks = _blocks(out.read_text(encoding="utf-8"))
         assert len(blocks["L"]["filters"]) == 10
         assert len(blocks["R"]["filters"]) == 10

@@ -1,0 +1,451 @@
+"""
+layers.py -- A layered EQ project: best-fit auto-EQ, ISO graphic EQ and the
+user's own parametric filters, combined into one Equalizer APO config.
+
+The layers, in the order they are applied (order does not change the
+magnitude -- cascaded filters add in dB -- but it is the order shown):
+
+  1. ``auto``    -- the best-fit correction from a measurement:
+                    parametric.compute_parametric_correction, free Fc, Q and
+                    gain per filter. Filters can be switched off one by one.
+  2. ``graphic`` -- an ISO graphic EQ for broad tonal taste: 10 (1/1-octave),
+                    15 (2/3-octave) or 31 (1/3-octave) bands, ISO 266 nominal
+                    centres, one peaking filter per band at the constant-Q
+                    value for that bandwidth (``ISO_Q``). Bands at 0 dB are
+                    not written.
+  3. ``user``    -- free parametric filters: PK (peaking), LSC / HSC (low /
+                    high shelf, RBJ cookbook, with Q -- the form Equalizer APO
+                    takes as ``LSC Fc .. Gain .. Q ..``).
+
+The preamp is ``"auto"`` (the default: minus the largest boost of the *sum*
+of all enabled layers, so the combined chain never clips) or a fixed dB
+value.
+
+Where it can be applied
+-----------------------
+Equalizer APO only, for now: it takes any number of filters of these types.
+This project's own engine (DSP::Equalizer10Band, the JSON preset schema, the
+IPC ``set_bands`` command) is fixed at 10 peaking bands with one shared Q and
+cannot carry a project. Widening those three is the planned next step.
+
+Project file (JSON, ``"format": "curvegen-eq-project"``, ``"version": 1``)
+------------------------------------------------------------------------
+::
+
+    {
+      "format": "curvegen-eq-project",
+      "version": 1,
+      "sample_rate": 48000,                  # the playback chain's rate
+      "preamp_db": "auto",                   # or a number (dB, <= 0 advised)
+      "measurement": {                       # optional; what "auto" was fitted to
+        "ir": "before_L.wav", "channel": 0, "mic_cal": null,
+        "freqs": [...], "magnitude_db": [...]   # 1/3-oct smoothed, 1 kHz = 0 dB
+      },
+      "auto":    {"enabled": true,
+                  "settings": {"filters": 10, "max_gain": 12.0, "harman": false,
+                               "harman_blend": 0.5, "q_range": [0.5, 10],
+                               "freq_range": [20, 16000]},
+                  "filters": [FILTER, ...]},
+      "graphic": {"enabled": true, "bands": 31, "gains_db": [0.0, ...]},  # len == bands
+      "user":    {"enabled": true, "filters": [FILTER, ...]}
+    }
+
+    FILTER = {"type": "PK" | "LSC" | "HSC", "fc": Hz, "q": Q, "gain_db": dB,
+              "enabled": true}
+
+Unknown keys are kept on load and written back, so a GUI can store its own
+state alongside.
+"""
+from __future__ import annotations
+
+import copy
+import json
+import math
+from typing import Dict, List, Optional, Sequence
+
+import numpy as np
+
+from . import measurement, parametric
+from .eqapo_export import _comment_lines, _format_hz
+
+FORMAT = "curvegen-eq-project"
+VERSION = 1
+FILTER_TYPES = ("PK", "LSC", "HSC")
+DEFAULT_SAMPLE_RATE = 48000
+DEFAULT_ISO_BANDS = 31
+GRAPHIC_LIMIT_DB = 12.0
+
+#: ISO 266 nominal centre frequencies (Hz) for each graphic band set.
+ISO_BANDS: Dict[int, List[float]] = {
+    10: [31.5, 63, 125, 250, 500, 1000, 2000, 4000, 8000, 16000],
+    15: [25, 40, 63, 100, 160, 250, 400, 630, 1000, 1600, 2500, 4000, 6300,
+         10000, 16000],
+    31: [20, 25, 31.5, 40, 50, 63, 80, 100, 125, 160, 200, 250, 315, 400, 500,
+         630, 800, 1000, 1250, 1600, 2000, 2500, 3150, 4000, 5000, 6300, 8000,
+         10000, 12500, 16000, 20000],
+}
+_BANDWIDTH_OCT = {10: 1.0, 15: 2.0 / 3.0, 31: 1.0 / 3.0}
+
+
+def _q_for_bandwidth(n_oct: float) -> float:
+    """Q of a peaking filter whose bandwidth is `n_oct` octaves: sqrt(2^N)/(2^N - 1)."""
+    r = 2.0 ** n_oct
+    return math.sqrt(r) / (r - 1.0)
+
+
+#: Q per band set: 1.414 (1/1 octave), 2.145 (2/3), 4.318 (1/3).
+ISO_Q: Dict[int, float] = {n: _q_for_bandwidth(b) for n, b in _BANDWIDTH_OCT.items()}
+
+
+# -- Filters -----------------------------------------------------------------
+
+def _coeffs(ftype: str, fc: float, q: float, gain_db: float, sr: float):
+    """RBJ Audio EQ Cookbook biquad, normalised to a0 = 1."""
+    A = 10.0 ** (gain_db / 40.0)
+    w0 = 2.0 * math.pi * fc / sr
+    cw, sw = math.cos(w0), math.sin(w0)
+    alpha = sw / (2.0 * q)
+    if ftype == "PK":
+        b0, b1, b2 = 1 + alpha * A, -2 * cw, 1 - alpha * A
+        a0, a1, a2 = 1 + alpha / A, -2 * cw, 1 - alpha / A
+    elif ftype == "LSC":
+        s = 2 * math.sqrt(A) * alpha
+        b0 = A * ((A + 1) - (A - 1) * cw + s)
+        b1 = 2 * A * ((A - 1) - (A + 1) * cw)
+        b2 = A * ((A + 1) - (A - 1) * cw - s)
+        a0 = (A + 1) + (A - 1) * cw + s
+        a1 = -2 * ((A - 1) + (A + 1) * cw)
+        a2 = (A + 1) + (A - 1) * cw - s
+    elif ftype == "HSC":
+        s = 2 * math.sqrt(A) * alpha
+        b0 = A * ((A + 1) + (A - 1) * cw + s)
+        b1 = -2 * A * ((A - 1) + (A + 1) * cw)
+        b2 = A * ((A + 1) + (A - 1) * cw - s)
+        a0 = (A + 1) - (A - 1) * cw + s
+        a1 = 2 * ((A - 1) - (A + 1) * cw)
+        a2 = (A + 1) - (A - 1) * cw - s
+    else:
+        raise ValueError(f"filter type must be one of {FILTER_TYPES}, got {ftype!r}")
+    return b0 / a0, b1 / a0, b2 / a0, a1 / a0, a2 / a0
+
+
+def filter_response_db(freqs: Sequence[float], f: Dict, sr: float) -> np.ndarray:
+    """Magnitude (dB) of one FILTER dict at `freqs`; 0 if it is disabled."""
+    freqs = np.asarray(freqs, dtype=float)
+    if not f.get("enabled", True) or float(f["gain_db"]) == 0.0:
+        return np.zeros_like(freqs)
+    b0, b1, b2, a1, a2 = _coeffs(f["type"], float(f["fc"]), float(f["q"]),
+                                 float(f["gain_db"]), sr)
+    z = np.exp(-1j * 2 * np.pi * freqs / sr)
+    h = (b0 + b1 * z + b2 * z * z) / (1 + a1 * z + a2 * z * z)
+    return 20 * np.log10(np.maximum(np.abs(h), 1e-12))
+
+
+def make_filter(ftype: str, fc: float, q: float, gain_db: float, enabled: bool = True) -> Dict:
+    f = {"type": str(ftype).upper(), "fc": float(fc), "q": float(q),
+         "gain_db": float(gain_db), "enabled": bool(enabled)}
+    validate_filter(f)
+    return f
+
+
+def validate_filter(f: Dict, sr: float = DEFAULT_SAMPLE_RATE) -> None:
+    if f.get("type") not in FILTER_TYPES:
+        raise ValueError(f"filter type must be one of {FILTER_TYPES}, got {f.get('type')!r}")
+    fc, q, g = float(f["fc"]), float(f["q"]), float(f["gain_db"])
+    if not (0 < fc < sr / 2):
+        raise ValueError(f"filter Fc {fc:g} Hz must be between 0 and Nyquist ({sr / 2:g} Hz)")
+    if not q > 0:
+        raise ValueError(f"filter Q must be > 0, got {q:g}")
+    if not math.isfinite(g) or abs(g) > 30:
+        raise ValueError(f"filter gain must be within +/-30 dB, got {g:g}")
+
+
+# -- Project -----------------------------------------------------------------
+
+def new_project(sample_rate: int = DEFAULT_SAMPLE_RATE, bands: int = DEFAULT_ISO_BANDS) -> Dict:
+    if bands not in ISO_BANDS:
+        raise ValueError(f"graphic bands must be one of {sorted(ISO_BANDS)}, got {bands}")
+    return {
+        "format": FORMAT, "version": VERSION, "sample_rate": int(sample_rate),
+        "preamp_db": "auto",
+        "auto": {"enabled": True, "settings": {}, "filters": []},
+        "graphic": {"enabled": True, "bands": bands, "gains_db": [0.0] * bands},
+        "user": {"enabled": True, "filters": []},
+    }
+
+
+def validate(project: Dict) -> Dict:
+    """Check a project and fill in missing optional parts. Returns it."""
+    if project.get("format") != FORMAT:
+        raise ValueError(f"not an EQ project (format {project.get('format')!r}, expected {FORMAT!r})")
+    if int(project.get("version", 0)) > VERSION:
+        raise ValueError(f"EQ project version {project['version']} is newer than this CurveGen ({VERSION})")
+    sr = float(project.setdefault("sample_rate", DEFAULT_SAMPLE_RATE))
+    project.setdefault("preamp_db", "auto")
+    p = project["preamp_db"]
+    if p != "auto" and not (isinstance(p, (int, float)) and math.isfinite(p)):
+        raise ValueError(f"preamp_db must be \"auto\" or a number, got {p!r}")
+    for name in ("auto", "user"):
+        layer = project.setdefault(name, {})
+        layer.setdefault("enabled", True)
+        layer.setdefault("filters", [])
+        for f in layer["filters"]:
+            f.setdefault("enabled", True)
+            validate_filter(f, sr)
+    project["auto"].setdefault("settings", {})
+    g = project.setdefault("graphic", {"enabled": True, "bands": DEFAULT_ISO_BANDS})
+    g.setdefault("enabled", True)
+    n = int(g.setdefault("bands", DEFAULT_ISO_BANDS))
+    if n not in ISO_BANDS:
+        raise ValueError(f"graphic bands must be one of {sorted(ISO_BANDS)}, got {n}")
+    gains = g.setdefault("gains_db", [0.0] * n)
+    if len(gains) != n:
+        raise ValueError(f"graphic gains_db has {len(gains)} values for {n} bands")
+    if any(abs(float(v)) > GRAPHIC_LIMIT_DB for v in gains):
+        raise ValueError(f"graphic band gains must be within +/-{GRAPHIC_LIMIT_DB:g} dB")
+    return project
+
+
+def load_project(path: str) -> Dict:
+    with open(path, encoding="utf-8") as f:
+        return validate(json.load(f))
+
+
+def save_project(project: Dict, path: str) -> None:
+    validate(project)
+    text = json.dumps(project, indent=1, ensure_ascii=True, allow_nan=False)
+    with open(path, "w", encoding="ascii", newline="\n") as f:
+        f.write(text + "\n")
+
+
+def set_graphic_bands(project: Dict, bands: int) -> Dict:
+    """Switch the graphic layer to another band set, carrying the curve over.
+
+    The new bands take the old layer's *response* at their centres (clipped
+    to +/-12 dB), so switching 31 -> 10 -> 31 keeps the broad shape rather
+    than resetting it. Not exact: a coarser set cannot hold a finer curve.
+    """
+    if bands not in ISO_BANDS:
+        raise ValueError(f"graphic bands must be one of {sorted(ISO_BANDS)}, got {bands}")
+    sr = float(project["sample_rate"])
+    old = graphic_filters(project, include_zero=True)
+    centres = np.asarray(ISO_BANDS[bands], dtype=float)
+    if old:
+        now = sum(filter_response_db(centres, f, sr) for f in old)
+        gains = [float(np.clip(round(v, 1), -GRAPHIC_LIMIT_DB, GRAPHIC_LIMIT_DB)) for v in now]
+    else:
+        gains = [0.0] * bands
+    project["graphic"]["bands"] = bands
+    project["graphic"]["gains_db"] = gains
+    return project
+
+
+def graphic_filters(project: Dict, include_zero: bool = False) -> List[Dict]:
+    """The graphic layer as PK filters; bands at or above 0.45 * sr are dropped."""
+    g = project["graphic"]
+    n = int(g["bands"])
+    sr = float(project["sample_rate"])
+    out = []
+    for fc, gain in zip(ISO_BANDS[n], g["gains_db"]):
+        if fc >= 0.45 * sr or (not include_zero and float(gain) == 0.0):
+            continue
+        out.append({"type": "PK", "fc": float(fc), "q": ISO_Q[n], "gain_db": float(gain),
+                    "enabled": True})
+    return out
+
+
+def layer_filters(project: Dict, layer: str) -> List[Dict]:
+    """Enabled filters of one layer ("auto", "graphic", "user")."""
+    if not project[layer].get("enabled", True):
+        return []
+    if layer == "graphic":
+        return graphic_filters(project)
+    return [f for f in project[layer]["filters"] if f.get("enabled", True)]
+
+
+LAYERS = ("auto", "graphic", "user")
+
+
+def layer_response_db(project: Dict, layer: str, freqs: Sequence[float]) -> np.ndarray:
+    sr = float(project["sample_rate"])
+    freqs = np.asarray(freqs, dtype=float)
+    total = np.zeros_like(freqs)
+    for f in layer_filters(project, layer):
+        total += filter_response_db(freqs, f, sr)
+    return total
+
+
+def total_response_db(project: Dict, freqs: Sequence[float], include_preamp: bool = False) -> np.ndarray:
+    total = sum(layer_response_db(project, l, freqs) for l in LAYERS)
+    if include_preamp:
+        total = total + preamp_db(project)
+    return total
+
+
+def _check_grid(sr: float) -> np.ndarray:
+    hi = min(20000.0, sr / 2 * 0.99)
+    return np.logspace(np.log10(10.0), np.log10(hi), 2048)
+
+
+def preamp_db(project: Dict) -> float:
+    """The preamp to write: fixed, or minus the combined chain's largest boost."""
+    p = project.get("preamp_db", "auto")
+    if p != "auto":
+        return float(p)
+    peak = float(np.max(total_response_db(project, _check_grid(float(project["sample_rate"])))))
+    return -peak if peak > 0 else 0.0
+
+
+# -- Auto-EQ -----------------------------------------------------------------
+
+def fit_auto(project: Dict, freqs: np.ndarray, magnitude_db: np.ndarray, **settings) -> Dict:
+    """Fill the auto layer with a best-fit parametric correction.
+
+    `freqs` / `magnitude_db` are the smoothed measured response (any level;
+    the solver references it to 1 kHz). `settings` go to
+    parametric.compute_parametric_correction (filters, max_gain, harman,
+    harman_blend, q_range, freq_range) and are stored in the project.
+    """
+    s = {"filters": parametric.DEFAULT_FILTERS, "max_gain": parametric.MAX_GAIN_DB,
+         "harman": False, "harman_blend": 0.5,
+         "q_range": list(parametric.DEFAULT_Q_RANGE),
+         "freq_range": list(parametric.DEFAULT_FREQ_RANGE)}
+    s.update({k: v for k, v in settings.items() if v is not None})
+    curve = parametric.compute_parametric_correction(
+        freqs, magnitude_db, n_filters=int(s["filters"]),
+        q_range=tuple(s["q_range"]), freq_range=tuple(s["freq_range"]),
+        max_gain_db=float(s["max_gain"]), use_harman_target=bool(s["harman"]),
+        harman_blend=float(s["harman_blend"]), auto_preamp=False,
+        sample_rate=float(project["sample_rate"]))
+    project["auto"]["settings"] = s
+    project["auto"]["filters"] = [
+        make_filter("PK", fc, q, g) for fc, q, g in zip(curve.fc_hz, curve.q, curve.gains_db)]
+    return project
+
+
+def attach_measurement(project: Dict, ir_path: str, channel: int = 0,
+                       mic_cal: Optional[str] = None, fraction: float = 1 / 3):
+    """Load an IR (with optional mic calibration), store its view in the project.
+
+    Returns (freqs, smoothed_db) at full resolution, for fit_auto. What is
+    stored is a 1 kHz-referenced copy on a 400-point log grid -- enough to
+    plot "measured" and "predicted" without the WAV.
+    """
+    freqs, mag, sr = measurement.load_impulse_response(ir_path, channel)
+    if mic_cal:
+        mag = measurement.apply_calibration(freqs, mag, measurement.load_calibration(mic_cal))
+    freqs, sm = measurement.smooth_octave(freqs, mag, fraction=fraction)
+    grid = display_grid(sr)
+    ref = float(np.interp(1000.0, freqs, sm))
+    project["measurement"] = {
+        "ir": ir_path, "channel": int(channel), "mic_cal": mic_cal,
+        "ir_sample_rate": int(sr),
+        "freqs": [round(float(x), 2) for x in grid],
+        "magnitude_db": [round(float(v), 3) for v in np.interp(grid, freqs, sm) - ref],
+    }
+    return freqs, sm
+
+
+def display_grid(sr: float, points: int = 400) -> np.ndarray:
+    return np.logspace(np.log10(20.0), np.log10(min(20000.0, sr / 2 * 0.95)), points)
+
+
+# -- Export ------------------------------------------------------------------
+
+def _filter_line(f: Dict) -> str:
+    state = "ON" if f.get("enabled", True) else "OFF"
+    return (f"Filter: {state} {f['type']} Fc {_format_hz(f['fc'])} Hz "
+            f"Gain {float(f['gain_db']):.2f} dB Q {float(f['q']):.2f}")
+
+
+def render_eqapo(project: Dict, comment: str = "") -> str:
+    """The combined Equalizer APO config: one Preamp, then each layer's filters.
+
+    Disabled layers are left out; a disabled filter inside an enabled
+    auto/user layer is written as ``Filter: OFF`` so it stays visible in the
+    file. Graphic bands at 0 dB are not written.
+    """
+    validate(project)
+    lines = _comment_lines(comment)
+    lines.append(f"Preamp: {preamp_db(project):.2f} dB")
+    titles = {"auto": "Auto-EQ (best fit to the measurement)",
+              "graphic": f"Graphic EQ, {project['graphic']['bands']} ISO bands",
+              "user": "User parametric EQ"}
+    for name in LAYERS:
+        layer = project[name]
+        if not layer.get("enabled", True):
+            continue
+        fl = graphic_filters(project) if name == "graphic" else layer["filters"]
+        if not fl:
+            continue
+        lines.append("")
+        lines.append(f"# {titles[name]}")
+        lines.extend(_filter_line(f) for f in fl)
+    return "\n".join(lines) + "\n"
+
+
+def write_eqapo(project: Dict, path: str, comment: str = "") -> None:
+    with open(path, "w", encoding="ascii", newline="\n") as f:
+        f.write(render_eqapo(project, comment))
+
+
+def plot_report(project: Dict) -> Dict:
+    """A GUI report (tools/report.py schema "eq-livetest-report/1", kind "layers").
+
+    Plot 1: each layer, their sum (with preamp), and -- when the project has a
+    measurement -- the measured response and the predicted result (measured +
+    sum, preamp excluded so it stays on the measurement's 1 kHz reference).
+    """
+    sr = float(project["sample_rate"])
+    m = project.get("measurement")
+    grid = np.asarray(m["freqs"]) if m else display_grid(sr)
+    series = []
+    names = {"auto": "Auto-EQ", "graphic": "Graphic EQ", "user": "User EQ"}
+    for name in LAYERS:
+        series.append({"name": names[name], "x": grid, "y": layer_response_db(project, name, grid),
+                       "style": "dotted"})
+    total = total_response_db(project, grid)
+    pre = preamp_db(project)
+    series.append({"name": "Sum of layers", "x": grid, "y": total, "style": "solid"})
+    plots = [{"title": "EQ layers", "x_label": "Frequency (Hz)", "y_label": "Gain (dB)",
+              "log_x": True, "series": series}]
+    summary = [f"Preamp {pre:+.2f} dB ({'auto' if project.get('preamp_db', 'auto') == 'auto' else 'fixed'})",
+               f"Filters: auto {len(layer_filters(project, 'auto'))}, "
+               f"graphic {len(layer_filters(project, 'graphic'))}, "
+               f"user {len(layer_filters(project, 'user'))}"]
+    data = {"preamp_db": pre, "bands": project["graphic"]["bands"],
+            "band_hz": ISO_BANDS[project["graphic"]["bands"]]}
+    if m:
+        meas = np.asarray(m["magnitude_db"], dtype=float)
+        pred = meas + total
+        plots.append({"title": "Measured and predicted", "x_label": "Frequency (Hz)",
+                      "y_label": "Level (dB, 1 kHz = 0)", "log_x": True,
+                      "series": [{"name": "Measured", "x": grid, "y": meas, "style": "dashed"},
+                                 {"name": "Predicted with EQ", "x": grid, "y": pred,
+                                  "style": "solid"}],
+                      "hlines": [{"y": 0.0, "label": "flat"}]})
+        band = (grid >= 100) & (grid <= 10000)
+        rms_before = float(np.sqrt(np.mean((meas[band] - meas[band].mean()) ** 2)))
+        rms_after = float(np.sqrt(np.mean((pred[band] - pred[band].mean()) ** 2)))
+        summary.append(f"Deviation from flat, 100 Hz-10 kHz (RMS, level removed): "
+                       f"measured {rms_before:.2f} dB, predicted {rms_after:.2f} dB")
+        data.update(rms_measured_db=rms_before, rms_predicted_db=rms_after)
+    return {"schema": "eq-livetest-report/1", "kind": "layers", "title": "EQ layers",
+            "verdict": "info", "summary": summary, "criteria": [], "plots": plots,
+            "files": {}, "data": data}
+
+
+def write_report(report: Dict, path: str) -> None:
+    """Write a report as strict ASCII JSON (NaN -> null), like tools/report.py."""
+    def clean(v):
+        if isinstance(v, dict):
+            return {str(k): clean(x) for k, x in v.items()}
+        if isinstance(v, (list, tuple)):
+            return [clean(x) for x in v]
+        if hasattr(v, "tolist"):
+            return clean(v.tolist())
+        if isinstance(v, float):
+            return v if math.isfinite(v) else None
+        return v
+    with open(path, "w", encoding="ascii", newline="\n") as f:
+        json.dump(clean(copy.deepcopy(report)), f, ensure_ascii=True, allow_nan=False, indent=1)
