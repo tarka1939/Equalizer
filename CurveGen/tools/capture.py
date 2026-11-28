@@ -89,11 +89,16 @@ def open_devices(out_name=OUT_DEV, in_name=IN_DEV, out_channels=OUT_CHANNELS):
     return out_dev, in_dev, sr, extra
 
 
-def measure(out_wav, amp=0.10, pre=0.5, post=1.0, channel=None, out_channels=OUT_CHANNELS,
-            devices=None):
-    """Sweep, record, deconvolve, write an IR. `channel` = None means all."""
+def measure_take(out_wav, amp=0.10, pre=0.5, post=1.0, channel=None, out_channels=OUT_CHANNELS,
+                 devices=None, dur=DUR):
+    """Sweep, record, deconvolve, write an IR; return (ir, stats).
+
+    `stats` holds what measure() prints -- input peak, SNR, clipping -- as
+    numbers, for tools that report them (livetest.py). `channel` = None means
+    all output channels.
+    """
     out_dev, in_dev, sr, extra = devices or open_devices()
-    x = make_sweep(F1, F2, DUR, sr)
+    x = make_sweep(F1, F2, dur, sr)
     sig = np.concatenate([np.zeros(int(pre * sr)), x * amp, np.zeros(int(post * sr))])
 
     idx = resolve_channel(channel, out_channels)
@@ -109,14 +114,28 @@ def measure(out_wav, amp=0.10, pre=0.5, post=1.0, channel=None, out_channels=OUT
 
     peak = float(np.max(np.abs(r)))
     noise = float(np.sqrt(np.mean(r[:int(pre * sr * 0.8)] ** 2))) + 1e-12
-    rms = float(np.sqrt(np.mean(r[int(pre * sr):int((pre + DUR) * sr)] ** 2)))
+    rms = float(np.sqrt(np.mean(r[int(pre * sr):int((pre + dur) * sr)] ** 2)))
 
-    ir, _ = deconvolve(r, inverse_filter(x, F1, F2, DUR, sr), sr)
+    ir, _ = deconvolve(r, inverse_filter(x, F1, F2, dur, sr), sr)
     wav.write(out_wav, sr, ir.astype(np.float32))
-    where = "all channels" if idx is None else f"channel {channel}"
-    print(f"{out_wav} [{where}, {sr} Hz]: peak {20 * np.log10(peak + 1e-12):+.1f} dBFS, "
-          f"SNR {20 * np.log10(rms / noise):.1f} dB"
-          + ("   *** CLIPPING ***" if peak >= 0.999 else ""))
+    stats = {"file": out_wav, "sample_rate": sr, "amp": amp,
+             "channel": "all" if idx is None else str(channel),
+             "peak_dbfs": float(20 * np.log10(peak + 1e-12)),
+             "noise_dbfs": float(20 * np.log10(noise)),
+             "snr_db": float(20 * np.log10((rms + 1e-12) / noise)),
+             "clipped": bool(peak >= 0.999)}
+    return ir, stats
+
+
+def measure(out_wav, amp=0.10, pre=0.5, post=1.0, channel=None, out_channels=OUT_CHANNELS,
+            devices=None):
+    """Sweep, record, deconvolve, write an IR. `channel` = None means all."""
+    ir, s = measure_take(out_wav, amp=amp, pre=pre, post=post, channel=channel,
+                         out_channels=out_channels, devices=devices)
+    where = "all channels" if s["channel"] == "all" else f"channel {channel}"
+    print(f"{out_wav} [{where}, {s['sample_rate']} Hz]: peak {s['peak_dbfs']:+.1f} dBFS, "
+          f"SNR {s['snr_db']:.1f} dB"
+          + ("   *** CLIPPING ***" if s["clipped"] else ""))
     return ir
 
 
@@ -163,7 +182,7 @@ def main(argv=None):
             resolve_channel(name, args.out_channels)     # validate all before playing
         for name in names:
             out = f"{args.prefix}_{name.upper()}.wav"
-            input(f"\nAbout to measure {name.upper()} -> {out}. Press Enter when ready…")
+            input(f"\nAbout to measure {name.upper()} -> {out}. Press Enter when ready...")
             measure(out, amp=amp, channel=name, out_channels=args.out_channels, devices=devices)
         return 0
 

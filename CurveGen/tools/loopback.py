@@ -40,6 +40,7 @@ import time
 import numpy as np
 
 from sweep import make_sweep
+from report import write_json_report
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 from curvegen.response import evaluate_eq_response_db  # noqa: E402
@@ -344,6 +345,9 @@ def main(argv=None):
                    help="Clean takes that must agree before one is used (default 2)")
     p.add_argument("--max-takes", type=int, default=8,
                    help="Give up, exit 2, after this many takes (default 8)")
+    p.add_argument("--json", default=None, metavar="PATH",
+                   help="Also write the result as a JSON report (tools/report.py), "
+                        "for the GUI. The exit code is unchanged.")
     args = p.parse_args(argv)
 
     if args.list:
@@ -365,43 +369,144 @@ def main(argv=None):
 
     print(f"{spk.name} @ {sr} Hz, sweep {20 * np.log10(args.amp):+.1f} dBFS, "
           f"expecting {args.expect or 'flat (bypass)'}")
+    takes_log = []
+
+    def log(line):
+        print(line)
+        takes_log.append(line.strip())
+
     rec = pick_take(lambda: take(spk, loop, np.column_stack([mono, mono]), sr),
                     lambda r: np.array([transfer_db(r[:, c], mono, sr, grid) for c in range(2)]),
-                    sr, args.takes, args.max_takes)
+                    sr, args.takes, args.max_takes, log=log)
+    context = {"device": spk.name, "sample_rate": sr, "amp": args.amp,
+               "expect": args.expect, "tolerance_db": args.tolerance, "takes_log": takes_log}
     if rec is None:
         print(f"\nRIG FAILURE: no {'two agreeing' if args.takes == 2 else 'clean'} takes in "
               f"{args.max_takes}; this says nothing about the audio engine")
+        if args.json:
+            write_json_report(args.json, rig_failure_report(context, args.takes, args.max_takes))
         return 2
-    # Loopback starts when rendering does, so the first ~0.4 s should be the
-    # pre-roll's digital silence. Anything there is another app's audio.
-    floor = 20 * np.log10(np.sqrt(np.mean(rec[: int(0.4 * sr)] ** 2)) + 1e-15)
+
+    result = analyse(rec, mono, sr, chans, grid, args.tolerance)
+    floor, peak = result["preroll_floor_dbfs"], result["peak_dbfs"]
     print(f"  pre-roll floor {floor:.0f} dBFS" +
           ("   *** other audio is playing on this endpoint ***" if floor > -90 else ""))
-    peak = 20 * np.log10(np.max(np.abs(rec)) + 1e-15)
     print(f"  loopback peak {peak:+.1f} dBFS" + ("   *** CLIPPED ***" if peak >= -0.01 else "") +
           ("   *** SILENT: the sweep went in and nothing came out ***" if peak < -150 else ""))
 
-    ok = True
+    for ch in result["channels"]:
+        print(f"\n  [{ch['label']}] max |error| {ch['max_error_db']:.3f} dB, "
+              f"RMS {ch['rms_error_db']:.3f} dB "
+              f"(constant offset {ch['offset_db']:+.3f} dB, shape error {ch['shape_error_db']:.3f} dB)  "
+              f"{'PASS' if ch['pass'] else 'FAIL'}")
+        print("     Hz     " + "".join(f"{f:>8.0f}" for f in ch["band_hz"]))
+        print("     meas   " + "".join(f"{v:>+8.2f}" for v in ch["band_measured_db"]))
+        print("     expect " + "".join(f"{v:>+8.2f}" for v in ch["band_expected_db"]))
+
+    ok = result["pass"]
+    print(f"\n{'PASS' if ok else 'FAIL'}")
+    if args.json:
+        write_json_report(args.json, loopback_report(result, context))
+    return 0 if ok else 1
+
+
+# --------------------------------------------------------------------------
+# Analysis and the machine-readable report (--json), for the GUI
+# --------------------------------------------------------------------------
+
+def analyse(rec, mono, sr, chans, grid, tolerance):
+    """Judge a clean take: per-channel error against the expectation.
+
+    Pure: no device access, so it is tested on synthetic recordings. `rec` is
+    (frames, 2), `mono` the played signal, `chans` what parse_eqapo returns.
+    """
+    # Loopback starts when rendering does, so the first ~0.4 s should be the
+    # pre-roll's digital silence. Anything there is another app's audio.
+    floor = 20 * np.log10(np.sqrt(np.mean(rec[: int(0.4 * sr)] ** 2)) + 1e-15)
+    peak = 20 * np.log10(np.max(np.abs(rec)) + 1e-15)
+    out = []
+    band = np.array(REPORT_HZ, dtype=float)
+    band = band[band < 0.5 * sr]
     for c, label in enumerate(("L", "R")):
         meas = transfer_db(rec[:, c], mono, sr, grid)
-        err = meas - expected_db(chans[c], grid, sr)
+        exp = expected_db(chans[c], grid, sr)
+        err = meas - exp
         offset = float(np.median(err))
         worst = float(np.max(np.abs(err)))
-        shape = float(np.max(np.abs(err - offset)))
-        passed = worst <= args.tolerance
-        ok &= passed
-        print(f"\n  [{label}] max |error| {worst:.3f} dB, RMS {np.sqrt(np.mean(err ** 2)):.3f} dB "
-              f"(constant offset {offset:+.3f} dB, shape error {shape:.3f} dB)  "
-              f"{'PASS' if passed else 'FAIL'}")
-        band = np.array(REPORT_HZ, dtype=float)
-        mb = transfer_db(rec[:, c], mono, sr, band)
-        eb = expected_db(chans[c], band, sr)
-        print("     Hz     " + "".join(f"{f:>8.0f}" for f in band))
-        print("     meas   " + "".join(f"{v:>+8.2f}" for v in mb))
-        print("     expect " + "".join(f"{v:>+8.2f}" for v in eb))
+        out.append({
+            "label": label,
+            "max_error_db": worst,
+            "rms_error_db": float(np.sqrt(np.mean(err ** 2))),
+            "offset_db": offset,
+            "shape_error_db": float(np.max(np.abs(err - offset))),
+            "pass": bool(worst <= tolerance),
+            "freqs_hz": grid.tolist(),
+            "measured_db": meas.tolist(),
+            "expected_db": exp.tolist(),
+            "error_db": err.tolist(),
+            "band_hz": band.tolist(),
+            "band_measured_db": transfer_db(rec[:, c], mono, sr, band).tolist(),
+            "band_expected_db": expected_db(chans[c], band, sr).tolist(),
+        })
+    return {"preroll_floor_dbfs": float(floor), "peak_dbfs": float(peak),
+            "channels": out, "pass": all(ch["pass"] for ch in out)}
 
-    print(f"\n{'PASS' if ok else 'FAIL'}")
-    return 0 if ok else 1
+
+def loopback_report(result, context):
+    """The GUI's report (see tools/report.py for the schema) of a judged take."""
+    tol = context["tolerance_db"]
+    summary = [f"{context['device']} @ {context['sample_rate']} Hz, sweep "
+               f"{20 * np.log10(context['amp']):+.1f} dBFS, expecting "
+               f"{context['expect'] or 'flat (bypass)'}"]
+    summary += context.get("takes_log", [])
+    summary.append(f"pre-roll floor {result['preroll_floor_dbfs']:.0f} dBFS"
+                   + (" -- OTHER AUDIO IS PLAYING ON THIS ENDPOINT"
+                      if result["preroll_floor_dbfs"] > -90 else ""))
+    summary.append(f"loopback peak {result['peak_dbfs']:+.1f} dBFS"
+                   + (" -- CLIPPED (recorded, not judged: see LIVE_TEST_PLAN.md F22)"
+                      if result["peak_dbfs"] >= -0.01 else "")
+                   + (" -- SILENT: the sweep went in and nothing came out"
+                      if result["peak_dbfs"] < -150 else ""))
+    criteria = []
+    for ch in result["channels"]:
+        criteria.append({"id": f"{ch['label']} max |error|",
+                         "text": f"{ch['label']}: max |measured - expected|, 30 Hz-16 kHz",
+                         "value": ch["max_error_db"], "threshold": tol, "unit": "dB",
+                         "pass": ch["pass"]})
+        summary.append(f"[{ch['label']}] offset {ch['offset_db']:+.3f} dB, shape error "
+                       f"{ch['shape_error_db']:.3f} dB, RMS {ch['rms_error_db']:.3f} dB")
+    floor_ok = result["preroll_floor_dbfs"] <= -90
+    criteria.append({"id": "pre-roll floor", "text": "nothing else playing on the endpoint",
+                     "value": result["preroll_floor_dbfs"], "threshold": -90.0, "unit": "dBFS",
+                     "pass": bool(floor_ok)})
+    response = {"title": "Engine transfer function (loopback)", "x_label": "Frequency (Hz)",
+                "y_label": "dB", "log_x": True, "series": []}
+    error = {"title": "Error: measured - expected", "x_label": "Frequency (Hz)",
+             "y_label": "dB", "log_x": True, "series": [],
+             "hlines": [{"y": tol, "label": f"+{tol:g} dB"}, {"y": -tol, "label": f"-{tol:g} dB"}]}
+    for ch in result["channels"]:
+        response["series"].append({"name": f"{ch['label']} measured", "x": ch["freqs_hz"],
+                                   "y": ch["measured_db"], "style": "solid"})
+        response["series"].append({"name": f"{ch['label']} expected", "x": ch["freqs_hz"],
+                                   "y": ch["expected_db"], "style": "dashed"})
+        error["series"].append({"name": ch["label"], "x": ch["freqs_hz"], "y": ch["error_db"],
+                                "style": "solid"})
+    return {"kind": "loopback", "title": "Digital loopback check",
+            "verdict": "pass" if result["pass"] and floor_ok else "fail",
+            "summary": summary, "criteria": criteria, "plots": [response, error],
+            "files": {"expect": context["expect"]} if context["expect"] else {},
+            "data": {**{k: v for k, v in context.items() if k != "takes_log"},
+                     "preroll_floor_dbfs": result["preroll_floor_dbfs"],
+                     "peak_dbfs": result["peak_dbfs"], "exit_code": 0 if result["pass"] else 1}}
+
+
+def rig_failure_report(context, takes, max_takes):
+    return {"kind": "loopback", "title": "Digital loopback check", "verdict": "error",
+            "summary": [f"RIG FAILURE: no {'two agreeing' if takes == 2 else 'clean'} takes in "
+                        f"{max_takes}; this says nothing about the audio engine"]
+                       + context.get("takes_log", []),
+            "criteria": [], "plots": [], "files": {},
+            "data": {**{k: v for k, v in context.items() if k != "takes_log"}, "exit_code": 2}}
 
 
 if __name__ == "__main__":

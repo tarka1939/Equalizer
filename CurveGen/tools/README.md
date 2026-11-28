@@ -127,6 +127,35 @@ and with different curves on L and R: max error 0.0001 dB. A deliberately
 wrong expectation (L and R swapped) fails by 9.2 dB. On real hardware, a
 bypassed DC04U measured 0.000 dB.
 
+### For the GUI: `livetest.py` and `--json` reports
+
+The GUI's **Measure & Test** tab (`GUI_LIVE_TESTS.md`) drives these tools as
+subprocesses and never parses their text. `livetest.py` wraps each live-test
+step and writes a JSON report (`report.py` documents the schema: plots, pass
+criteria, files written); `loopback.py --json PATH` writes the same kind of
+report next to its usual output and exit code.
+
+```bash
+python livetest.py devices --json d.json                     # WASAPI devices + mix rates
+python livetest.py level   --out-dev DC04U --in-dev UMIK --amp 0.03 --channel L --json l.json
+python livetest.py capture --out-dev DC04U --in-dev UMIK --amp 0.03 --channel L --takes 3 \
+                           --prefix run/before_L --mic-cal umik.txt --json c.json
+python livetest.py analyze --ir a.wav b.wav c.wav --json a.json      # L3.1 repeatability
+python livetest.py predict --config curve.txt --channel-ir L=before_L_take1.wav --json p.json
+python livetest.py compare --config curve.txt --before-ir L=b.wav --after-ir L=a.wav --json r.json
+python livetest.py l2configs --out-dir run --json g.json             # L2.1-L2.3 configs
+```
+
+`level` and `capture` play audio and refuse `--amp` above 0.5 (−6 dBFS).
+Every other step is offline. The verdicts follow `LIVE_TEST_PLAN.md` L3 and
+are computed as Run 1 computed them (1/3-octave band values, referenced to
+1 kHz, RMS of the bands above 100 Hz). `--smoothing` changes only the plots.
+`--mic-cal` takes the usual `Hz dB [phase]` calibration file and subtracts it
+(`eq-curvegen measure/eqapo --mic-cal` does the same before solving).
+Exit codes: 0 pass/informational, 1 fail, 2 error, and the report says why.
+Tested without a device in `tests/test_livetest.py` (synthetic IRs, a fake
+`sounddevice`, synthetic loopback takes).
+
 ### Never analyse the raw sweep or its recording
 
 `capture.py` writes the deconvolved impulse response, which is the only thing
