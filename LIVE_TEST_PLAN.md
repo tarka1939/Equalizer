@@ -85,6 +85,11 @@ the host. `config.txt`'s `# Device:` comment still names two other endpoints
 (Equalizer APO itself does not read it). L2.2 on the host has not been
 re-run, so it is not yet shown that the APO runs there.
 
+**Re-read 2026-11-28 (Run 5).** New GUID again,
+`{9178ae2c-b58a-44f5-b12b-67e2d0374366}`, 44.1 kHz, Equalizer APO on `,5`/`,7`,
+`DisableProtectedAudioDG` = 1. L2.2–L2.4 then passed on it at 0.000 dB, so
+Equalizer APO does run there.
+
 | Component | State |
 |---|---|
 | Equalizer APO | 1.4.2 installed. Attached **only** to `{ef214aba}` (Realtek headphones, *unplugged*). **Not on any active endpoint** — see F3. |
@@ -102,11 +107,11 @@ re-run, so it is not yet shown that the APO runs there.
 | L1 | Offline gate — `TEST_PLAN.md` phases 0–2 | agent | ✅ pass |
 | L2.1 | Loopback harness is transparent on the DUT | agent | ✅ pass, 0.000 dB |
 | L2.1b | Characterise the default (Realtek) output | agent | ✅ done — F6 |
-| L2.2 | Equalizer APO applies a CurveGen curve exactly | you → agent | ✅ pass in the `eq-win` VM, 0.000 dB (`TEST_RESULTS.md` Run 4); on the host: not run |
-| L2.3 | Parametric and per-channel configs, in the live engine | agent | ✅ pass in `eq-win`, 0.000 dB each — after fixing F20 (silence before) |
-| L2.4 | Auto-preamp prevents clipping in the live engine | agent + you | ✅ pass in `eq-win`, 0.135 dB at full scale — peak criterion replaced (F22) |
+| L2.2 | Equalizer APO applies a CurveGen curve exactly | you → agent | ✅ pass in the `eq-win` VM, 0.000 dB (`TEST_RESULTS.md` Run 4); ✅ pass on the host DC04U, 0.000 dB (Run 5) |
+| L2.3 | Parametric and per-channel configs, in the live engine | agent | ✅ pass in `eq-win`, 0.000 dB each — after fixing F20 (silence before); same on the host (Run 5) |
+| L2.4 | Auto-preamp prevents clipping in the live engine | agent + you | ✅ pass in `eq-win`, 0.135 dB at full scale — peak criterion replaced (F22); host 0.135 dB too (Run 5) |
 | L3 | Acoustic loop with the current solvers | you + agent | ⛔ after L2.2 (F1, F2, F4 fixed) |
-| L4 | **In-repo `Equalizer.dll` processes live audio** | agent, in the `eq-win` VM | ✅ pass in `eq-win` with the legacy `,5` key, 0.014 dB — after fixing F15–F17 (Run 4); composite key alone not loaded; on the host: not run |
+| L4 | **In-repo `Equalizer.dll` processes live audio** | agent, in the `eq-win` VM | ✅ pass in `eq-win` with the legacy `,5` key, 0.014 dB — after fixing F15–F17 (Run 4); composite key alone not loaded; on the host: not run (needs an elevated shell) |
 | L5 | Linux daemon: first compile, then a live PipeWire graph | agent, in the `eq-linux` VM | ✅ pass — after fixing F8–F10 (`TEST_RESULTS.md` Run 3) |
 | L6 | GUI smoke on Windows | agent | ⏳ |
 
