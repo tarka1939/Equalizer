@@ -50,7 +50,7 @@ from curvegen.response import evaluate_eq_response_db  # noqa: E402
 
 # Hard cap for anything played into a speaker: -6 dBFS. The GUI caps lower
 # and asks before -20 dBFS; this is the last line, for a typo or a bad setting.
-ACOUSTIC_MAX_AMP = 0.5
+ACOUSTIC_MAX_AMP = 10 ** (-6 / 20)      # 0.501
 LEVEL_DUR = 2.0                 # level-check sweep, seconds (same sweep shape)
 REF_HZ = 1000.0
 CRITERIA_MIN_HZ = 100.0         # "above 100 Hz", LIVE_TEST_PLAN.md L3
@@ -458,7 +458,7 @@ def devices_report():
 
 def check_amp(amp):
     if not (0.0 < amp <= ACOUSTIC_MAX_AMP):
-        raise SystemExit(f"--amp {amp} refused: must be > 0 and <= {ACOUSTIC_MAX_AMP} "
+        raise SystemExit(f"--amp {amp} refused: must be > 0 and <= {ACOUSTIC_MAX_AMP:.3f} "
                          f"({20 * np.log10(ACOUSTIC_MAX_AMP):+.0f} dBFS)")
 
 
