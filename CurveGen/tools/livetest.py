@@ -51,6 +51,7 @@ sys.path.insert(1, os.path.join(HERE, ".."))
 
 from report import make_report, write_json_report  # noqa: E402
 from curvegen import measurement  # noqa: E402
+from curvegen.target import deviation_db, load_target  # noqa: E402
 from curvegen.flatten import DEFAULT_BAND_HZ  # noqa: E402
 from curvegen.response import evaluate_eq_response_db  # noqa: E402
 
@@ -265,9 +266,18 @@ def parse_pairs(specs, what):
     return out
 
 
-def predict_report(config, channel_irs, calibration=None, smoothing=6):
+def _target_series(tgt, grid):
+    return [] if tgt is None else [{"name": f"target ({tgt.name})", "x": grid,
+                                    "y": tgt.at(grid), "style": "dotted"}]
+
+
+def predict_report(config, channel_irs, calibration=None, smoothing=6, target=None):
+    """`target` (a file path) judges against a target curve instead of flat."""
     chans = load_config(config)
+    tgt = load_target(target) if target else None
     plots, summary, data = [], [f"config: {config}"], {}
+    if tgt is not None:
+        summary.append(f"target: {target} (RMS figures are deviation from it)")
     for label, path in channel_irs:
         meas = Measured(path, calibration, fraction_of(smoothing))
         chan = chans[channel_index(label)]
@@ -280,8 +290,10 @@ def predict_report(config, channel_irs, calibration=None, smoothing=6):
                                  {"name": "correction incl. preamp", "x": meas.grid, "y": corr,
                                   "style": "dashed"},
                                  {"name": "predicted after (ref. 1 kHz)", "x": meas.grid,
-                                  "y": curve, "style": "solid"}]})
-        rb, rp = rms_above(meas.bands, meas.band_db), rms_above(meas.bands, band_pred)
+                                  "y": curve, "style": "solid"}]
+                                + _target_series(tgt, meas.grid)})
+        rb = rms_above(meas.bands, deviation_db(meas.bands, meas.band_db, tgt))
+        rp = rms_above(meas.bands, deviation_db(meas.bands, band_pred, tgt))
         summary.append(f"[{label}] preamp {chan['preamp']:+.2f} dB, {len(chan['filters'])} "
                        f"filters; RMS above {CRITERIA_MIN_HZ:g} Hz: before {rb:.2f} dB, "
                        f"predicted {rp:.2f} dB")
@@ -295,7 +307,7 @@ def predict_report(config, channel_irs, calibration=None, smoothing=6):
 
 
 def compare_report(config, before, after, calibration=None, smoothing=6, mode="parametric",
-                   reference_rms=None):
+                   reference_rms=None, target=None):
     """LIVE_TEST_PLAN.md L3.2-L3.5 for one corrected measurement.
 
     `before` / `after` are [(label, path)]; `reference_rms` {label: dB} is
@@ -303,10 +315,17 @@ def compare_report(config, before, after, calibration=None, smoothing=6, mode="p
     `config`: parametric (auto-EQ, the default) is judged by L3.3, L3.4 and
     "flatter"; graphic by L3.2 instead of L3.4. Without a graphic reference
     L3.4 is shown but not judged.
+
+    `target` (a file path): every RMS / worst-band figure is the deviation
+    from that target curve instead of from flat, so "flatter" reads "closer
+    to the target". The model check (L3.3) does not depend on it.
     """
     chans = load_config(config)
+    tgt = load_target(target) if target else None
     after_by = dict(after)
     criteria, plots, summary, data = [], [], [f"config: {config} ({mode})"], {}
+    if tgt is not None:
+        summary.append(f"target: {target} (RMS and worst band are deviation from it)")
     per_channel = len(before) > 1
     for label, bpath in before:
         if label not in after_by:
@@ -316,8 +335,10 @@ def compare_report(config, before, after, calibration=None, smoothing=6, mode="p
         chan = chans[channel_index(label)]
         pred_curve, pred_band = predicted(b, chan)
         bands = b.bands
-        rb, ra = rms_above(bands, b.band_db), rms_above(bands, a.band_db)
-        worst = worst_above(bands, a.band_db)
+        dev_b = deviation_db(bands, b.band_db, tgt)
+        dev_a = deviation_db(bands, a.band_db, tgt)
+        rb, ra = rms_above(bands, dev_b), rms_above(bands, dev_a)
+        worst = worst_above(bands, dev_a)
         model = worst_above(bands, np.asarray(a.band_db) - pred_band)
         grid = b.grid
         plots.append({"title": f"{label}: before / predicted / measured after (ref. 1 kHz)",
@@ -328,7 +349,8 @@ def compare_report(config, before, after, calibration=None, smoothing=6, mode="p
                                  {"name": "after (measured)", "x": grid, "y": a.on(grid),
                                   "style": "solid"},
                                  {"name": "after, bands", "x": bands, "y": a.band_db,
-                                  "style": "markers"}]})
+                                  "style": "markers"}]
+                                + _target_series(tgt, grid)})
         tag = f"{label}: " if per_channel else ""
         if mode == "graphic":
             criteria.append({"id": "L3.2", "text": f"{tag}RMS deviation above 100 Hz, one pass",
@@ -347,10 +369,13 @@ def compare_report(config, before, after, calibration=None, smoothing=6, mode="p
                              "value": ra, "threshold": ref, "unit": "dB",
                              "pass": None if ref is None else bool(ra <= ref)})
         criteria.append({"id": "L3.5" if per_channel else "flatter",
-                         "text": f"{tag}flatter than its own before (RMS above 100 Hz)",
+                         "text": f"{tag}flatter than its own before (RMS above 100 Hz)"
+                                 if tgt is None else
+                                 f"{tag}closer to the target than its own before (RMS above 100 Hz)",
                          "value": ra, "threshold": rb, "unit": "dB", "pass": bool(ra < rb)})
         summary.append(f"[{label}] RMS above 100 Hz: before {rb:.2f} dB, after {ra:.2f} dB, "
-                       f"predicted {rms_above(bands, pred_band):.2f} dB; worst band {worst:.2f} "
+                       f"predicted {rms_above(bands, deviation_db(bands, pred_band, tgt)):.2f} dB; "
+                       f"worst band {worst:.2f} "
                        f"dB; model error {model:.2f} dB")
         summary.append("Band (Hz)  " + " ".join(f"{x:>7.0f}" for x in bands))
         summary.append("before     " + " ".join(f"{v:>+7.2f}" for v in b.band_db))
@@ -790,11 +815,15 @@ def build_parser():
     sp = sub.add_parser("predict", help="Correction curve and predicted result")
     sp.add_argument("--config", required=True, help="Equalizer APO config")
     sp.add_argument("--channel-ir", action="append", required=True, metavar="LABEL=PATH")
+    sp.add_argument("--target", default=None, metavar="FILE",
+                    help="Target curve ('Hz dB' lines): judge deviation from it, not from flat")
     common(sp)
     sp = sub.add_parser("compare", help="L3.2-L3.5 for an after-measurement")
     sp.add_argument("--config", required=True)
     sp.add_argument("--before-ir", action="append", required=True, metavar="LABEL=PATH")
     sp.add_argument("--after-ir", action="append", required=True, metavar="LABEL=PATH")
+    sp.add_argument("--target", default=None, metavar="FILE",
+                    help="Target curve ('Hz dB' lines): judge deviation from it, not from flat")
     sp.add_argument("--mode", choices=("graphic", "parametric"), default="parametric",
                     help="Solver that made --config (default parametric, the auto-EQ)")
     sp.add_argument("--reference-rms", action="append", default=None, metavar="LABEL=DB",
@@ -828,12 +857,12 @@ def run(args):
         return analyze_irs(args.ir, cal, smoothing, args.label)
     if args.cmd == "predict":
         return predict_report(args.config, parse_pairs(args.channel_ir, "--channel-ir"), cal,
-                              smoothing)
+                              smoothing, args.target)
     if args.cmd == "compare":
         ref = {lbl: float(v) for lbl, v in parse_pairs(args.reference_rms, "--reference-rms")}
         return compare_report(args.config, parse_pairs(args.before_ir, "--before-ir"),
                               parse_pairs(args.after_ir, "--after-ir"), cal, smoothing,
-                              args.mode, ref)
+                              args.mode, ref, args.target)
     if args.cmd == "l2configs":
         return l2configs_report(args.out_dir)
     raise SystemExit(f"unknown command {args.cmd}")

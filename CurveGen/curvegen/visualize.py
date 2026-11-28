@@ -131,6 +131,7 @@ def build_report(
     ir: bool = False,
     harman: bool = False,
     max_gain_db: float = flatten.MAX_GAIN_DB,
+    target=None,
     q: Union[float, Sequence[float]] = 1.0,
     cpb_fraction: float = CPB_FRACTION,
 ) -> Report:
@@ -161,6 +162,7 @@ def build_report(
     _, analysis_mag1 = measurement.smooth_octave(freqs1, mag1, fraction=ANALYSIS_FRACTION)
     gains_db, preamp_db = flatten.compute_correction(
         freqs1, analysis_mag1, max_gain_db=max_gain_db, use_harman_target=harman,
+        target=target,
     )
     band_hz = flatten.DEFAULT_BAND_HZ
     sr_for_eval = sr1 if sr1 else DEFAULT_SAMPLE_RATE

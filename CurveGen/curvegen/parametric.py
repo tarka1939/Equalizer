@@ -417,6 +417,7 @@ def compute_parametric_correction(
     harman_blend: float = 0.5,
     auto_preamp: bool = True,
     sample_rate: float = DEFAULT_SAMPLE_RATE,
+    target=None,
 ) -> ParametricCurve:
     """
     Parametric counterpart to `flatten.compute_correction`.
@@ -424,7 +425,9 @@ def compute_parametric_correction(
     Takes the same measured response and target options, and returns filters
     whose centre frequency and Q were chosen by the solver rather than assumed.
     There is no `band_hz` or `q` parameter, because deciding those is the whole
-    point; `freq_range` and `q_range` bound the search instead.
+    point; `freq_range` and `q_range` bound the search instead. `target` is a
+    `target.TargetCurve` to aim for instead of flat (see
+    `flatten._target_curve`).
     """
     sr = float(sample_rate) if sample_rate else DEFAULT_SAMPLE_RATE
 
@@ -433,7 +436,8 @@ def compute_parametric_correction(
     if target_hz.size == 0:
         raise ValueError("no usable measurement points above MIN_FREQ_HZ")
 
-    target_db = _target_curve(target_hz, freqs, magnitude_db, use_harman_target, harman_blend)
+    target_db = _target_curve(target_hz, freqs, magnitude_db, use_harman_target, harman_blend,
+                              target)
 
     fc, q, gains, offset = solve_parametric_filters(
         target_hz, target_db,

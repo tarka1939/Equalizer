@@ -46,7 +46,8 @@ Project file (JSON, ``"format": "curvegen-eq-project"``, ``"version": 1``)
       "auto":    {"enabled": true,
                   "settings": {"filters": 10, "max_gain": 12.0, "harman": false,
                                "harman_blend": 0.5, "q_range": [0.5, 10],
-                               "freq_range": [20, 16000]},
+                               "freq_range": [20, 16000],
+                               "target": null},   # or {"name", "hz": [...], "db": [...]}
                   "filters": [FILTER, ...]},
       "graphic": {"enabled": true, "bands": 31, "gains_db": [0.0, ...]},  # len == bands
       "user":    {"enabled": true, "filters": [FILTER, ...]}
@@ -68,6 +69,7 @@ from typing import Dict, List, Optional, Sequence
 import numpy as np
 
 from . import measurement, parametric
+from .target import TargetCurve, deviation_db
 from .eqapo_export import _comment_lines, _format_hz
 
 FORMAT = "curvegen-eq-project"
@@ -195,6 +197,12 @@ def validate(project: Dict) -> Dict:
             f.setdefault("enabled", True)
             validate_filter(f, sr)
     project["auto"].setdefault("settings", {})
+    t = project["auto"]["settings"].get("target")
+    if t:
+        try:
+            TargetCurve.from_dict(t)
+        except (KeyError, TypeError, ValueError) as e:
+            raise ValueError(f"auto.settings.target: {e}") from None
     g = project.setdefault("graphic", {"enabled": True, "bands": DEFAULT_ISO_BANDS})
     g.setdefault("enabled", True)
     n = int(g.setdefault("bands", DEFAULT_ISO_BANDS))
@@ -307,22 +315,34 @@ def fit_auto(project: Dict, freqs: np.ndarray, magnitude_db: np.ndarray, **setti
     the solver references it to 1 kHz). `settings` go to
     parametric.compute_parametric_correction (filters, max_gain, harman,
     harman_blend, q_range, freq_range) and are stored in the project.
+
+    `target` (a target.TargetCurve, or None for flat / Harman) is what the
+    fit aims for; it is stored in the project's auto settings, points
+    included, so the project still plots against it without the file.
     """
+    target = settings.pop("target", None)
     s = {"filters": parametric.DEFAULT_FILTERS, "max_gain": parametric.MAX_GAIN_DB,
          "harman": False, "harman_blend": 0.5,
          "q_range": list(parametric.DEFAULT_Q_RANGE),
          "freq_range": list(parametric.DEFAULT_FREQ_RANGE)}
     s.update({k: v for k, v in settings.items() if v is not None})
+    s["target"] = target.to_dict() if target is not None else None
     curve = parametric.compute_parametric_correction(
         freqs, magnitude_db, n_filters=int(s["filters"]),
         q_range=tuple(s["q_range"]), freq_range=tuple(s["freq_range"]),
         max_gain_db=float(s["max_gain"]), use_harman_target=bool(s["harman"]),
         harman_blend=float(s["harman_blend"]), auto_preamp=False,
-        sample_rate=float(project["sample_rate"]))
+        sample_rate=float(project["sample_rate"]), target=target)
     project["auto"]["settings"] = s
     project["auto"]["filters"] = [
         make_filter("PK", fc, q, g) for fc, q, g in zip(curve.fc_hz, curve.q, curve.gains_db)]
     return project
+
+
+def project_target(project: Dict) -> Optional[TargetCurve]:
+    """The target curve the auto layer was fitted to, or None (flat / Harman)."""
+    t = (project.get("auto", {}).get("settings") or {}).get("target")
+    return TargetCurve.from_dict(t) if t else None
 
 
 def attach_measurement(project: Dict, ir_path: str, channel: int = 0,
@@ -446,21 +466,38 @@ def plot_report(project: Dict) -> Dict:
                f"user {len(layer_filters(project, 'user'))}"]
     data = {"preamp_db": pre, "bands": project["graphic"]["bands"],
             "band_hz": ISO_BANDS[project["graphic"]["bands"]]}
+    target = project_target(project)
+    if target is not None:
+        summary.append(f"Target: {target.name} ({len(target.hz)} points)")
+        data["target"] = target.name
     if m:
         meas = np.asarray(m["magnitude_db"], dtype=float)
         pred = meas + total
-        plots.append({"title": "Measured and predicted", "x_label": "Frequency (Hz)",
-                      "y_label": "Level (dB, 1 kHz = 0)", "log_x": True,
-                      "series": [{"name": "Measured", "x": grid, "y": meas, "style": "dashed"},
-                                 {"name": "Predicted with EQ", "x": grid, "y": pred,
-                                  "style": "solid"}],
-                      "hlines": [{"y": 0.0, "label": "flat"}]})
+        series2 = [{"name": "Measured", "x": grid, "y": meas, "style": "dashed"},
+                   {"name": "Predicted with EQ", "x": grid, "y": pred, "style": "solid"}]
+        if target is not None:
+            series2.append({"name": f"Target ({target.name})", "x": grid,
+                            "y": target.at(grid), "style": "dotted"})
+        plot2 = {"title": "Measured and predicted", "x_label": "Frequency (Hz)",
+                 "y_label": "Level (dB, 1 kHz = 0)", "log_x": True, "series": series2}
+        if target is None:
+            plot2["hlines"] = [{"y": 0.0, "label": "flat"}]
+        plots.append(plot2)
         band = (grid >= 100) & (grid <= 10000)
-        rms_before = float(np.sqrt(np.mean((meas[band] - meas[band].mean()) ** 2)))
-        rms_after = float(np.sqrt(np.mean((pred[band] - pred[band].mean()) ** 2)))
+
+        def rms(dev):
+            return float(np.sqrt(np.mean((dev[band] - dev[band].mean()) ** 2)))
+
+        rms_before, rms_after = rms(meas), rms(pred)
         summary.append(f"Deviation from flat, 100 Hz-10 kHz (RMS, level removed): "
                        f"measured {rms_before:.2f} dB, predicted {rms_after:.2f} dB")
         data.update(rms_measured_db=rms_before, rms_predicted_db=rms_after)
+        if target is not None:
+            tb = rms(deviation_db(grid, meas, target))
+            ta = rms(deviation_db(grid, pred, target))
+            summary.append(f"Deviation from the target, 100 Hz-10 kHz (RMS, level removed): "
+                           f"measured {tb:.2f} dB, predicted {ta:.2f} dB")
+            data.update(rms_measured_vs_target_db=tb, rms_predicted_vs_target_db=ta)
     return {"schema": "eq-livetest-report/1", "kind": "layers", "title": "EQ layers",
             "verdict": "info", "summary": summary, "criteria": [], "plots": plots,
             "files": {}, "data": data}

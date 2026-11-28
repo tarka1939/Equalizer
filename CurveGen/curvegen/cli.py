@@ -19,6 +19,7 @@ Examples
   eq-curvegen measure    --input ir.wav --ir --harman --output preset.json
   eq-curvegen eqapo      --input room.wav --output config.txt --harman
   eq-curvegen eqapo      --input ir.wav --ir --mode parametric --filters 8 --output config.txt
+  eq-curvegen eqapo      --input ir.wav --ir --target house_curve.txt --output config.txt
   eq-curvegen eqapo      --channel-input L=left.wav --channel-input R=right.wav --ir --output config.txt
   eq-curvegen eqapo      --input stereo_ir.wav --ir --channels L,R --output config.txt
   eq-curvegen visualize  --input room_before.wav --output report.png
@@ -39,6 +40,7 @@ from pathlib import Path
 
 from curvegen import (measurement, flatten, export, visualize, eqapo_export,
                       parametric, channels, layers)
+from curvegen import target as target_mod
 
 
 # ── Shared analysis pipeline (measure / eqapo) ────────────────────────────────
@@ -67,6 +69,21 @@ def _load(args: argparse.Namespace, path: str, channel: int):
     return freqs, mag_db, sr
 
 
+def _target(args: argparse.Namespace):
+    """The --target curve, loaded once per run (None without --target)."""
+    path = getattr(args, "target", None)
+    if not path:
+        return None
+    if getattr(args, "harman", False):
+        raise SystemExit("eq-curvegen: --target and --harman are alternatives; pick one")
+    cached = getattr(args, "_target_curve", None)
+    if cached is None:
+        cached = target_mod.load_target(path)
+        args._target_curve = cached
+        print(f"[curvegen] Target curve: {path} ({len(cached.hz)} points)")
+    return cached
+
+
 def _solve_graphic(args: argparse.Namespace, freqs, mag_db, sr):
     """Fixed 10-band solve.
 
@@ -84,6 +101,7 @@ def _solve_graphic(args: argparse.Namespace, freqs, mag_db, sr):
         auto_preamp=not args.no_preamp,
         q=getattr(args, "q", 1.0),
         sample_rate=float(sr) if sr else flatten.DEFAULT_SAMPLE_RATE,
+        target=_target(args),
     )
     return flatten.DEFAULT_BAND_HZ, gains_db, preamp_db
 
@@ -100,6 +118,7 @@ def _solve_parametric(args: argparse.Namespace, freqs, mag_db, sr):
         harman_blend=args.harman_blend,
         auto_preamp=not args.no_preamp,
         sample_rate=float(sr) if sr else parametric.DEFAULT_SAMPLE_RATE,
+        target=_target(args),
     )
 
 
@@ -365,6 +384,7 @@ def cmd_visualize(args: argparse.Namespace) -> int:
         output_channel=args.output_channel,
         ir=args.ir,
         harman=args.harman,
+        target=_target(args),
         max_gain_db=args.max_gain,
         q=args.q,
         cpb_fraction=args.cpb_fraction,
@@ -494,6 +514,7 @@ def cmd_autoeq(args: argparse.Namespace) -> int:
     freqs, sm = layers.attach_measurement(project, args.ir, args.channel, args.mic_cal)
     layers.fit_auto(project, freqs, sm, filters=args.filters, max_gain=args.max_gain,
                     harman=args.harman, harman_blend=args.harman_blend,
+                    target=_target(args),
                     q_range=list(args.q_range), freq_range=list(args.freq_range))
     print()
     print("  Filter   Fc (Hz)        Q   Gain (dB)")
@@ -547,6 +568,9 @@ def main(argv: "list[str] | None" = None) -> None:
     p_meas.add_argument("--harman-blend", type=float, default=0.5,
                         help="Harman blend amount, 0 = flat target, 1 = full Harman (default: 0.5). "
                              "Only meaningful with --harman.")
+    p_meas.add_argument("--target",   default=None, metavar="FILE",
+                        help="Target / house curve file ('Hz dB' lines, REW format): the response "
+                             "wanted after correction, instead of flat. Not with --harman.")
     p_meas.add_argument("--channel",  type=int, default=0, help="Audio channel to use (default: 0)")
     p_meas.add_argument("--max-gain", type=float, default=12.0, help="Max gain per band in dB")
     p_meas.add_argument("--no-preamp", action="store_true", help="Disable auto preamp headroom")
@@ -576,6 +600,9 @@ def main(argv: "list[str] | None" = None) -> None:
     p_eqapo.add_argument("--harman-blend", type=float, default=0.5,
                           help="Harman blend amount, 0 = flat target, 1 = full Harman (default: 0.5). "
                                "Only meaningful with --harman.")
+    p_eqapo.add_argument("--target",   default=None, metavar="FILE",
+                          help="Target / house curve file ('Hz dB' lines, REW format): the response "
+                             "wanted after correction, instead of flat. Not with --harman.")
     p_eqapo.add_argument("--channel",  type=int, default=0, help="Audio channel to use (default: 0)")
     p_eqapo.add_argument("--max-gain", type=float, default=12.0, help="Max gain per band in dB")
     p_eqapo.add_argument("--no-preamp", action="store_true", help="Disable auto preamp headroom")
@@ -644,6 +671,8 @@ def main(argv: "list[str] | None" = None) -> None:
     p_vis.add_argument("--channel",         type=int, default=0, help="Channel to use for --input (default: 0)")
     p_vis.add_argument("--output-channel",  type=int, default=0, help="Channel to use for --recorded-output (default: 0)")
     p_vis.add_argument("--harman",          action="store_true", help="Blend toward Harman 2018 target")
+    p_vis.add_argument("--target",          default=None, metavar="FILE",
+                       help="Target / house curve file ('Hz dB' lines). Not with --harman.")
     p_vis.add_argument("--max-gain",        type=float, default=flatten.MAX_GAIN_DB, help="Max gain per band in dB")
     p_vis.add_argument("--q",               type=float, default=1.0, help="Shared Q factor for every band (default: 1.0)")
     p_vis.add_argument("--cpb-fraction",    type=float, default=visualize.CPB_FRACTION,
@@ -679,6 +708,9 @@ def main(argv: "list[str] | None" = None) -> None:
     p_auto.add_argument("--max-gain", type=float, default=parametric.MAX_GAIN_DB)
     p_auto.add_argument("--harman", action="store_true")
     p_auto.add_argument("--harman-blend", type=float, default=0.5)
+    p_auto.add_argument("--target", default=None, metavar="FILE",
+                        help="Target / house curve file ('Hz dB' lines, REW format), stored in "
+                             "the project. Not with --harman.")
     p_auto.add_argument("--q-range", type=float, nargs=2, default=list(parametric.DEFAULT_Q_RANGE))
     p_auto.add_argument("--freq-range", type=float, nargs=2, default=list(parametric.DEFAULT_FREQ_RANGE))
     p_auto.add_argument("--eqapo", default=None, help="Also write the combined Equalizer APO config")

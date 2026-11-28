@@ -81,6 +81,7 @@ def _target_curve(
     magnitude_db: np.ndarray,
     use_harman_target: bool,
     harman_blend: float,
+    target=None,
 ) -> np.ndarray:
     """
     The correction curve we *want* the EQ to produce, in dB, evaluated at
@@ -98,7 +99,17 @@ def _target_curve(
 
     The Harman term folds out of the original blend algebra exactly:
     `(1-b)*(-m + r) + b*(-m + r + h)` == `-m + r + b*h`.
+
+    `target` is a `target.TargetCurve` (your own target or house curve): the
+    response wanted after correction, used in place of flat as
+    `+ T(f) - T(1 kHz)`. It and the Harman blend are alternatives; asking for
+    both raises ValueError rather than guessing how to combine them.
     """
+    if target is not None:
+        if use_harman_target:
+            raise ValueError("choose either a target curve or the Harman target, not both")
+        from .target import correction_target_db
+        return correction_target_db(at_hz, freqs, magnitude_db, target)
     log_freqs = np.log10(np.maximum(freqs, 1e-6))
     ref_1khz_db = np.interp(np.log10(1000.0), log_freqs, magnitude_db)
     target = ref_1khz_db - np.interp(np.log10(at_hz), log_freqs, magnitude_db)
@@ -215,6 +226,7 @@ def compute_correction(
     q: float = 1.0,
     sample_rate: float = DEFAULT_SAMPLE_RATE,
     solver: str = "cascade",
+    target=None,
 ) -> Tuple[np.ndarray, float]:
     """
     Compute per-band correction gains that flatten the measured response.
@@ -229,6 +241,8 @@ def compute_correction(
     max_gain_db          : maximum allowed gain magnitude per band
     use_harman_target    : blend toward Harman 2018 target instead of flat
     harman_blend         : 0 = pure flat target, 1 = pure Harman target
+    target               : a target.TargetCurve to aim for instead of flat
+                           (not together with use_harman_target)
     auto_preamp          : if True, return a negative preamp to avoid clipping
     q                    : Q the playback chain will use for every band. It
                            must match what actually gets applied: with
@@ -284,7 +298,8 @@ def compute_correction(
         # ask for exactly that. Wrong whenever the bands overlap -- see this
         # module's docstring. Kept so the defect stays reproducible.
         gains_db = np.clip(
-            _target_curve(bands, freqs, magnitude_db, use_harman_target, harman_blend),
+            _target_curve(bands, freqs, magnitude_db, use_harman_target, harman_blend,
+                          target),
             -max_gain_db, max_gain_db,
         )
     elif solver == "cascade":
@@ -294,7 +309,8 @@ def compute_correction(
         target_hz = freqs[usable_mask] if np.any(usable_mask) else freqs
         gains_db = solve_cascade_gains(
             target_hz,
-            _target_curve(target_hz, freqs, magnitude_db, use_harman_target, harman_blend),
+            _target_curve(target_hz, freqs, magnitude_db, use_harman_target, harman_blend,
+                          target),
             bands, q=q, sample_rate=sr, max_gain_db=max_gain_db,
         )
     else:

@@ -243,27 +243,9 @@ def load_calibration(path: str) -> Tuple[np.ndarray, np.ndarray]:
     Raises ValueError when fewer than two usable points are found, so a wrong
     file (a WAV, a config) fails loudly instead of calibrating with nothing.
     """
-    freqs, devs = [], []
-    with open(path, encoding="utf-8", errors="replace") as f:
-        for raw in f:
-            fields = raw.replace(",", " ").replace(";", " ").replace("\t", " ").split()
-            if len(fields) < 2:
-                continue
-            try:
-                hz, db = float(fields[0]), float(fields[1])
-            except ValueError:
-                continue
-            if not (np.isfinite(hz) and np.isfinite(db)) or hz <= 0:
-                continue
-            freqs.append(hz)
-            devs.append(db)
-    if len(freqs) < 2:
-        raise ValueError(f"{path}: no calibration data found (expected lines of "
-                         "'frequency_hz deviation_db')")
-    hz = np.asarray(freqs, dtype=float)
-    db = np.asarray(devs, dtype=float)
-    hz, first = np.unique(hz, return_index=True)    # sorts, keeps the first of duplicates
-    return hz, db[first]
+    # The same text format as a target curve file (target.read_freq_db).
+    from .target import read_freq_db
+    return read_freq_db(path, "calibration data")
 
 
 def apply_calibration(freqs: np.ndarray, magnitude_db: np.ndarray,
