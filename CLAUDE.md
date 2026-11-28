@@ -152,6 +152,8 @@ This repo should be kept clean and current:
 English paths below; every file has a Polish twin under `docs/pl/`.
 
 - [`docs/en/README.md`](docs/en/README.md) — quick start, build, project structure
+- [`docs/en/DOCUMENTATION.md`](docs/en/DOCUMENTATION.md) — the whole project in one
+  file: a summary of every doc below, with links into them
 - [`docs/en/ARCHITECTURE.md`](docs/en/ARCHITECTURE.md) — deep architecture reference
 - [`docs/en/LOCAL_TEST_GUIDE.md`](docs/en/LOCAL_TEST_GUIDE.md) — Guide to conducting tests
 - [`docs/en/TEST_PLAN.md`](docs/en/TEST_PLAN.md) — end-to-end verification procedure, cold

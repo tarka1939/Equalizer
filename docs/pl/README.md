@@ -15,6 +15,8 @@ Windowsowa **DLL APO** (`Equalizer/` → kompilowana do `Equalizer.dll`)
 zapewnia istniejące podpięcie do Windows Audio Engine. Na Linuksie demon
 używa **węzła filtra PipeWire**.
 
+> Cały projekt w jednym pliku: [`DOCUMENTATION.md`](DOCUMENTATION.md).
+>
 > Pierwszy raz w tym repozytorium? [`ARCHITECTURE.md`](ARCHITECTURE.md)
 > pokazuje, jak moduły faktycznie do siebie pasują (przepływ danych, model
 > bezpieczeństwa czasu rzeczywistego, protokół IPC, znane luki), dokładniej

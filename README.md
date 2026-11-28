@@ -11,6 +11,7 @@ i dopracowanie — w jednym pakiecie.*
 | | English | Polski |
 |---|---|---|
 | Overview, build, quick start | [docs/en/README.md](docs/en/README.md) | [docs/pl/README.md](docs/pl/README.md) |
+| Whole project in one file | [docs/en/DOCUMENTATION.md](docs/en/DOCUMENTATION.md) | [docs/pl/DOCUMENTATION.md](docs/pl/DOCUMENTATION.md) |
 | Architecture | [docs/en/ARCHITECTURE.md](docs/en/ARCHITECTURE.md) | [docs/pl/ARCHITECTURE.md](docs/pl/ARCHITECTURE.md) |
 | Test plan (phases 0–5) | [docs/en/TEST_PLAN.md](docs/en/TEST_PLAN.md) | [docs/pl/TEST_PLAN.md](docs/pl/TEST_PLAN.md) |
 | Live test plan (L0–L6) | [docs/en/LIVE_TEST_PLAN.md](docs/en/LIVE_TEST_PLAN.md) | [docs/pl/LIVE_TEST_PLAN.md](docs/pl/LIVE_TEST_PLAN.md) |

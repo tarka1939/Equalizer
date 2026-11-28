@@ -13,6 +13,8 @@ A cross-platform system-level equalizer with three cooperating modules:
 The Windows **APO DLL** (`Equalizer/` → compiled to `Equalizer.dll`) provides the
 existing Windows Audio Engine hook. On Linux the daemon uses a **PipeWire filter node**.
 
+> The whole project in one file: [`DOCUMENTATION.md`](DOCUMENTATION.md).
+>
 > New to this repo? [`ARCHITECTURE.md`](ARCHITECTURE.md) walks through how
 > the modules actually fit together (data flow, RT-safety model, IPC
 > protocol, known gaps) in more depth than this README.
