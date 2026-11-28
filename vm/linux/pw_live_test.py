@@ -413,6 +413,8 @@ def run(args):
                           lambda: layers_e2e(rig, fs, tol, out, record)),
                          ("L5.4k curve layer as a FIR via layers --preset + send",
                           lambda: curve_layer_e2e(rig, fs, tol, out, record)),
+                         ("L5.4l every filter type via layers --preset + send",
+                          lambda: filter_types_e2e(rig, fs, tol, out, record)),
                          ("L5.4h graph rate change to 44.1 kHz",
                           lambda: rate_change(rig, record, tol))):
             try:
@@ -523,7 +525,38 @@ def layers_e2e(rig, fs, tol, out, record):
     p["graphic"]["gains_db"][layers.ISO_BANDS[31].index(1000)] = 2.0
     p["graphic"]["gains_db"][layers.ISO_BANDS[31].index(8000)] = -1.5
     p["user"]["filters"] = [layers.make_filter("LSC", 80, 0.7, 3.0), layers.make_filter("HSC", 9000, 0.7, -2.0)]
-    proj, preset = out / "eq_project.json", out / "engine.json"
+    send_project(rig, fs, tol, out, record, name, p, "eq_project")
+
+
+def filter_types_e2e(rig, fs, tol, out, record):
+    """Every type an EQ project's user layer takes (curvegen/filters.py):
+    the eight engine biquads, corner shelves by slope, and Butterworth
+    LP / HP at 24 and 48 dB/oct -- expanded by `layers --preset` into the
+    biquads Equalizer APO would build, sent with set_filters, measured."""
+    from curvegen import layers
+    name = "L5.4l every filter type via layers --preset + send"
+    p = layers.new_project(fs, 31)
+    p["graphic"]["enabled"] = False
+    p["user"]["filters"] = [
+        layers.make_filter("HP", 25, 0.7071, slope_db=24),
+        layers.make_filter("LS", 120, 1, 5.0, slope_db=12),
+        layers.make_filter("PK", 1000, 2, -3.0),
+        layers.make_filter("NO", 3150, 4),
+        layers.make_filter("BP", 2000, 0.4),
+        layers.make_filter("AP", 500, 0.7),
+        layers.make_filter("HS", 6000, 1, -4.0, slope_db=6),
+        layers.make_filter("LP", 0.4 * fs, 0.7071, slope_db=48),
+        layers.make_filter("LSC", 60, 0.7, 1.5),
+        layers.make_filter("HSC", 12000, 0.7, 6.0, enabled=False),
+    ]
+    send_project(rig, fs, tol, out, record, name, p, "filter_types")
+
+
+def send_project(rig, fs, tol, out, record, name, p, stem):
+    """Save `p`, `eq-curvegen layers --preset` it, `send` it, measure the
+    daemon against both the preset and what the EQ tab draws."""
+    from curvegen import export, layers
+    proj, preset = out / f"{stem}.json", out / f"{stem}_engine.json"
     layers.save_project(p, str(proj))
     configure()
     cli = [sys.executable, "-m", "curvegen.cli"]
@@ -546,8 +579,10 @@ def layers_e2e(rig, fs, tol, out, record):
     drawn = layers.total_response_db(p, grid) + layers.preamp_db(p)
     meas = transfer_db(rec[:, 0].astype(float), sig[:, 0].astype(float), fs, grid)
     vs_drawn = float(np.max(np.abs(meas - drawn)))
-    record(name, all(c["pass"] for c in ch) and vs_drawn <= tol and state.get("curve") == "filters",
+    record(name, all(c["pass"] for c in ch) and vs_drawn <= tol and state.get("curve") == "filters"
+           and len(state.get("filters", [])) == len(filters),
            filters=len(filters), active=sum(f["enabled"] for f in filters), preamp_db=pre,
+           types=sorted({f["type"] for f in filters}),
            max_err_vs_project_db=round(vs_drawn, 4), send_output=s.stdout.strip().splitlines(),
            channels=ch)
 
