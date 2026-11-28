@@ -1,0 +1,321 @@
+# System Equalizer
+
+*[English](../en/README.md) · Polski*
+
+Wieloplatformowy equalizer na poziomie systemu, złożony z trzech
+współpracujących modułów:
+
+| Moduł | Język | Przeznaczenie |
+|--------|----------|---------|
+| **DSP / demon** (`daemon/`, `DSP/`) | C++ 17 | Przetwarzanie dźwięku w czasie rzeczywistym, serwer IPC |
+| **GUI** (`GUI/`) | C# / Avalonia | 10-pasmowa wizualizacja + ustawienia |
+| **CurveGen** (`CurveGen/`) | Python 3.11+ | Generowanie krzywych korekcji pomieszczenia |
+
+Windowsowa **DLL APO** (`Equalizer/` → kompilowana do `Equalizer.dll`)
+zapewnia istniejące podpięcie do Windows Audio Engine. Na Linuksie demon
+używa **węzła filtra PipeWire**.
+
+> Pierwszy raz w tym repozytorium? [`ARCHITECTURE.md`](ARCHITECTURE.md)
+> pokazuje, jak moduły faktycznie do siebie pasują (przepływ danych, model
+> bezpieczeństwa czasu rzeczywistego, protokół IPC, znane luki), dokładniej
+> niż ten README.
+
+---
+
+## Budowanie
+
+### Demon C++ + DSP (Linux)
+
+```bash
+sudo apt install cmake libpipewire-0.3-dev
+cmake -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build -j$(nproc)
+# Wynik: build/eq-daemon  i  build/WavEqTest
+```
+
+### DLL APO w C++ (Windows — Visual Studio)
+
+Otwórz `Equalizer.sln` → zbuduj projekt **Equalizer** (Release|x64).
+
+### GUI (wieloplatformowe, wymaga .NET 8 SDK)
+
+```bash
+cd GUI
+dotnet run          # rozwój
+dotnet publish -c Release   # wersja produkcyjna
+dotnet test ../GUI.Tests    # testy view modeli / serwisów (atrapy narzędzi, nic nie gra)
+```
+
+#### Testy na żywo z GUI (Windows)
+
+Zakładka **Measure & Test** uruchamia z przycisków L2 (cyfrowy loopback) i L3
+(pętla akustyczna) z [`LIVE_TEST_PLAN.md`](LIVE_TEST_PLAN.md). Wybierasz
+urządzenia, sprawdzasz poziom, mierzysz L i R (sweep, MLS albo szum), a potem
+generujesz, stosujesz i ponownie mierzysz krzywą. Każdy wykres i werdykt
+pochodzi z raportów JSON narzędzi.
+
+Zakładka **EQ** składa dopasowany auto-EQ, korektor graficzny ISO
+(10/15/31 pasm) i Twoje własne filtry PK/LSC/HSC w jedną konfigurację
+Equalizer APO.
+
+Bezpieczeństwo:
+
+- Nic nie gra przy starcie ani bez potwierdzenia.
+- Poziom zaczyna się od −30 dBFS i jest ograniczony do −6 dBFS.
+- `config.txt` jest zmieniany tylko w sesji testowej z kopią zapasową
+  (`Include: live_test.txt`).
+
+Lista kontrolna operatora to [`GUI_LIVE_TESTS.md`](GUI_LIVE_TESTS.md).
+
+### CurveGen w Pythonie
+
+```bash
+cd CurveGen
+pip install -e ".[dev]"
+eq-curvegen --help
+```
+
+---
+
+## Szybki start (Linux)
+
+```bash
+# 1. Uruchom demona (podłączy się do PipeWire)
+./build/eq-daemon &
+
+# 2. Wygeneruj preset korekcji pomieszczenia z pomiaru
+eq-curvegen measure --input my_room.wav --output my_preset.json --harman
+
+# 2b. (opcjonalnie) Sprawdź krzywą wizualnie: nagrane wejście, wygenerowana
+#     krzywa, matematycznie oczekiwane wyjście i (jeśli je masz) drugi,
+#     prawdziwy pomiar po korekcji -- każde jako widok FFT i 1/3 oktawy (CPB).
+eq-curvegen visualize --input my_room.wav --output validation_report.png
+
+# 3. Uruchom GUI
+cd GUI && dotnet run
+
+# 4. W GUI: "Open Preset" → my_preset.json
+#    Albo kliknij "Room Correction", żeby uruchomić CurveGen z GUI.
+```
+
+## Walidacja offline przez Equalizer APO
+
+Repozytoryjne APO dla Windows i demon mają znane luki, które dziś
+uniemożliwiają użycie ich do sprawdzenia matematyki generowania krzywych na
+prawdziwym odtwarzaniu (zob.
+[`ARCHITECTURE.md` §7.1–§7.3](ARCHITECTURE.md#7-znane-problemy-i-rozbieżności)).
+Obejściem jest `eq-curvegen eqapo`, które zapisuje tę samą wygenerowaną
+krzywą jako plik konfiguracyjny [Equalizer APO](https://equalizerapo.com)
+zamiast własnego formatu presetu JSON tego projektu:
+
+```bash
+eq-curvegen eqapo --input my_room.wav --output my_curve.txt --harman
+```
+
+Domyślnie jest to **dopasowany auto-EQ**: solver wybiera częstotliwość
+środkową, Q i wzmocnienie każdego filtra (`--mode parametric`, `--filters`
+ogranicza ich liczbę). `--mode graphic` zapisuje zamiast tego dziesięć
+filtrów na stałych środkach pasm ISO ze wspólnym Q — kształt, który potrafi
+zastosować `DSP::Equalizer10Band`:
+
+```bash
+eq-curvegen eqapo --input my_room.wav --ir --filters 8 --output my_curve.txt
+eq-curvegen eqapo --input my_room.wav --ir --mode graphic --output my_graphic_curve.txt
+```
+
+To znacznie lepiej dopasowuje prawdziwe defekty — wąski mod pomieszczenia
+przy 90 Hz, który stała siatka zostawia z błędem 6,7 dB, jeden filtr koryguje
+do 0,6 dB — ale wynik da się zastosować **tylko przez Equalizer APO**: schemat
+presetu JSON i własny DSP tego projektu mają na sztywno dziesięć pasm ze
+wspólnym Q. Zob. [`ARCHITECTURE.md` §6](ARCHITECTURE.md#6-curvegen-curvegen).
+
+### Warstwowy EQ: auto-EQ + korektor graficzny ISO + Twoje filtry
+
+Do strojenia na ucho na wierzchu korekcji CurveGen prowadzi **projekt EQ**
+(JSON, `curvegen/layers.py`) z trzema warstwami, łączonymi w jedną
+konfigurację Equalizer APO z jednym automatycznym przedwzmacniaczem:
+
+1. **Auto-EQ** — opisana wyżej dopasowana korekcja, dopasowana do pomiaru.
+2. **Korektor graficzny** — pasma ISO do wyboru: 10 (1/1 oktawy),
+   15 (2/3 oktawy) lub 31 (1/3 oktawy, domyślnie), każde ±12 dB.
+3. **Parametryczny EQ użytkownika** — Twoje własne filtry `PK`, `LSC` i
+   `HSC`.
+
+```bash
+eq-curvegen autoeq --ir room_L.wav --mic-cal umik.txt --project eq.json --eqapo eq.txt --json plot.json
+eq-curvegen layers --project eq.json --bands 15 --eqapo eq.txt     # po edycji eq.json
+```
+
+Ponowne uruchomienie `autoeq` na istniejącym projekcie zastępuje tylko
+warstwę auto; Twoje ustawienia graficzne i parametryczne zostają. `--json`
+zapisuje raport wykresów (każda warstwa, ich suma, odpowiedź zmierzona i
+przewidywana), który rysuje GUI.
+
+### Metody pomiaru
+
+Każda metoda daje odpowiedź impulsową, więc wszystko powyżej działa z każdą z
+nich: **sweep logarytmiczny** (`tools/sweep.py`, domyślny), **MLS** i
+**dwukanałowy szum różowy lub biały** (H1, z koherencją) w
+`curvegen/excitation.py`, oraz porównanie, które nakłada je na siebie. Zob.
+[`curvegen-tools.md`](curvegen-tools.md).
+
+### Korekcja osobno dla kanałów (lewy/prawy)
+
+Głośniki rzadko stoją symetrycznie, więc rzadko potrzebują tej samej krzywej.
+Zmierz każdy głośnik osobno — narzędzia przechwytywania potrafią odtwarzać
+sweep przez jeden kanał naraz:
+
+```bash
+cd CurveGen/tools && python capture.py --channels L,R --prefix room
+```
+
+a potem wygeneruj osobną korekcję dla każdego kanału:
+
+```bash
+eq-curvegen eqapo --channel-input L=room_L.wav --channel-input R=room_R.wav \
+                  --ir --mode parametric --output my_curve.txt
+```
+
+To zapisuje blok `Channel:` dla każdego głośnika. Jeśli masz już jeden
+wielokanałowy plik pomiarowy, `--input room.wav --channels L,R` go rozdzieli.
+Dodaj `--match-channels`, żeby wyrównać też różnice poziomów *między*
+głośnikami — domyślnie wyłączone, bo przy jednym mikrofonie zmierzona
+nierównowaga to często pozycja mikrofonu, a nie głośniki. Zob.
+[`ARCHITECTURE.md` §6](ARCHITECTURE.md#6-curvegen-curvegen).
+
+Potem zainstaluj Equalizer APO i albo wklej zawartość `my_curve.txt` do jego
+`config.txt`, albo odwołaj się do niego linią `Include: <ścieżka>`. Zob.
+[`ARCHITECTURE.md` §6](ARCHITECTURE.md#6-curvegen-curvegen), dlaczego istnieje
+to jako osobna ścieżka, a nie rozszerzenie `measure`.
+
+---
+
+## Protokół IPC
+
+Demon udostępnia gniazdo JSON-line pod `/tmp/eq-daemon.sock` (Linux) albo
+`\\.\pipe\eq-daemon` (Windows, w przyszłości). Zob.
+[`ipc_protocol.md`](ipc_protocol.md).
+
+## Format presetu
+
+Presety EQ to pliki JSON zgodne z
+[`shared/preset_schema.json`](../../shared/preset_schema.json).
+
+## Diagramy
+
+[`docs/diagrams/dsp_execution_pipeline.svg`](../diagrams/dsp_execution_pipeline.svg) i
+[`docs/diagrams/curvegen_data_flow_pipeline.svg`](../diagrams/curvegen_data_flow_pipeline.svg)
+pokazują faktyczną kolejność wykonania w modułach DSP i CurveGen -- omówienie
+w [`ARCHITECTURE.md`](ARCHITECTURE.md#1-mapa-systemu).
+
+## Wizualizacja
+
+`eq-curvegen visualize` rysuje 4-panelowy raport (nagrane wejście,
+wygenerowana krzywa, oczekiwane wyjście, nagrane wyjście) z widokiem FFT i
+1/3 oktawy (CPB) w każdym panelu, dzięki czemu wygenerowaną krzywą korekcji
+można sprawdzić względem prawdziwych pomiarów bez polegania na własnym APO
+lub demonie tego projektu (zob. `ARCHITECTURE.md` §7.1-7.3, dlaczego ta
+ścieżka nie jest jeszcze wiarygodna). Czwarty panel jest opcjonalny --
+pomiń `--recorded-output`, jeśli nie mierzyłeś ponownie po zastosowaniu
+korekcji. Formaty plików pomiarowych inne niż czytnik WAV tego projektu można
+dodać przez mały rejestr wtyczek w `curvegen/loaders.py`; pełne wyjaśnienie
+w `ARCHITECTURE.md` §6.1-6.2.
+
+---
+
+## Testy
+
+```bash
+# C++ (rdzeń DSP, protokół/stan demona i niezależne od Windows części
+# projektu APO — wszystko buduje się bez PipeWire i bez narzędzi Windows)
+cmake -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build -j$(nproc)
+ctest --test-dir build --output-on-failure
+
+# Python (CurveGen)
+cd CurveGen && pip install -e ".[dev]" && pytest tests/ -v
+
+# Tylko Windows: zachowanie COM/rejestru DLL APO (buduj w Visual Studio)
+# Equalizer/tests/EqualizerRegistryUtilTests.vcxproj
+# Equalizer/tests/EqualizerComExportsTests.vcxproj
+```
+
+Do weryfikacji od początku do końca — od czystego checkoutu po prawdziwą
+akustyczną pętlę korekcji pomieszczenia — postępuj według
+[`TEST_PLAN.md`](TEST_PLAN.md); [`TEST_RESULTS.md`](TEST_RESULTS.md) zapisuje,
+co faktycznie się stało przy jego wykonaniu, łącznie ze zmierzoną zbieżnością
+(odchylenie RMS 4,19 → 0,90 dB w dwóch przejściach) i defektami, które
+przebieg ujawnił. Narzędzia do przechwytywania sweepu i dekonwolucji dla tej
+pętli są w [`CurveGen/tools/`](../../CurveGen/tools).
+
+Dokładnie co jest pokryte, a co nie, opisuje
+[`ARCHITECTURE.md`](ARCHITECTURE.md#9-strategia-testów-co-jest-pokryte-a-co-nie).
+View modele i serwisy testów na żywo i warstw EQ w GUI są testowane w
+`GUI.Tests` (`dotnet test GUI.Tests`, z atrapą uruchamiania procesów —
+żadne narzędzie nie startuje, nic nie gra); pierwotna zakładka Equalizer nie
+jest. Ścieżki APO/WASAPI dla Windows są teraz częściowo pokryte (matematyka
+wzmocnienia/EQ/obcinania, zaślepka WASAPI i zachowanie COM/rejestru mają
+testy), ale `LockForProcess()`, `DllRegisterServer`/`DllUnregisterServer` i
+prawdziwe backendy PipeWire/CoreAudio nadal nie są testowane.
+
+---
+
+## Struktura projektu
+
+```
+Equalizer/
+├── CMakeLists.txt          # Główny build (biblioteka DSP + demon + WavEqTest)
+├── DSP/                    # Niezależny od platformy biquad / 10-pasmowy EQ (C++)
+│   └── OverlapAdd.{h,cpp}  # Silnik splotu blokowego FFT (przygotowanie pod FIR, jeszcze niepodłączony)
+├── daemon/                 # Wieloplatformowy demon audio (C++)
+│   ├── main.cpp
+│   ├── eq_state.h          # Bezblokadowy stan RT↔nie-RT
+│   ├── audio_backend.h     # Abstrakcyjny interfejs backendu
+│   ├── ipc_server.{h,cpp}  # Serwer JSON-line na gnieździe Unix
+│   ├── pipewire_backend.{h,cpp}  # Filtr PipeWire dla Linuksa
+│   └── wasapi_backend.h    # Windows WASAPI (zaślepka)
+├── GUI/                    # GUI w C# / Avalonia
+│   ├── GUI.csproj
+│   ├── Views/
+│   │   ├── MainWindow.axaml    # Zakładki: Equalizer / Measure & Test / EQ
+│   │   ├── MeasureView.axaml   # Testy na żywo (L2/L3) z przycisków
+│   │   ├── EqLayersView.axaml  # Auto-EQ + korektor graficzny ISO + filtry użytkownika
+│   │   ├── PlotView.cs         # Rysuje wykresy z raportu narzędzia; eksport PNG
+│   │   └── EqCurveView.cs      # Własne płótno krzywej
+│   ├── ViewModels/             # MainViewModel, MeasureViewModel, EqLayersViewModel
+│   ├── Models/                 # LiveTestReport (JSON raportu), EqProject (JSON warstw)
+│   └── Services/               # IpcClient, LiveTestService, EqApoSession, ResultsStore, ProcessRunner
+├── GUI.Tests/              # Testy xUnit GUI (atrapa uruchamiania procesów, foldery tymczasowe)
+├── CurveGen/               # Akustyczny generator krzywych w Pythonie
+│   ├── pyproject.toml
+│   └── curvegen/
+│       ├── measurement.py  # Wczytywanie WAV, PSD, wygładzanie
+│       ├── excitation.py   # MLS + dwukanałowy szum różowy/biały (H1) -> IR; porównanie metod
+│       ├── flatten.py      # Solver graficzny: wzmocnienia na stałej siatce 10 pasm
+│       ├── layers.py       # Projekt EQ: auto-EQ + graficzny ISO (10/15/31) + PK/LSC/HSC użytkownika -> jedna konfiguracja APO
+│       ├── parametric.py   # Solver parametryczny: wybiera Fc, Q i wzmocnienie każdego filtra
+│       ├── channels.py     # Układy kanałów + kontenery krzywych na kanał
+│       ├── response.py     # Model odpowiedzi kaskady biquadów
+│       ├── export.py       # Zapis/odczyt presetu JSON
+│       ├── loaders.py      # Wymienny rejestr czytników plików pomiarowych
+│       ├── visualize.py    # Generator 4-etapowego raportu walidacyjnego FFT+CPB
+│       ├── eqapo_export.py   # Eksport konfiguracji Equalizer APO (walidacja offline)
+│       └── cli.py          # measure / eqapo / autoeq / layers / visualize / plot / send
+├── Equalizer/              # DLL APO dla Windows (istniejąca)
+│   ├── ApoDsp.{h,cpp}      # Matematyka wzmocnienia/EQ/obcinania na blok (wieloplatformowa, z testami)
+│   ├── RegistryUtil.{h,cpp} # Pomocnicze funkcje rejestru za Dll(Un)RegisterServer (tylko Windows, z testami)
+│   └── tests/              # Testy BandEqualizer/ApoDsp (CMake) + testy COM/rejestru (.vcxproj tylko dla Windows)
+├── docs/
+│   ├── en/                 # Ta dokumentacja (po angielsku)
+│   ├── pl/                 # To samo po polsku
+│   └── diagrams/
+├── installer/              # Pliki INF dla Windows
+├── shared/
+│   └── preset_schema.json  # Schemat JSON plików presetów
+├── Tools/WavEqTest.cpp     # Samodzielny procesor WAV
+└── vm/                     # Jednorazowe testowe VM (zob. vm.md)
+```
+
+---
+
+*Autor: Krzysztof Tarka · 2026*
