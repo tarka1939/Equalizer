@@ -374,6 +374,9 @@ public class EqLayersTests : IDisposable
         {
             new EqFilter("PK", 120, 2, -6), new EqFilter("PK", 2500, 4, 3, false), new EqFilter("LSC", 80, 0.7, 2),
         }, daemon.Filters);
+        Assert.Equal(3, daemon.FilterChannels!.Count);   // passed along, all channels here
+        Assert.All(daemon.FilterChannels, Assert.Null);
+        Assert.Empty(daemon.ChannelGainsDb!);
         Assert.True(daemon.Disposed);
         Assert.Contains("eq-daemon now runs", vm.Eq.Status);
         Assert.False(File.Exists(live));                 // Equalizer APO untouched
@@ -525,6 +528,32 @@ public class EqLayersTests : IDisposable
         Assert.Equal(44100, withFir.Fir!.SampleRate);
         Assert.Equal(new[] { 0.5, 0.5 }, withFir.Fir.Taps);
         Assert.Throws<InvalidDataException>(() => EnginePreset.Parse("{\"version\": 2, \"preamp_db\": 0, \"filters\": [], \"fir\": {\"sample_rate\": 44100, \"taps\": []}}"));
+        Assert.False(p.IsPerChannel);
+        Assert.All(p.FilterChannels, Assert.Null);
+    }
+
+    [Fact]
+    public void EnginePreset_PerChannelScoping_IsReadAndRefusedWhenBad()
+    {
+        // eqapo --channels L,R --match-channels --preset: filters per speaker, a trim on R.
+        var p = EnginePreset.Parse((
+            "{'version': 2, 'name': 'room', 'preamp_db': -4.0, 'filters': [" +
+            " {'type': 'PK', 'fc': 70, 'q': 5, 'gain_db': -9, 'channels': [0]}," +
+            " {'type': 'PK', 'fc': 3000, 'q': 2, 'gain_db': 7, 'channels': [1]}," +
+            " {'type': 'HSC', 'fc': 8000, 'q': 0.7, 'gain_db': -2}]," +
+            " 'channel_gains_db': [0, -2.0]}").Replace('\'', '"'));
+        Assert.True(p.IsPerChannel);
+        Assert.Equal(new[] { 0 }, p.FilterChannels[0]);
+        Assert.Equal(new[] { 1 }, p.FilterChannels[1]);
+        Assert.Null(p.FilterChannels[2]);
+        Assert.Equal(new[] { 0.0, -2.0 }, p.ChannelGainsDb);
+        Assert.Contains("per channel", p.Describe());
+        foreach (var bad in new[] {
+            "{\"version\": 2, \"preamp_db\": 0, \"filters\": [{\"type\": \"PK\", \"fc\": 1, \"q\": 1, \"gain_db\": 0, \"channels\": []}]}",
+            "{\"version\": 2, \"preamp_db\": 0, \"filters\": [{\"type\": \"PK\", \"fc\": 1, \"q\": 1, \"gain_db\": 0, \"channels\": [32]}]}",
+            "{\"version\": 2, \"preamp_db\": 0, \"filters\": [], \"channel_gains_db\": [0, 0, 0, 0, 0, 0, 0, 0, 0]}",
+            "{\"version\": 2, \"preamp_db\": 0, \"filters\": [], \"channel_gains_db\": [61]}" })
+            Assert.Throws<InvalidDataException>(() => EnginePreset.Parse(bad));
     }
 
     /// <summary>

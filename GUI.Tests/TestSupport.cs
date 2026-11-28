@@ -73,6 +73,8 @@ public sealed class FakeDaemon : IDaemonClient
     public List<string> Sent { get; } = new();
     public double? Preamp { get; private set; }
     public List<EqualizerGUI.Models.EqFilter>? Filters { get; private set; }
+    public List<int[]?>? FilterChannels { get; private set; }
+    public List<double>? ChannelGainsDb { get; private set; }
 
     public Task<bool> ConnectAsync(CancellationToken ct = default) { Connected = Connects; return Task.FromResult(Connects); }
     public Task<bool> SetPreampAsync(double gainDb, CancellationToken ct = default)
@@ -82,10 +84,15 @@ public sealed class FakeDaemon : IDaemonClient
         return Task.FromResult(Connected);
     }
     public Task<bool> SetFiltersAsync(IEnumerable<EqualizerGUI.Models.EqFilter> filters, CancellationToken ct = default)
+        => SetFiltersAsync(filters.ToList(), null, null, ct);
+    public Task<bool> SetFiltersAsync(IReadOnlyList<EqualizerGUI.Models.EqFilter> filters, IReadOnlyList<int[]?>? channels,
+                                      IReadOnlyList<double>? channelGainsDb, CancellationToken ct = default)
     {
         Sent.Add("set_filters");
         if (!Connected || !AcceptsFilters) return Task.FromResult(false);
         Filters = filters.ToList();
+        FilterChannels = channels?.ToList();
+        ChannelGainsDb = channelGainsDb?.ToList();
         return Task.FromResult(true);
     }
     public Task<bool> SetFirAsync(IReadOnlyList<double> taps, CancellationToken ct = default)

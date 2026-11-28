@@ -617,7 +617,7 @@ public sealed class EqLayersViewModel : ReactiveObject
             Status = "eq-daemon refused the preamp; nothing changed.";
             return;
         }
-        if (!await daemon.SetFiltersAsync(preset.Filters, ct))
+        if (!await daemon.SetFiltersAsync(preset.Filters, preset.FilterChannels, preset.ChannelGainsDb, ct))
         {
             Status = $"eq-daemon refused the filter list (its curve is unchanged, its preamp is now {preset.PreampDb:+0.00;-0.00} dB).";
             return;
