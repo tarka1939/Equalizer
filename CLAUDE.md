@@ -49,6 +49,7 @@ Equalizer/
 │   ├── ApoDsp.{h,cpp}      # Per-block gain/EQ/clamp math, extracted from APOProcess for testability (cross-platform)
 │   ├── RegistryUtil.{h,cpp} # Registry helpers behind Dll(Un)RegisterServer, parameterized by root HKEY (Windows-only)
 │   └── tests/              # test_band_equalizer.cpp / test_apo_dsp.cpp (CMake, cross-platform)
+│                            # live/host_l4.ps1 (+ _restore): L4 on the real DC04U, elevated, self-undoing
 │                            # test_registry_util.cpp / test_com_exports.cpp (Windows-only .vcxproj, in Equalizer.sln)
 ├── installer/                # Windows INF files
 ├── shared/

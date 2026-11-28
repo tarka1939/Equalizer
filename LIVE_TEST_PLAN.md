@@ -335,6 +335,11 @@ honours is exactly what is unknown (F5):
   `AUDIO_SIGNALPROCESSINGMODE_DEFAULT`, a processing mode, not an APO. An
   earlier version of this plan had B write our CLSID there.
 
+**On the host**, `Equalizer/tests/live/host_l4.ps1` runs layout A on the DC04U
+end to end: read-only pre-flight checks (`-DryRun` stops there), a typed
+confirmation, then the measurement, and `host_l4_restore.ps1` undoes every
+change and verifies it. Both files say what each step does.
+
 All three layouts are scripted in `vm/windows/set_fx.ps1` (`sfx`, `csfx`,
 `sfx_mfx`) and run in the Windows test VM (`vm/README.md`), each measured
 against bypass, the curve once and the curve twice.
