@@ -60,6 +60,44 @@ public sealed class FakeRunner : IProcessRunner
     }
 }
 
+/// <summary>Stands in for eq-daemon: records what was sent; never opens a socket.</summary>
+public sealed class FakeDaemon : IDaemonClient
+{
+    public bool IsSupported { get; set; } = true;
+    public bool Connects { get; set; } = true;
+    public bool AcceptsFilters { get; set; } = true;
+    public bool Connected { get; private set; }
+    public bool Disposed { get; private set; }
+    public List<string> Sent { get; } = new();
+    public double? Preamp { get; private set; }
+    public List<EqualizerGUI.Models.EqFilter>? Filters { get; private set; }
+
+    public Task<bool> ConnectAsync(CancellationToken ct = default) { Connected = Connects; return Task.FromResult(Connects); }
+    public Task<bool> SetPreampAsync(double gainDb, CancellationToken ct = default)
+    {
+        Sent.Add("set_preamp");
+        Preamp = gainDb;
+        return Task.FromResult(Connected);
+    }
+    public Task<bool> SetFiltersAsync(IEnumerable<EqualizerGUI.Models.EqFilter> filters, CancellationToken ct = default)
+    {
+        Sent.Add("set_filters");
+        if (!Connected || !AcceptsFilters) return Task.FromResult(false);
+        Filters = filters.ToList();
+        return Task.FromResult(true);
+    }
+    public Task<DaemonState?> GetStateAsync(CancellationToken ct = default)
+    {
+        Sent.Add("get_state");
+        return Task.FromResult<DaemonState?>(new DaemonState
+        {
+            PreampDb = Preamp ?? 0, Curve = Filters is null ? "bands" : "filters",
+            Filters = (Filters ?? new()).Select(f => new DaemonFilter { Type = f.Type, Fc = f.Fc, Q = f.Q, GainDb = f.GainDb, Enabled = f.Enabled }).ToArray(),
+        });
+    }
+    public void Dispose() => Disposed = true;
+}
+
 /// <summary>Answers every confirmation with <see cref="Answer"/> and records the questions.</summary>
 public sealed class FakeDialogs : IDialogService
 {

@@ -37,13 +37,16 @@
     <Grid RowDefinitions="Auto,*,Auto">
 
         <!-- ── Project bar ──────────────────────────────────────────────── -->
-        <Grid ColumnDefinitions="*,Auto,Auto,Auto,Auto">
+        <Grid ColumnDefinitions="*,Auto,Auto,Auto,Auto,Auto">
             <TextBlock Text="{Binding ProjectStatus}" Classes="Note" VerticalAlignment="Center"/>
             <Button Grid.Column="1" Content="New empty project" Command="{Binding NewProjectCommand}" Margin="4,2"/>
             <Button Grid.Column="2" Content="Open project..." Command="{Binding OpenProjectCommand}" Margin="4,2"/>
             <Button Grid.Column="3" Content="Render" Command="{Binding RenderCommand}" Margin="4,2"/>
             <Button Grid.Column="4" Content="Apply to Equalizer APO" Command="{Binding ApplyCommand}" Margin="4,2"
                     Background="#3D2B4E"/>
+            <Button Grid.Column="5" Content="Apply to eq-daemon" Command="{Binding ApplyToDaemonCommand}" Margin="4,2"
+                    Background="#2B3D4E"
+                    ToolTip.Tip="Send the same chain to this project's own engine (eq-daemon, Linux / PipeWire) as a filter list (set_filters). Not available on Windows yet: the daemon has no named pipe."/>
         </Grid>
 
         <Grid Grid.Row="1" ColumnDefinitions="420,6,*" Margin="0,6,0,0">

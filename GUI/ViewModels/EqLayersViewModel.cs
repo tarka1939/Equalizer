@@ -149,6 +149,7 @@ public sealed class EqLayersViewModel : ReactiveObject
         });
         RenderCommand = ReactiveCommand.CreateFromTask(() => RenderAsync(), hasProject);
         ApplyCommand = ReactiveCommand.CreateFromTask(ApplyAsync, idleWithProject);
+        ApplyToDaemonCommand = ReactiveCommand.CreateFromTask(ApplyToDaemonAsync, idleWithProject);
         AddUserFilterCommand = ReactiveCommand.Create(AddUserFilter, hasProject);
         RemoveUserFilterCommand = ReactiveCommand.Create<UserFilterRow>(RemoveUserFilter);
         ResetGraphicCommand = ReactiveCommand.Create(ResetGraphic, hasProject);
@@ -416,8 +417,74 @@ public sealed class EqLayersViewModel : ReactiveObject
                  "Use 'Measure AFTER + compare' in the Measure & Test tab to check it.";
     });
 
+    // ── Apply to eq-daemon ──────────────────────────────────────────────────
+
+    /// <summary>Makes the connection to eq-daemon; tests swap in a fake.</summary>
+    public Func<IDaemonClient> DaemonFactory { get; set; } = () => new IpcClient();
+
+    /// <summary>
+    /// Send the same chain to this project's own engine: render it into a new
+    /// run folder as a version-2 filter preset (<c>layers --preset</c>), confirm,
+    /// then set_preamp + set_filters and read get_state back to check the daemon
+    /// holds that list. Equalizer APO's files are not touched. Windows has no
+    /// transport to the daemon yet, so there it only says so.
+    /// </summary>
+    public Task ApplyToDaemonAsync() => _host.RunBusy("Apply to eq-daemon", async ct =>
+    {
+        if (_project is null) return;
+        using var daemon = DaemonFactory();
+        if (!daemon.IsSupported)
+        {
+            Status = "eq-daemon runs on Linux (PipeWire); on Windows the GUI cannot reach it yet (no named pipe). " +
+                     "Use 'Apply to Equalizer APO' here.";
+            return;
+        }
+        SaveProject();
+        var run = await _host.Service.RenderLayersAsync(ProjectPath, _host.Service.Store.CreateRunDir("eq-daemon"),
+                                                        null, null, ct, enginePreset: true);
+        _host.AddRun(run);
+        Show(run);
+        if (run.Report.IsError || run.Report.FilePath("preset") is not { } path) return;
+        EnginePreset preset;
+        try { preset = EnginePreset.Load(path); }
+        catch (Exception ex) when (ex is IOException or InvalidDataException) { Status = $"Cannot read {path}: {ex.Message}"; return; }
+        if (preset.Filters.Count > IpcClient.MaxFilters)
+        {
+            Status = $"{preset.Filters.Count} filters: eq-daemon takes at most {IpcClient.MaxFilters}.";
+            return;
+        }
+        if (!await _host.Dialogs.ConfirmAsync("Apply to eq-daemon",
+                $"Send the combined EQ to eq-daemon?\n\n  {preset.Describe()}\n  {path}\n\n" +
+                "The daemon applies it to everything routed through it. Nothing is played now.", "Apply"))
+        {
+            Status = "Not sent.";
+            return;
+        }
+        if (!await daemon.ConnectAsync(ct))
+        {
+            Status = "Cannot connect to eq-daemon (/tmp/eq-daemon.sock). Is it running?";
+            return;
+        }
+        if (!await daemon.SetPreampAsync(preset.PreampDb, ct))
+        {
+            Status = "eq-daemon refused the preamp; nothing changed.";
+            return;
+        }
+        if (!await daemon.SetFiltersAsync(preset.Filters, ct))
+        {
+            Status = $"eq-daemon refused the filter list (its curve is unchanged, its preamp is now {preset.PreampDb:+0.00;-0.00} dB).";
+            return;
+        }
+        var state = await daemon.GetStateAsync(ct);
+        Status = state is { Curve: "filters" } && state.Filters.Length == preset.Filters.Count
+            ? $"eq-daemon now runs {preset.Describe()} ({Path.GetFileName(Path.GetDirectoryName(path))})."
+            : "Sent, but eq-daemon's get_state does not show that filter list" +
+              (state is null ? " (no reply)." : $" (curve '{state.Curve}', {state.Filters.Length} filters).");
+    });
+
     // ── Plumbing ────────────────────────────────────────────────────────────
 
+    public ReactiveCommand<Unit, Unit> ApplyToDaemonCommand { get; }
     public ReactiveCommand<Unit, Unit> NewProjectCommand { get; }
     public ReactiveCommand<Unit, Unit> OpenProjectCommand { get; }
     public ReactiveCommand<Unit, Unit> AutoEqCommand { get; }

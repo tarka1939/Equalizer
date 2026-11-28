@@ -219,6 +219,8 @@ public sealed class LiveTestService
 
     public const string LayersConfigName = "config.txt";
     public const string LayersProjectName = "project.json";
+    /// <summary>The same chain as a version-2 filter preset, for eq-daemon (set_filters).</summary>
+    public const string LayersPresetName = "engine.json";
 
     /// <summary>
     /// eq-curvegen autoeq: fit the auto layer of <paramref name="project"/> to
@@ -250,19 +252,36 @@ public sealed class LiveTestService
     /// config and the layers plot, in <paramref name="dir"/> (a fixed preview
     /// folder, or a new run folder when the result is to be kept).
     /// <paramref name="bands"/> switches the graphic band set first, keeping
-    /// its shape, and saves the project.
+    /// its shape, and saves the project. With <paramref name="enginePreset"/>
+    /// it also writes the chain as a filter preset (<see cref="LayersPresetName"/>,
+    /// <c>--preset</c>) for eq-daemon, recorded as the report's "preset" file;
+    /// a missing preset then makes the run an error.
     /// </summary>
     public async Task<RunEntry> RenderLayersAsync(string project, string dir, int? bands,
-                                                  Action<string>? onLine, CancellationToken ct)
+                                                  Action<string>? onLine, CancellationToken ct,
+                                                  bool enginePreset = false)
     {
         var p = _paths();
         Directory.CreateDirectory(dir);
         var config = Path.Combine(dir, LayersConfigName);
+        var preset = Path.Combine(dir, LayersPresetName);
         if (File.Exists(config)) File.Delete(config);
+        if (File.Exists(preset)) File.Delete(preset);
         var args = new List<string> { "-m", "curvegen.cli", "layers", "--project", project, "--eqapo", config };
         if (bands is { } n) args.AddRange(new[] { "--bands", n.ToString(CultureInfo.InvariantCulture) });
+        if (enginePreset) args.AddRange(new[] { "--preset", preset });
         var run = await RunInDirAsync(dir, "layers", "EQ layers", p.Python, args, p.CurveGenDir, onLine, ct);
-        return WithLayerFiles(run, project);
+        run = WithLayerFiles(run, project);
+        if (enginePreset && !run.Report.IsError)
+        {
+            if (File.Exists(preset)) run.Report.Files["preset"] = preset;
+            else
+            {
+                run.Report.Verdict = "error";
+                run.Report.Summary.Insert(0, $"eq-curvegen wrote no {LayersPresetName}.");
+            }
+        }
+        return run;
     }
 
     /// <summary>The layers report lists no files; record the config written and a project snapshot.</summary>

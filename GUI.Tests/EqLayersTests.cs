@@ -20,6 +20,14 @@ public class EqLayersTests : IDisposable
 
     private const string FakeConfig = "Preamp: -3.00 dB\n\n# Auto-EQ (best fit to the measurement)\nFilter: ON PK Fc 120.00 Hz Gain -6.00 dB Q 2.00\n";
 
+    /// <summary>The same chain as `layers --preset` writes it (version 2).</summary>
+    private const string FakePreset = """
+        {"version": 2, "name": "project", "preamp_db": -3.0, "filters": [
+          {"type": "PK", "fc": 120.0, "q": 2.0, "gain_db": -6.0, "enabled": true},
+          {"type": "PK", "fc": 2500.0, "q": 4.0, "gain_db": 3.0, "enabled": false},
+          {"type": "LSC", "fc": 80.0, "q": 0.7, "gain_db": 2.0}]}
+        """;
+
     public EqLayersTests()
     {
         _apo = _t.Sub("apo");
@@ -68,6 +76,8 @@ public class EqLayersTests : IDisposable
             p.Save(project);
         }
         File.WriteAllText(FakeRunner.Arg(r, "--eqapo")!, FakeConfig);
+        if (FakeRunner.Arg(r, "--preset") is { } preset)
+            File.WriteAllText(preset, FakePreset);
         return FakeRunner.WriteReport(r, "info", new { preamp_db = -3.0 });
     }
 
@@ -259,6 +269,100 @@ public class EqLayersTests : IDisposable
         Assert.Contains("eq-apply", applied.Folder);
     }
 
+    // ── Apply to eq-daemon ──────────────────────────────────────────────────
+
+    private (MeasureViewModel Vm, FakeDaemon Daemon) VmWithDaemon()
+    {
+        var vm = Vm();
+        var daemon = new FakeDaemon();
+        vm.Eq.DaemonFactory = () => daemon;
+        return (vm, daemon);
+    }
+
+    [Fact]
+    public async Task ApplyToDaemon_RendersAPreset_Confirms_AndSendsTheFilterList()
+    {
+        var (vm, daemon) = VmWithDaemon();
+        vm.Eq.IrPath = Ir();
+        await vm.Eq.AutoEqAsync();
+        _runner.Calls.Clear();
+        var live = Path.Combine(_apo, EqApoSession.TestName);
+
+        _dialogs.Answer = false;
+        await vm.Eq.ApplyToDaemonAsync();
+        var call = Assert.Single(_runner.Calls);
+        Assert.Equal("layers", Sub(call));
+        Assert.EndsWith(LiveTestService.LayersPresetName, FakeRunner.Arg(call, "--preset"));
+        Assert.Contains("eq-daemon", FakeRunner.Arg(call, "--preset"));
+        Assert.Equal("Apply to eq-daemon", _dialogs.Asked.Last().Title);
+        Assert.Contains("preamp -3.00 dB, 3 filter(s), 2 active", _dialogs.Asked.Last().Message);
+        Assert.False(daemon.Connected);                  // declined: not even connected
+        Assert.Empty(daemon.Sent);
+        Assert.Equal("Not sent.", vm.Eq.Status);
+
+        _dialogs.Answer = true;
+        await vm.Eq.ApplyToDaemonAsync();
+        Assert.Equal(new[] { "set_preamp", "set_filters", "get_state" }, daemon.Sent);
+        Assert.Equal(-3.0, daemon.Preamp);
+        Assert.Equal(new[]
+        {
+            new EqFilter("PK", 120, 2, -6), new EqFilter("PK", 2500, 4, 3, false), new EqFilter("LSC", 80, 0.7, 2),
+        }, daemon.Filters);
+        Assert.True(daemon.Disposed);
+        Assert.Contains("eq-daemon now runs", vm.Eq.Status);
+        Assert.False(File.Exists(live));                 // Equalizer APO untouched
+        Assert.Equal("ORIGINAL\n", File.ReadAllText(Path.Combine(_apo, "config.txt")));
+        Assert.Contains(vm.Runs, r => r.Report.FilePath("preset") is { } p && File.Exists(p));
+    }
+
+    [Fact]
+    public async Task ApplyToDaemon_WhereThereIsNoTransport_RunsNothing()
+    {
+        var (vm, daemon) = VmWithDaemon();
+        await vm.Eq.NewProjectAsync();
+        _runner.Calls.Clear();
+        daemon.IsSupported = false;
+        _dialogs.Answer = true;
+
+        await vm.Eq.ApplyToDaemonAsync();
+        Assert.Empty(_runner.Calls);
+        Assert.Empty(_dialogs.Asked);
+        Assert.Empty(daemon.Sent);
+        Assert.Contains("Windows", vm.Eq.Status);
+    }
+
+    [Fact]
+    public async Task ApplyToDaemon_ReportsANoShowOrARefusal()
+    {
+        var (vm, daemon) = VmWithDaemon();
+        await vm.Eq.NewProjectAsync();
+        _dialogs.Answer = true;
+
+        daemon.Connects = false;
+        await vm.Eq.ApplyToDaemonAsync();
+        Assert.Empty(daemon.Sent);
+        Assert.Contains("Cannot connect", vm.Eq.Status);
+
+        daemon.Connects = true;
+        daemon.AcceptsFilters = false;
+        await vm.Eq.ApplyToDaemonAsync();
+        Assert.Equal(new[] { "set_preamp", "set_filters" }, daemon.Sent);
+        Assert.Contains("refused the filter list", vm.Eq.Status);
+    }
+
+    [Fact]
+    public void EnginePreset_ReadsVersion2_AndRejectsEverythingElse()
+    {
+        var p = EnginePreset.Parse(FakePreset);
+        Assert.Equal(-3.0, p.PreampDb);
+        Assert.Equal(3, p.Filters.Count);
+        Assert.True(p.Filters[2].Enabled);               // "enabled" defaults to true
+        Assert.Throws<InvalidDataException>(() => EnginePreset.Parse("{\"version\": 1, \"name\": \"x\", \"preamp_db\": 0, \"bands\": []}"));
+        Assert.Throws<InvalidDataException>(() => EnginePreset.Parse("{\"version\": 2, \"preamp_db\": 0, \"filters\": [{\"type\": \"BP\", \"fc\": 1, \"q\": 1, \"gain_db\": 0}]}"));
+        Assert.Throws<InvalidDataException>(() => EnginePreset.Parse("{\"version\": 2, \"filters\": []}"));
+        Assert.Throws<InvalidDataException>(() => EnginePreset.Parse("not json"));
+    }
+
     /// <summary>
     /// The real eq-curvegen on a synthetic impulse (offline: nothing plays).
     /// Runs only when EQGUI_PYTHON names the repo's .venv python and
@@ -289,6 +393,15 @@ public class EqLayersTests : IDisposable
         Assert.True(vm.Eq.ConfigText.Contains("Filter: ON LSC Fc 80 Hz Gain 3.00 dB Q 1.00"), vm.Eq.ConfigText + vm.Eq.Status);
         Assert.Contains("Filter: ON PK Fc 100 Hz Gain 4.00 dB Q 4.32", vm.Eq.ConfigText);
         Assert.Contains(vm.Eq.Plots, p => p.Title == "EQ layers");
+
+        var daemon = new FakeDaemon();                       // the real preset, a fake daemon
+        vm.Eq.DaemonFactory = () => daemon;
+        _dialogs.Answer = true;
+        await vm.Eq.ApplyToDaemonAsync();
+        Assert.True(daemon.Filters is not null, vm.Eq.Status + "\n" + vm.Eq.Summary);
+        Assert.Contains(new EqFilter("LSC", 80, 1.0, 3.0), daemon.Filters!);
+        Assert.Contains(daemon.Filters!, f => f.Type == "PK" && f.Fc == 100 && f.GainDb == 4.0);
+        Assert.Equal(vm.Eq.AutoFilters.Count, daemon.Filters!.Count(f => !f.Enabled));   // switched-off auto filters ride along, off
 
         await vm.Eq.SwitchBandsAsync(10);
         Assert.Equal(10, vm.Eq.Bands.Count);
