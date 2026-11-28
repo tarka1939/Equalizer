@@ -22,6 +22,7 @@ deconvolution in sweep.py are untouched and are the part that was validated
 offline -- see README.md.
 """
 import argparse
+import os
 import sys
 
 import numpy as np
@@ -29,6 +30,10 @@ import scipy.io.wavfile as wav
 import sounddevice as sd
 
 from sweep import make_sweep, inverse_filter, deconvolve
+
+# curvegen (one directory up) holds the MLS and noise methods.
+sys.path.insert(1, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+from curvegen import excitation as exc  # noqa: E402
 
 DUR, F1, F2 = 6.0, 20.0, 20000.0
 # WASAPI endpoints, matched by name substring (see --list). Not indices: those
@@ -89,17 +94,71 @@ def open_devices(out_name=OUT_DEV, in_name=IN_DEV, out_channels=OUT_CHANNELS):
     return out_dev, in_dev, sr, extra
 
 
+METHODS = ("sweep", "mls", "noise")
+MLS_ORDER = 16          # 65535 samples, 1.4 s at 48 kHz
+MLS_PERIODS = 4         # the first is warm-up and discarded
+NOISE_DUR = 10.0        # seconds
+
+
+def make_excitation(method, sr, dur=DUR, noise="pink", mls_order=MLS_ORDER,
+                    mls_periods=MLS_PERIODS, noise_dur=NOISE_DUR):
+    """The signal to play, peak 1 before `pick_level`, plus what analysis needs.
+
+    Returns a dict: signal (float array), method, and per method: `inv`
+    (sweep), `seq`/`periods` (MLS), `kind` (noise). The level scale
+    (excitation.pick_level) is applied by the caller and is never above 1, so
+    the requested amplitude stays the peak and every cap still holds.
+    """
+    if method == "sweep":
+        x = make_sweep(F1, F2, dur, sr)
+        return {"method": "sweep", "signal": x, "inv": inverse_filter(x, F1, F2, dur, sr),
+                "scale": 1.0}
+    if method == "mls":
+        seq = exc.make_mls(mls_order)
+        periods = max(2, int(mls_periods))
+        return {"method": "mls", "signal": np.tile(seq, periods), "seq": seq,
+                "periods": periods, "scale": float(exc.pick_level("mls"))}
+    if method == "noise":
+        x = exc.make_noise(noise, int(noise_dur * sr), sr)
+        return {"method": "noise", "signal": x, "kind": noise,
+                "scale": float(exc.pick_level(noise))}
+    raise SystemExit(f"unknown method {method!r}: use one of {', '.join(METHODS)}")
+
+
+def recover_ir(e, recorded, sr, pre):
+    """Impulse response from a recording made with make_excitation's signal.
+
+    `recorded` includes the `pre` seconds of silence before playback started.
+    Returns (ir, extra); extra holds the noise method's coherence (freqs,
+    coherence) and is empty otherwise.
+    """
+    if e["method"] == "sweep":
+        ir, _ = deconvolve(recorded, e["inv"], sr)
+        return ir, {}
+    start = int(pre * sr)
+    if e["method"] == "mls":
+        ir, _ = exc.mls_ir(recorded[start:], e["seq"], e["periods"])
+        return ir, {}
+    # The played reference is the scaled signal, but H1 divides by its own
+    # spectrum, so its scale only sets the IR's level, which is normalised.
+    res = exc.h1_ir(e["signal"], recorded[start:], sr)
+    return res["ir"], {"freqs": res["freqs"], "coherence": res["coherence"]}
+
+
 def measure_take(out_wav, amp=0.10, pre=0.5, post=1.0, channel=None, out_channels=OUT_CHANNELS,
-                 devices=None, dur=DUR):
-    """Sweep, record, deconvolve, write an IR; return (ir, stats).
+                 devices=None, dur=DUR, method="sweep", noise="pink", mls_order=MLS_ORDER,
+                 noise_dur=NOISE_DUR):
+    """Play an excitation, record, recover the IR, write it; return (ir, stats).
 
     `stats` holds what measure() prints -- input peak, SNR, clipping -- as
     numbers, for tools that report them (livetest.py). `channel` = None means
-    all output channels.
+    all output channels. `method` is sweep (Farina), mls or noise (H1, pink
+    or white); every method's peak is at most `amp`.
     """
     out_dev, in_dev, sr, extra = devices or open_devices()
-    x = make_sweep(F1, F2, dur, sr)
-    sig = np.concatenate([np.zeros(int(pre * sr)), x * amp, np.zeros(int(post * sr))])
+    e = make_excitation(method, sr, dur, noise, mls_order, noise_dur=noise_dur)
+    x = e["signal"]
+    sig = np.concatenate([np.zeros(int(pre * sr)), x * (amp * e["scale"]), np.zeros(int(post * sr))])
 
     idx = resolve_channel(channel, out_channels)
     play = np.zeros((len(sig), out_channels), dtype=np.float32)
@@ -114,16 +173,21 @@ def measure_take(out_wav, amp=0.10, pre=0.5, post=1.0, channel=None, out_channel
 
     peak = float(np.max(np.abs(r)))
     noise = float(np.sqrt(np.mean(r[:int(pre * sr * 0.8)] ** 2))) + 1e-12
-    rms = float(np.sqrt(np.mean(r[int(pre * sr):int((pre + dur) * sr)] ** 2)))
+    rms = float(np.sqrt(np.mean(r[int(pre * sr):int(pre * sr) + len(x)] ** 2)))
 
-    ir, _ = deconvolve(r, inverse_filter(x, F1, F2, dur, sr), sr)
+    ir, more = recover_ir(e, r, sr, pre)
     wav.write(out_wav, sr, ir.astype(np.float32))
-    stats = {"file": out_wav, "sample_rate": sr, "amp": amp,
+    stats = {"file": out_wav, "sample_rate": sr, "amp": amp, "method": method,
+             "played_peak": float(amp * e["scale"]),
              "channel": "all" if idx is None else str(channel),
              "peak_dbfs": float(20 * np.log10(peak + 1e-12)),
              "noise_dbfs": float(20 * np.log10(noise)),
              "snr_db": float(20 * np.log10((rms + 1e-12) / noise)),
              "clipped": bool(peak >= 0.999)}
+    if method == "noise":
+        stats["noise"] = noise
+        stats["coherence_freqs"] = [float(v) for v in more["freqs"]]
+        stats["coherence"] = [float(v) for v in more["coherence"]]
     return ir, stats
 
 

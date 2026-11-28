@@ -7,14 +7,20 @@ which is PROGRESS for the GUI's status line. Exit codes, like loopback.py's:
 0 pass (or informational), 1 fail, 2 error -- a device, a file, the rig; the
 report then says what.
 
-Steps that play audio -- `level` and `capture` -- do so only when run, and
-refuse an amplitude above ACOUSTIC_MAX_AMP (-6 dBFS) whatever the caller asks.
+Steps that play audio -- `level`, `capture` and `compare-methods` -- do so
+only when run, and refuse an amplitude above ACOUSTIC_MAX_AMP (-6 dBFS)
+whatever the caller asks. That amplitude is the *peak* for every method; MLS
+is scaled down further by excitation.pick_level (its RMS equals its peak).
 Everything else is offline and tested on synthetic WAVs (tests/test_livetest.py).
 
   python livetest.py devices   --json d.json
   python livetest.py level     --out-dev DC04U --in-dev UMIK --amp 0.03 --channel L --json l.json
   python livetest.py capture   --out-dev DC04U --in-dev UMIK --amp 0.03 --channel L --takes 3 \
-                               --prefix run/before_L [--mic-cal umik.txt] --json c.json
+                               --prefix run/before_L [--mic-cal umik.txt] --json c.json \
+                               [--method sweep|mls|noise] [--noise pink|white] \
+                               [--mls-order 16] [--noise-dur 10]
+  python livetest.py compare-methods --out-dev DC04U --in-dev UMIK --amp 0.03 --channel L \
+                               --methods sweep,mls,noise --prefix run/methods_L --json m.json
   python livetest.py analyze   --ir a.wav b.wav c.wav [--mic-cal umik.txt] --json a.json
   python livetest.py predict   --config curve.txt --channel-ir L=before_L.wav --json p.json
   python livetest.py compare   --config curve.txt --before-ir L=b.wav --after-ir L=a.wav \
@@ -526,29 +532,74 @@ def level_report(out_dev, in_dev, amp, channel=None, out_channels=2):
     return make_report("level", "Level check", verdict, summary, criteria, [plot], data=data)
 
 
+METHODS = ("sweep", "mls", "noise")
+COHERENCE_POINTS = 300
+
+
+def method_label(method, noise="pink"):
+    return f"{noise} noise" if method == "noise" else {"sweep": "sweep", "mls": "MLS"}[method]
+
+
+def method_options(method, noise, mls_order, noise_dur):
+    """measure_take keyword arguments for one method, validated before anything plays."""
+    if method not in METHODS:
+        raise SystemExit(f"unknown --method {method!r}: use one of {', '.join(METHODS)}")
+    if noise not in ("pink", "white"):
+        raise SystemExit(f"unknown --noise {noise!r}: use pink or white")
+    if not 10 <= int(mls_order) <= 20:
+        raise SystemExit(f"--mls-order {mls_order} outside 10..20")
+    if not 1.0 <= float(noise_dur) <= 60.0:
+        raise SystemExit(f"--noise-dur {noise_dur} outside 1..60 s")
+    return {"method": method, "noise": noise, "mls_order": int(mls_order),
+            "noise_dur": float(noise_dur)}
+
+
+def coherence_plot(entries):
+    """[(name, freqs, coherence)] -> one plot, on a log grid (the raw Welch
+    axis has thousands of points)."""
+    series = []
+    for name, f, c in entries:
+        f, c = np.asarray(f, float), np.asarray(c, float)
+        pos = f >= 20.0
+        g = np.geomspace(20.0, f[pos][-1], COHERENCE_POINTS)
+        series.append({"name": name, "x": g, "y": np.interp(g, f[pos], c[pos]), "style": "solid"})
+    return {"title": "Coherence (noise, H1): 1 = the recording is fully explained",
+            "x_label": "Frequency (Hz)", "y_label": "coherence", "log_x": True,
+            "y_min": 0.0, "y_max": 1.05, "series": series,
+            "hlines": [{"y": 0.9, "label": "0.9"}]}
+
+
+def _strip_arrays(s):
+    return {k: v for k, v in s.items() if k not in ("coherence", "coherence_freqs")}
+
+
 def capture_report(out_dev, in_dev, amp, channel, takes, prefix, calibration=None,
-                   smoothing=6, out_channels=2):
+                   smoothing=6, out_channels=2, method="sweep", noise="pink", mls_order=16,
+                   noise_dur=10.0):
     check_amp(amp)
     if takes < 1:
         raise SystemExit("--takes must be at least 1")
+    opts = method_options(method, noise, mls_order, noise_dur)
     import capture
     devices = capture.open_devices(out_dev, in_dev, out_channels)
     capture.resolve_channel(channel, out_channels)       # validate before playing
+    what = method_label(method, noise)
     paths, stats = [], []
     for k in range(1, takes + 1):
-        progress(k, takes, f"sweep {k}/{takes} on channel {channel or 'all'} "
-                           f"at {20 * np.log10(amp):+.1f} dBFS")
+        progress(k, takes, f"{what} {k}/{takes} on channel {channel or 'all'} "
+                           f"at {20 * np.log10(amp):+.1f} dBFS peak")
         path = f"{prefix}_take{k}.wav"
         _, s = capture.measure_take(path, amp=amp, channel=channel, out_channels=out_channels,
-                                    devices=devices)
+                                    devices=devices, **opts)
         print(f"  take {k}: peak {s['peak_dbfs']:+.1f} dBFS, SNR {s['snr_db']:.1f} dB"
               + ("  CLIPPING" if s["clipped"] else ""), flush=True)
         paths.append(path)
         stats.append(s)
     rep = analyze_irs(paths, calibration, smoothing, label=str(channel or "all").upper(),
                       kind="capture")
+    rep["title"] += f" ({what})"
     for k, s in enumerate(stats, start=1):
-        rep["summary"].insert(k, f"take {k}: input peak {s['peak_dbfs']:+.1f} dBFS, "
+        rep["summary"].insert(k, f"take {k} ({what}): input peak {s['peak_dbfs']:+.1f} dBFS, "
                                  f"SNR {s['snr_db']:.1f} dB" + ("  CLIPPED" if s["clipped"] else ""))
     clipped = any(s["clipped"] for s in stats)
     rep["criteria"].insert(0, {"id": "no clipping", "text": "no take clipped at the input",
@@ -556,8 +607,124 @@ def capture_report(out_dev, in_dev, amp, channel, takes, prefix, calibration=Non
                                "unit": "dBFS", "pass": not clipped})
     if clipped:
         rep["verdict"] = "fail"
-    rep["data"].update(takes=stats, channel=str(channel or "all").upper(), amp=amp)
+    if method == "noise":
+        rep["plots"].append(coherence_plot([(f"take {k}", s["coherence_freqs"], s["coherence"])
+                                            for k, s in enumerate(stats, start=1)]))
+    rep["data"].update(takes=[_strip_arrays(s) for s in stats],
+                       channel=str(channel or "all").upper(), amp=amp, method=method,
+                       noise=noise if method == "noise" else None)
     return rep
+
+
+def methods_comparison(results, calibration=None, smoothing=6, label="", stats=None):
+    """Overlay one IR per method; each method's difference from the sweep.
+
+    `results` is [(method_name, ir_path)], the sweep (if any) first. Offline,
+    so it is tested on synthetic IRs. The difference uses CurveGen's band view
+    (1/3 octave, ref. 1 kHz), like every verdict here; it is informational --
+    the methods differ by design in distortion and noise rejection, so there
+    is no pass mark for agreeing.
+    """
+    if not results:
+        raise SystemExit("no methods to compare")
+    from curvegen import excitation
+    meas = [(name, Measured(p, calibration, fraction_of(smoothing))) for name, p in results]
+    sr = meas[0][1].sr
+    grid = meas[0][1].grid
+    name = f" {label}" if label else ""
+    ref_name = "sweep" if any(n == "sweep" for n, _ in meas) else meas[0][0]
+    ref = dict(meas)[ref_name]
+    # The curves: excitation.compare_responses, the shared IR view. It works
+    # on the raw IRs, so the mic calibration (identical for every method, and
+    # so absent from the differences) is removed from the overlay here.
+    from scipy.io import wavfile
+    irs = {}
+    for n, p in results:
+        _, data = wavfile.read(p)
+        irs[n] = np.asarray(data, dtype=float).reshape(len(data), -1)[:, 0]
+    cmp = excitation.compare_responses(irs, sr, reference=ref_name,
+                                       fraction=fraction_of(smoothing) or 1 / 48, grid=grid)
+    cal_db = np.zeros_like(grid)
+    if calibration is not None:
+        hz, db = calibration
+        cal_db = at_hz(np.asarray(hz, float), np.asarray(db, float), grid) \
+            - at_hz(np.asarray(hz, float), np.asarray(db, float), REF_HZ)
+    plots = [{"title": f"Response by method{name} (ref. 1 kHz, smoothing "
+                       f"{smoothing_label(smoothing)})",
+              "x_label": "Frequency (Hz)", "y_label": "dB re 1 kHz", "log_x": True,
+              "series": [{"name": n, "x": grid, "y": cmp["curves"][n] - cal_db, "style": "solid"}
+                         for n, _ in meas]}]
+    criteria, summary, data = [], [f"{len(meas)} method(s){name}: "
+                                   + ", ".join(n for n, _ in meas)
+                                   + f"; reference: {ref_name}"], {"methods": {}}
+    diff_series = []
+    for n, m in meas:
+        entry = {"file": m.path, "band_db": m.band_db, "rms_above_100_db": rms_above(m.bands, m.band_db)}
+        if n != ref_name:
+            d = np.asarray(m.band_db) - np.asarray(ref.band_db)
+            worst = worst_above(m.bands, d)
+            entry.update(diff_band_db=d, diff_worst_above_100_db=worst,
+                         diff_rms_above_100_db=rms_above(m.bands, d))
+            diff_series.append({"name": f"{n} - {ref_name}", "x": grid,
+                                "y": cmp["diff"][n], "style": "solid"})
+            diff_series.append({"name": f"{n} bands", "x": m.bands, "y": d, "style": "markers"})
+            criteria.append({"id": f"{n} vs {ref_name}",
+                             "text": f"largest band difference above {CRITERIA_MIN_HZ:g} Hz",
+                             "value": worst, "threshold": None, "unit": "dB", "pass": None})
+            summary.append(f"{n}: differs from {ref_name} by at most {worst:.2f} dB above "
+                           f"{CRITERIA_MIN_HZ:g} Hz (RMS {entry['diff_rms_above_100_db']:.2f} dB)")
+        data["methods"][n] = entry
+    if diff_series:
+        plots.append({"title": f"Difference from the {ref_name}", "x_label": "Frequency (Hz)",
+                      "y_label": "dB", "log_x": True, "series": diff_series,
+                      "hlines": [{"y": 0.0, "label": ""}]})
+    coh = [(n, s["coherence_freqs"], s["coherence"]) for n, s in (stats or {}).items()
+           if s.get("coherence")]
+    if coh:
+        plots.append(coherence_plot(coh))
+    verdict = "info"
+    if stats:
+        clipped = [n for n, s in stats.items() if s.get("clipped")]
+        criteria.insert(0, {"id": "no clipping", "text": "no method clipped at the input",
+                            "value": max(s["peak_dbfs"] for s in stats.values()),
+                            "threshold": -0.01, "unit": "dBFS", "pass": not clipped})
+        for n, s in stats.items():
+            summary.append(f"{n}: input peak {s['peak_dbfs']:+.1f} dBFS, SNR {s['snr_db']:.1f} dB"
+                           + ("  CLIPPED" if s["clipped"] else ""))
+        if clipped:
+            verdict = "fail"
+        data["takes"] = {n: _strip_arrays(s) for n, s in stats.items()}
+    data["reference"] = ref_name
+    data["bands_hz"] = meas[0][1].bands
+    return make_report("compare-methods", f"Measurement methods{name}", verdict, summary,
+                       criteria, plots, files={n: m.path for n, m in meas}, data=data)
+
+
+def compare_methods_report(out_dev, in_dev, amp, channel, methods, prefix, calibration=None,
+                           smoothing=6, out_channels=2, noise="pink", mls_order=16,
+                           noise_dur=10.0):
+    """One take of each method, back to back, on the same channel."""
+    check_amp(amp)
+    methods = [m.strip() for m in methods if m.strip()]
+    opts = {m: method_options(m, noise, mls_order, noise_dur) for m in methods}
+    if not opts:
+        raise SystemExit("--methods is empty")
+    import capture
+    devices = capture.open_devices(out_dev, in_dev, out_channels)
+    capture.resolve_channel(channel, out_channels)
+    results, stats = [], {}
+    order = sorted(opts, key=lambda m: METHODS.index(m))          # sweep first
+    for k, m in enumerate(order, start=1):
+        what = method_label(m, noise)
+        progress(k, len(order), f"{what} on channel {channel or 'all'} "
+                                f"at {20 * np.log10(amp):+.1f} dBFS peak")
+        path = f"{prefix}_{m}.wav"
+        _, s = capture.measure_take(path, amp=amp, channel=channel, out_channels=out_channels,
+                                    devices=devices, **opts[m])
+        results.append((what, path))
+        stats[what] = s
+    return methods_comparison(results, calibration, smoothing,
+                              label=str(channel or "all").upper(), stats=stats)
 
 
 # --------------------------------------------------------------------------
@@ -587,10 +754,28 @@ def build_parser():
     sp = sub.add_parser("level", help="Short quiet sweep: input peak, SNR, clipping")
     devices_args(sp)
     common(sp, cal=False)
-    sp = sub.add_parser("capture", help="N sweeps of one channel -> IR WAVs + analysis")
+    def method_args(sp):
+        sp.add_argument("--noise", choices=("pink", "white"), default="pink",
+                        help="Noise colour for --method noise (default pink)")
+        sp.add_argument("--mls-order", type=int, default=16,
+                        help="MLS length 2**N - 1 (default 16)")
+        sp.add_argument("--noise-dur", type=float, default=10.0,
+                        help="Noise duration, seconds (default 10)")
+
+    sp = sub.add_parser("capture", help="N takes of one channel -> IR WAVs + analysis")
     devices_args(sp)
     sp.add_argument("--takes", type=int, default=3)
     sp.add_argument("--prefix", required=True, help="Writes <prefix>_take<k>.wav")
+    sp.add_argument("--method", choices=METHODS, default="sweep",
+                    help="Excitation: sweep (default), mls, or noise (H1)")
+    method_args(sp)
+    common(sp)
+    sp = sub.add_parser("compare-methods", help="One take per method, overlaid")
+    devices_args(sp)
+    sp.add_argument("--methods", default="sweep,mls,noise",
+                    help="Comma list of sweep, mls, noise (default all three)")
+    sp.add_argument("--prefix", required=True, help="Writes <prefix>_<method>.wav")
+    method_args(sp)
     common(sp)
     sp = sub.add_parser("analyze", help="Response and repeatability of IR WAVs")
     sp.add_argument("--ir", nargs="+", required=True)
@@ -625,7 +810,13 @@ def run(args):
         return level_report(args.out_dev, args.in_dev, args.amp, args.channel, args.out_channels)
     if args.cmd == "capture":
         return capture_report(args.out_dev, args.in_dev, args.amp, args.channel, args.takes,
-                              args.prefix, cal, smoothing, args.out_channels)
+                              args.prefix, cal, smoothing, args.out_channels, args.method,
+                              args.noise, args.mls_order, args.noise_dur)
+    if args.cmd == "compare-methods":
+        return compare_methods_report(args.out_dev, args.in_dev, args.amp, args.channel,
+                                      args.methods.split(","), args.prefix, cal, smoothing,
+                                      args.out_channels, args.noise, args.mls_order,
+                                      args.noise_dur)
     if args.cmd == "analyze":
         return analyze_irs(args.ir, cal, smoothing, args.label)
     if args.cmd == "predict":

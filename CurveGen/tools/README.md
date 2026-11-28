@@ -144,9 +144,21 @@ python livetest.py analyze --ir a.wav b.wav c.wav --json a.json      # L3.1 repe
 python livetest.py predict --config curve.txt --channel-ir L=before_L_take1.wav --json p.json
 python livetest.py compare --config curve.txt --before-ir L=b.wav --after-ir L=a.wav --json r.json
 python livetest.py l2configs --out-dir run --json g.json             # L2.1-L2.3 configs
+# other excitations (see "Other measurement methods" below):
+python livetest.py capture ... --method mls [--mls-order 16]
+python livetest.py capture ... --method noise --noise pink|white [--noise-dur 10]
+python livetest.py compare-methods --out-dev DC04U --in-dev UMIK --amp 0.03 --channel L \
+                           --methods sweep,mls,noise --prefix run/methods_L --json m.json
 ```
 
-`level` and `capture` play audio and refuse `--amp` above 0.5 (−6 dBFS).
+`level`, `capture` and `compare-methods` play audio and refuse `--amp` above
+0.501 (−6 dBFS). `--amp` is the peak for every method; MLS is played a further
+3 dB down (`excitation.pick_level`). `compare-methods` takes one IR per method
+(`<prefix>_<method>.wav`), overlays them (`excitation.compare_responses`),
+plots each one's difference from the sweep and, for noise, the coherence; it
+has no pass mark (the methods differ by design), only the largest band
+difference above 100 Hz as information. `capture.measure_take(method=...)`
+does the playing, `capture.recover_ir` the analysis.
 Every other step is offline. The verdicts follow `LIVE_TEST_PLAN.md` L3 and
 are computed as Run 1 computed them (1/3-octave band values, referenced to
 1 kHz, RMS of the bands above 100 Hz). `--smoothing` changes only the plots.

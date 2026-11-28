@@ -171,6 +171,52 @@ public class MeasureViewModelTests : IDisposable
         Assert.NotNull(vm2.SelectedRun);
     }
 
+    [Fact]
+    public async Task Capture_PassesTheChosenMethod()
+    {
+        var vm = Vm();
+        _dialogs.Answer = true;
+        vm.MethodIndex = 2;   // noise
+        vm.NoiseIndex = 1;    // white
+        vm.NoiseDur = 5;
+        await vm.MeasureAsync("before"); // no session: first dialog is "measure anyway"
+        var call = Assert.Single(_runner.Calls);
+        Assert.Equal("noise", FakeRunner.Arg(call, "--method"));
+        Assert.Equal("white", FakeRunner.Arg(call, "--noise"));
+        Assert.Equal("5", FakeRunner.Arg(call, "--noise-dur"));
+        Assert.Contains("white noise", _dialogs.Asked.Last().Message);
+        Assert.Contains("continuous", _dialogs.Asked.Last().Message);
+    }
+
+    [Fact]
+    public async Task CompareMethods_Declined_PlaysNothing_Confirmed_PassesTheTickedMethods()
+    {
+        var vm = Vm();
+        vm.CompareMls = false;
+        _dialogs.Answer = false;
+        await vm.CompareMethodsAsync();
+        Assert.Empty(_runner.Calls);
+        Assert.Contains("sweep + pink noise", _dialogs.Asked.Single().Message);
+
+        _dialogs.Answer = true;
+        await vm.CompareMethodsAsync();
+        var call = Assert.Single(_runner.Calls);
+        Assert.Equal("compare-methods", call.Arguments[1]);
+        Assert.Equal("sweep,noise", FakeRunner.Arg(call, "--methods"));
+        Assert.Null(FakeRunner.Arg(call, "--method"));
+    }
+
+    [Fact]
+    public async Task CompareMethods_NoneTicked_DoesNothing()
+    {
+        var vm = Vm();
+        vm.CompareSweep = vm.CompareMls = vm.CompareNoise = false;
+        _dialogs.Answer = true;
+        await vm.CompareMethodsAsync();
+        Assert.Empty(_runner.Calls);
+        Assert.Empty(_dialogs.Asked);
+    }
+
     private string WriteConfig(string name)
     {
         var p = Path.Combine(_t.Path, name);

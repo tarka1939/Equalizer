@@ -386,3 +386,64 @@ def test_loopback_rig_failure_report_is_an_error_not_a_fail():
     rep = loopback.rig_failure_report({"device": "x", "sample_rate": 44100, "amp": 0.05,
                                        "expect": None, "tolerance_db": 0.25}, 2, 8)
     assert rep["verdict"] == "error" and rep["data"]["exit_code"] == 2
+
+
+# ---------------------------------------------------------------- measurement methods
+
+def _truth_bands(tmp_path):
+    return dict(zip(*livetest.band_values(*livetest.load_response(
+        write_ir(tmp_path / "truth.wav", ROOM))[0:2], SR)))
+
+
+@pytest.mark.parametrize("method,noise", [("mls", "pink"), ("noise", "pink"), ("noise", "white")])
+def test_capture_by_mls_and_noise_recovers_the_known_room(fake_sd, tmp_path, method, noise):
+    r = livetest.capture_report("DC04U", "UMIK", 0.03, "L", 1, str(tmp_path / "m_L"),
+                                method=method, noise=noise, noise_dur=4.0)
+    assert r["verdict"] in ("info", "pass"), r["summary"]
+    assert np.all(fake_sd.played[0][:, 1] == 0)                       # L only
+    assert np.max(np.abs(fake_sd.played[0])) <= 0.03 + 1e-6           # amp is the peak
+    truth, got = _truth_bands(tmp_path), dict(zip(r["data"]["bands_hz"], r["data"]["band_db"][0]))
+    for hz in (250.0, 2000.0, 8000.0):
+        assert got[hz] == pytest.approx(truth[hz], abs=0.5), (method, hz)
+    assert r["data"]["method"] == method
+    titles = [p["title"] for p in r["plots"]]
+    assert any("Coherence" in t for t in titles) == (method == "noise")
+    write_json_report(str(tmp_path / "r.json"), r)
+    read_report(tmp_path / "r.json")                                  # ASCII, finite
+
+
+def test_mls_is_played_below_the_requested_peak(fake_sd, tmp_path):
+    livetest.capture_report("DC04U", "UMIK", 0.03, "L", 1, str(tmp_path / "m"), method="mls")
+    assert np.max(np.abs(fake_sd.played[0])) == pytest.approx(0.03 / np.sqrt(2), rel=1e-3)
+
+
+def test_compare_methods_overlays_all_three_and_they_agree(fake_sd, tmp_path):
+    r = livetest.compare_methods_report("DC04U", "UMIK", 0.03, "L", ["noise", "sweep", "mls"],
+                                        str(tmp_path / "cm_L"), noise_dur=4.0)
+    assert r["kind"] == "compare-methods" and r["verdict"] == "info", r["summary"]
+    assert len(fake_sd.played) == 3
+    assert [s["name"] for s in r["plots"][0]["series"]] == ["sweep", "MLS", "pink noise"]
+    assert r["data"]["reference"] == "sweep"
+    for m in ("MLS", "pink noise"):
+        assert r["data"]["methods"][m]["diff_worst_above_100_db"] < 0.5
+    assert any("Coherence" in p["title"] for p in r["plots"])
+    assert any("Difference" in p["title"] for p in r["plots"])
+    assert set(r["files"]) == {"sweep", "MLS", "pink noise"}
+
+
+def test_methods_are_validated_before_anything_plays(fake_sd, tmp_path):
+    with pytest.raises(SystemExit, match="unknown --method"):
+        livetest.compare_methods_report("DC04U", "UMIK", 0.03, "L", ["sweep", "chirp"],
+                                        str(tmp_path / "x"))
+    with pytest.raises(SystemExit, match="refused"):
+        livetest.compare_methods_report("DC04U", "UMIK", 0.6, "L", ["mls"], str(tmp_path / "x"))
+    assert fake_sd.played == []
+
+
+def test_compare_methods_cli_parses(fake_sd, tmp_path):
+    out = tmp_path / "m.json"
+    rc = livetest.main(["compare-methods", "--out-dev", "DC04U", "--in-dev", "UMIK", "--amp",
+                        "0.03", "--channel", "L", "--methods", "sweep,mls", "--prefix",
+                        str(tmp_path / "cm"), "--json", str(out)])
+    assert rc == 0
+    assert read_report(out)["kind"] == "compare-methods"

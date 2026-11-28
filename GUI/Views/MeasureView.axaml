@@ -95,6 +95,31 @@
                 <Button Classes="Play" Content="Level check (one quiet sweep)" Command="{Binding LevelCheckCommand}"/>
 
                 <TextBlock Classes="Head" Text="4. Acoustic measurement (L3)"/>
+                <Grid ColumnDefinitions="Auto,*" Margin="0,2">
+                    <TextBlock Text="Method " VerticalAlignment="Center"/>
+                    <ComboBox Grid.Column="1" ItemsSource="{Binding MethodNames}" SelectedIndex="{Binding MethodIndex}" HorizontalAlignment="Stretch"/>
+                </Grid>
+                <Grid ColumnDefinitions="Auto,*,Auto,*" Margin="0,2" IsVisible="{Binding IsNoise}">
+                    <TextBlock Text="Noise " VerticalAlignment="Center"/>
+                    <ComboBox Grid.Column="1" ItemsSource="{Binding NoiseNames}" SelectedIndex="{Binding NoiseIndex}" HorizontalAlignment="Stretch"/>
+                    <TextBlock Grid.Column="2" Text="  seconds " VerticalAlignment="Center"/>
+                    <NumericUpDown Grid.Column="3" Value="{Binding NoiseDur}" Minimum="1" Maximum="60" Increment="1"/>
+                </Grid>
+                <Expander Header="Compare methods (one take each, overlaid)">
+                    <StackPanel Spacing="2">
+                        <WrapPanel>
+                            <CheckBox Content="Sweep" IsChecked="{Binding CompareSweep}" Margin="0,0,10,0"/>
+                            <CheckBox Content="MLS" IsChecked="{Binding CompareMls}" Margin="0,0,10,0"/>
+                            <CheckBox Content="Noise" IsChecked="{Binding CompareNoise}"/>
+                        </WrapPanel>
+                        <Grid ColumnDefinitions="Auto,*">
+                            <TextBlock Text="MLS order " VerticalAlignment="Center"/>
+                            <NumericUpDown Grid.Column="1" Value="{Binding MlsOrder}" Minimum="10" Maximum="20" Increment="1" FormatString="0"/>
+                        </Grid>
+                        <TextBlock Classes="Note" Text="Uses the noise colour and duration above, and the first selected channel. Plots each response, the difference from the sweep, and the noise coherence."/>
+                        <Button Classes="Play" Content="Compare methods" Command="{Binding CompareMethodsCommand}"/>
+                    </StackPanel>
+                </Expander>
                 <Grid ColumnDefinitions="Auto,*,Auto,*" Margin="0,2">
                     <TextBlock Text="Takes " VerticalAlignment="Center"/>
                     <NumericUpDown Grid.Column="1" Value="{Binding Takes}" Minimum="1" Maximum="10" Increment="1" FormatString="0"/>

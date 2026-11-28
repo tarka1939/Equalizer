@@ -21,6 +21,30 @@ public sealed record ToolPaths(string Python, string CurveGenDir)
 
 public sealed record CurveOptions(string Mode, bool Harman, double MaxGainDb, bool MatchChannels);
 
+/// <summary>How a capture excites the speaker: livetest.py --method / --noise / --mls-order / --noise-dur.</summary>
+public sealed record MethodOptions(string Method = "sweep", string Noise = "pink", int MlsOrder = 16, double NoiseDur = 10.0)
+{
+    public static readonly MethodOptions Sweep = new();
+
+    public IEnumerable<string> Args(bool includeMethod = true)
+    {
+        if (includeMethod) { yield return "--method"; yield return Method; }
+        yield return "--noise"; yield return Noise;
+        yield return "--mls-order"; yield return MlsOrder.ToString(CultureInfo.InvariantCulture);
+        yield return "--noise-dur"; yield return NoiseDur.ToString("0.###", CultureInfo.InvariantCulture);
+    }
+
+    /// <summary>Rough playback time of one take, for the confirmation text.</summary>
+    public double Seconds(string method, int sampleRate = 48000) => method switch
+    {
+        "mls" => 4.0 * ((1 << MlsOrder) - 1) / sampleRate + 1.5,
+        "noise" => NoiseDur + 1.5,
+        _ => 7.5,
+    };
+
+    public string Label(string method) => method switch { "mls" => "MLS", "noise" => $"{Noise} noise", _ => "sweep" };
+}
+
 /// <summary>
 /// Runs every live-test step as a subprocess (CurveGen/tools/livetest.py,
 /// loopback.py, python -m curvegen.cli) and turns what it wrote into a
@@ -71,8 +95,9 @@ public sealed class LiveTestService
     /// <summary>N sweeps of one channel; the IRs land in the run folder as &lt;role&gt;_&lt;CH&gt;_take&lt;k&gt;.wav.</summary>
     public Task<RunEntry> CaptureAsync(string role, string outDev, string inDev, double amp, string channel,
                                        int takes, string? micCal, int smoothing,
-                                       Action<string>? onLine, CancellationToken ct)
+                                       Action<string>? onLine, CancellationToken ct, MethodOptions? method = null)
     {
+        method ??= MethodOptions.Sweep;
         var dir = Store.CreateRunDir($"{role}-{channel}");
         var args = new List<string>
         {
@@ -80,8 +105,27 @@ public sealed class LiveTestService
             "--takes", takes.ToString(CultureInfo.InvariantCulture),
             "--prefix", Path.Combine(dir, $"{role}_{channel}"),
         };
+        args.AddRange(method.Args());
         args.AddRange(CalArgs(micCal, smoothing));
-        return RunInDirAsync(dir, "capture", $"Measure {role} ({channel})", _paths().Python,
+        return RunInDirAsync(dir, "capture", $"Measure {role} ({channel}, {method.Label(method.Method)})", _paths().Python,
+                             Prepend(_paths().LiveTest, args), _paths().ToolsDir, onLine, ct);
+    }
+
+    /// <summary>One take per method on the same channel, overlaid (livetest.py compare-methods).</summary>
+    public Task<RunEntry> CompareMethodsAsync(string outDev, string inDev, double amp, string channel,
+                                              IReadOnlyList<string> methods, MethodOptions opt, string? micCal,
+                                              int smoothing, Action<string>? onLine, CancellationToken ct)
+    {
+        if (methods.Count == 0) throw new InvalidOperationException("Tick at least one method to compare.");
+        var dir = Store.CreateRunDir($"methods-{channel}");
+        var args = new List<string>
+        {
+            "compare-methods", "--out-dev", outDev, "--in-dev", inDev, "--amp", F(amp), "--channel", channel,
+            "--methods", string.Join(",", methods), "--prefix", Path.Combine(dir, $"methods_{channel}"),
+        };
+        args.AddRange(opt.Args(includeMethod: false));
+        args.AddRange(CalArgs(micCal, smoothing));
+        return RunInDirAsync(dir, "compare-methods", $"Measurement methods ({channel})", _paths().Python,
                              Prepend(_paths().LiveTest, args), _paths().ToolsDir, onLine, ct);
     }
 

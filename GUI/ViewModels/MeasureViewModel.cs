@@ -69,6 +69,7 @@ public sealed class MeasureViewModel : ReactiveObject
         MeasureBeforeCommand = ReactiveCommand.CreateFromTask(() => MeasureAsync("before"), idle);
         MeasureAfterCommand = ReactiveCommand.CreateFromTask(() => MeasureAsync("after"), idle);
         GenerateCurveCommand = ReactiveCommand.CreateFromTask(GenerateCurveAsync, idle);
+        CompareMethodsCommand = ReactiveCommand.CreateFromTask(CompareMethodsAsync, idle);
         StartSessionCommand = ReactiveCommand.CreateFromTask(StartSessionAsync, idle);
         ApplyCurveCommand = ReactiveCommand.CreateFromTask(ApplyCurveAsync, idle);
         BypassCommand = ReactiveCommand.CreateFromTask(BypassAsync, idle);
@@ -215,6 +216,35 @@ public sealed class MeasureViewModel : ReactiveObject
     public int SmoothingIndex { get => _smoothingIndex; set => this.RaiseAndSetIfChanged(ref _smoothingIndex, value); }
     public int Smoothing => SmoothingValues[Math.Clamp(SmoothingIndex, 0, SmoothingValues.Length - 1)];
 
+    // Measurement method (phase 1). Every method's level is its peak; MLS is
+    // played a further 3 dB down by livetest.py, noise peaks at the level set.
+    public IReadOnlyList<string> MethodNames { get; } = new[] { "Sweep", "MLS", "Noise" };
+    private static readonly string[] MethodIds = { "sweep", "mls", "noise" };
+    private int _methodIndex;
+    public int MethodIndex
+    {
+        get => _methodIndex;
+        set { this.RaiseAndSetIfChanged(ref _methodIndex, Math.Clamp(value, 0, 2)); this.RaisePropertyChanged(nameof(IsNoise)); }
+    }
+    public string Method => MethodIds[MethodIndex];
+    public bool IsNoise => Method == "noise";
+    public IReadOnlyList<string> NoiseNames { get; } = new[] { "Pink", "White" };
+    private int _noiseIndex;
+    public int NoiseIndex { get => _noiseIndex; set => this.RaiseAndSetIfChanged(ref _noiseIndex, Math.Clamp(value, 0, 1)); }
+    public string Noise => NoiseIndex == 1 ? "white" : "pink";
+    private int _mlsOrder = 16;
+    public int MlsOrder { get => _mlsOrder; set => this.RaiseAndSetIfChanged(ref _mlsOrder, Math.Clamp(value, 10, 20)); }
+    private double _noiseDur = 10.0;
+    public double NoiseDur { get => _noiseDur; set => this.RaiseAndSetIfChanged(ref _noiseDur, Math.Clamp(value, 1, 60)); }
+    public MethodOptions MethodOptions => new(Method, Noise, MlsOrder, NoiseDur);
+
+    private bool _cmpSweep = true, _cmpMls = true, _cmpNoise = true;
+    public bool CompareSweep { get => _cmpSweep; set => this.RaiseAndSetIfChanged(ref _cmpSweep, value); }
+    public bool CompareMls { get => _cmpMls; set => this.RaiseAndSetIfChanged(ref _cmpMls, value); }
+    public bool CompareNoise { get => _cmpNoise; set => this.RaiseAndSetIfChanged(ref _cmpNoise, value); }
+    public IReadOnlyList<string> ComparedMethods =>
+        new[] { (CompareSweep, "sweep"), (CompareMls, "mls"), (CompareNoise, "noise") }.Where(t => t.Item1).Select(t => t.Item2).ToList();
+
     /// <summary>Channel -> the first take's IR of the latest measurement.</summary>
     public Dictionary<string, string> BeforeIrs { get; } = new();
     public Dictionary<string, string> AfterIrs { get; } = new();
@@ -309,6 +339,7 @@ public sealed class MeasureViewModel : ReactiveObject
     public ReactiveCommand<Unit, Unit> MeasureBeforeCommand { get; }
     public ReactiveCommand<Unit, Unit> MeasureAfterCommand { get; }
     public ReactiveCommand<Unit, Unit> GenerateCurveCommand { get; }
+    public ReactiveCommand<Unit, Unit> CompareMethodsCommand { get; }
     public ReactiveCommand<Unit, Unit> StartSessionCommand { get; }
     public ReactiveCommand<Unit, Unit> ApplyCurveCommand { get; }
     public ReactiveCommand<Unit, Unit> BypassCommand { get; }
@@ -387,11 +418,13 @@ public sealed class MeasureViewModel : ReactiveObject
         for (int i = 0; i < channels.Count; i++)
         {
             var ch = channels[i];
-            if (!await ConfirmAcousticAsync($"Measure {role}: {ch} ({i + 1} of {channels.Count})", ch, Takes, LevelDb))
+            var opt = MethodOptions;
+            if (!await ConfirmAcousticAsync($"Measure {role}: {ch} ({i + 1} of {channels.Count})", ch, Takes, LevelDb,
+                                            new[] { opt.Method }, opt))
                 return;
             var run = await _service.CaptureAsync(role, SelectedOutput!.Name, SelectedInput!.Name,
                                                   LiveTestSafety.ToAmp(LevelDb), ch, Takes, MicCalOrNull,
-                                                  Smoothing, OnLine, ct);
+                                                  Smoothing, OnLine, ct, opt);
             Add(run);
             var ir = run.Report.FilePath("take1");
             if (run.Report.IsError || ir is null || ct.IsCancellationRequested) return;
@@ -417,6 +450,19 @@ public sealed class MeasureViewModel : ReactiveObject
                 foreach (var ch in common.Keys)
                     if (run.Report.DataNumber(ch, "rms_after_db") is { } rms) GraphicRms[ch] = rms;
         }
+    });
+
+    /// <summary>One take of each ticked method on the first selected channel, overlaid.</summary>
+    public Task CompareMethodsAsync() => Busy("Compare measurement methods", async ct =>
+    {
+        if (!DevicesChosen()) return;
+        var methods = ComparedMethods;
+        if (methods.Count == 0) { StatusLine = "Tick at least one method to compare."; return; }
+        var ch = SelectedChannels[0];
+        var opt = MethodOptions;
+        if (!await ConfirmAcousticAsync($"Compare methods on {ch}", ch, 1, LevelDb, methods, opt)) return;
+        Add(await _service.CompareMethodsAsync(SelectedOutput!.Name, SelectedInput!.Name, LiveTestSafety.ToAmp(LevelDb),
+                                               ch, methods, opt, MicCalOrNull, Smoothing, OnLine, ct));
     });
 
     public Task GenerateCurveAsync() => Busy("Generate correction curve", async ct =>
@@ -564,11 +610,17 @@ public sealed class MeasureViewModel : ReactiveObject
         return true;
     }
 
-    private Task<bool> ConfirmAcousticAsync(string what, string channel, int takes, double db)
+    private Task<bool> ConfirmAcousticAsync(string what, string channel, int takes, double db,
+                                            IReadOnlyList<string>? methods = null, MethodOptions? opt = null)
     {
         bool loud = db > LiveTestSafety.LoudAcousticDb;
-        var msg = $"{what}\n\nPlays {takes} sweep{(takes > 1 ? "s" : "")} (about {(takes > 1 ? 8 * takes : 3)} s) at " +
-                  $"{db:+0.0;-0.0} dBFS through\n  {SelectedOutput!.Name}, channel {channel}\nrecording\n  {SelectedInput!.Name}." +
+        opt ??= MethodOptions.Sweep;
+        methods ??= new[] { "level" };
+        double secs = methods[0] == "level" ? 3 : takes * methods.Sum(m => opt.Seconds(m));
+        var names = methods[0] == "level" ? "short sweep" : string.Join(" + ", methods.Select(opt.Label));
+        var msg = $"{what}\n\nPlays {(takes > 1 ? $"{takes} x " : "")}{names} (about {secs:0} s) at " +
+                  $"{db:+0.0;-0.0} dBFS peak through\n  {SelectedOutput!.Name}, channel {channel}\nrecording\n  {SelectedInput!.Name}." +
+                  (methods.Contains("noise") ? "\n\nNoise is continuous for its whole duration and sounds louder than a sweep." : "") +
                   (loud ? $"\n\nThis is LOUDER than {LiveTestSafety.LoudAcousticDb:0} dBFS. Check the amplifier gain and " +
                           "that nobody is in the chamber without hearing protection." : "") +
                   "\n\nPosition the microphone for this channel, then press Play.";
