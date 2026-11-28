@@ -219,6 +219,7 @@ Equalizer/
 │   ├── pyproject.toml
 │   └── curvegen/
 │       ├── measurement.py  # WAV loading, PSD, smoothing
+│       ├── excitation.py   # MLS + two-channel pink/white noise (H1) -> IR; method comparison
 │       ├── flatten.py      # Graphic solver: gains on a fixed 10-band grid
 │       ├── parametric.py   # Parametric solver: picks Fc, Q and gain per filter
 │       ├── channels.py     # Channel layouts + per-channel curve containers

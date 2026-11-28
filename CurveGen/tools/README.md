@@ -153,6 +153,24 @@ design into the curve: −12.00 dB at 31 Hz, +12.00 dB at 16 kHz, two bands
 pinned at the ±12 dB clip limit. See the input table in
 [`TEST_PLAN.md`](../../TEST_PLAN.md) §3.
 
+## Other measurement methods: MLS and noise (H1)
+
+The sweep is the default, but `curvegen/excitation.py` turns two other
+stimuli into the same kind of impulse response, so everything downstream is
+unchanged and the three can be compared on one plot
+(`excitation.compare_responses`):
+
+| Method | Signal | Deconvolution | Watch out for |
+|---|---|---|---|
+| Sweep | `sweep.make_sweep` | `sweep.deconvolve` (Farina) | -- (distortion is separated out) |
+| MLS | `excitation.make_mls(order)`, played >= 2 periods back to back | `excitation.mls_ir` (first period = warm-up) | Distortion and clock drift smear over the whole IR; 3 dB more energy than a sweep at the same peak (`pick_level`) |
+| Noise | `excitation.make_noise("pink"\|"white", n, sr, seed)` | `excitation.h1_ir` (H1 = Gxy/Gxx, plus coherence) | Needs the exact played signal (keep the seed); Welch segments shorter than the room's decay bias it low -- low coherence says so |
+
+Unlike `measurement.load_wav`, which only has the recording, H1 divides by
+the played signal's own spectrum, so pink noise measures a flat room as flat.
+Validated offline in `tests/test_excitation.py`: on a known biquad room all
+three agree within 0.5 dB from 40 Hz to 16 kHz.
+
 ## What has been verified
 
 `sweep.py`'s deconvolution is validated offline — synthesise a sweep, push it

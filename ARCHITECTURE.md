@@ -472,9 +472,30 @@ smooth_octave               optional Harman)       joint refine of
 ```
 
 - **`measurement.py`**: `load_wav` uses Welch's method (`scipy.signal.welch`,
-  `nperseg=4096`) for a PSD estimate off a raw recording; `load_impulse_response`
-  instead does a windowed FFT, for use with a pre-computed impulse response
-  (e.g. from REW). Both normalize integer PCM to float32 first
+  `nperseg=4096`) for a PSD estimate off a raw recording -- single-channel, so
+  the stimulus's own spectrum stays in the result (pink noise reads as a
+  -3 dB/octave room); kept for old recordings only. `load_impulse_response`
+  instead does a windowed FFT of an impulse response, which is what every
+  current measurement method produces (its body is `spectrum_of_ir`, shared
+  with in-memory IRs).
+
+- **Measurement methods** -- three ways to get that impulse response, chosen
+  per measurement and comparable side by side:
+  - *Log sweep* (`tools/sweep.py`, Farina): the default; distortion lands
+    ahead of the IR and is cut off.
+  - *MLS* (`excitation.make_mls` / `mls_ir`): circular cross-correlation of
+    the averaged steady-state periods (first period discarded) with the
+    +/-1 sequence, exact via `h = (c + sum(c)) / (L+1)`. Distortion and
+    DAC/ADC clock drift smear along the whole IR instead of separating out;
+    crest factor 1, so `pick_level` drives it 3 dB lower.
+  - *Two-channel noise, H1* (`excitation.make_noise` / `h1_ir`): pink or
+    white; `H1 = Gxy / Gxx` from Welch-averaged cross- and auto-spectra
+    against the exact played signal, so the noise's colour cancels; also
+    returns magnitude-squared coherence. Bulk delay is removed first, to
+    within `H1_MARGIN` samples -- delay left inside a Welch segment biases
+    H1 and coherence low (~(1 - d/nperseg)^2).
+  - `excitation.compare_responses` puts any set of them on one log grid,
+    1 kHz-referenced, with each one's difference from the sweep. Both normalize integer PCM to float32 first
   (`_norm_audio`: int16/32 divide by full-scale, uint8 is offset-and-scaled
   since WAV's 8-bit PCM is unsigned). `smooth_octave` applies fractional-octave
   averaging in log-frequency space, band-by-band, with a hard skip for `f ≤ 0`
@@ -1049,6 +1070,7 @@ of the `WavEqTest` target.
 | 10-band cascade | `DSP/tests/test_biquad.cpp` | Unprepared-instance passthrough (§7.1's root cause), all-zero-gain passthrough, single-band boost, in-place vs. out-of-place equivalence |
 | RT/non-RT gain handoff | `daemon/tests/test_eq_state.cpp` | Default state, dirty-flag semantics, single-consume behavior, `pending_gains`/`current_gains` non-synchronization (§4.1) |
 | IPC protocol | `daemon/tests/test_ipc_server.cpp` | `set_bands` (valid + wrong-length), `set_preamp`, `set_enabled`, `get_state`, `load_preset` (documents stub), unknown command, empty line — all over a real Unix socket |
+| Measurement methods (MLS, H1 noise) | `CurveGen/tests/test_excitation.py` | MLS is +/-1 with a delta circular autocorrelation, exact scale and lag on a pure delay, recovery of a known biquad room to <0.5 dB, the 2-period minimum; H1 with pink and white noise recovers the room to <0.5 dB with the noise colour cancelled, absolute gain, coherence >0.99 clean and <0.5 buried in noise; pink slope -3 dB/oct; seeds reproducible; sweep, MLS and noise agree within 0.5 dB, 40 Hz-16 kHz |
 | WAV/PSD/FFT measurement | `CurveGen/tests/test_measurement.py` | PCM normalization (int16/int32/uint8/float32/float64), peak-frequency accuracy for both Welch-PSD and FFT-IR paths, mono/stereo channel selection incl. modulo-wraparound, fractional-octave smoothing (DC-bin safety, spike smoothing, fraction sensitivity) |
 | Channels and multichannel export | `CurveGen/tests/test_channels.py`, `CurveGen/tests/test_eqapo_multichannel.py`, `CurveGen/tests/test_cli_channels.py` | Layout table against Equalizer APO's documented acronyms (incl. `LFE` not `SUB`, mono at `C`, numeric fallback), channel-spec parsing (comma/space, `all`, 1-based numbers, order, duplicates, and every rejection path), `ChannelCurve`/`MultiChannelCurve` validation and shared-worst-case preamp, level-offset maths (cuts only, never boosts). Export tests pin the two ordering properties — global preamp before the first `Channel:`, trailing `Channel: all` — plus per-channel filter numbering and the in-block level trim. CLI tests drive two *different* synthetic rooms (a 70 Hz mode on the left, a 3 kHz dip on the right) through both input forms and both solver modes, asserting the right filter lands on the right speaker and that the two channels do not get the same curve. |
 | Parametric solver (free Fc/Q/gain) | `CurveGen/tests/test_parametric.py`, `CurveGen/tests/test_cli_parametric.py` | The issue #4 acceptance case (+10 dB at 90 Hz Q 6: neighbours disturbed <1 dB, and the fixed grid asserted to *fail* the same case), recovery of a four-defect room to <1 dB with a correctly-signed filter near each defect, beating the fixed grid on its own best case and on a broad tilt, gain/Q/frequency bound compliance, filter budget, ordering, non-positive preamp, zero-budget and flat-room degenerate paths, Harman tilting the delivered curve, and the coincident-filter merge. CLI tests drive real argparse end to end against a closed-form impulse response and assert the emitted Equalizer APO config's Fc/Q/gain per filter, plus that graphic mode remains the byte-identical default. |

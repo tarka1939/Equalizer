@@ -30,10 +30,11 @@ All functions return:
      - a ``load_wav`` measurement of a signal that is flat by construction
        (white noise), accepting that this is a poor room-measurement stimulus.
 
-   Not yet implemented, despite earlier versions of this docstring claiming
-   otherwise: swept-sine (logarithmic sweep) deconvolution, and pink-noise RTA
-   with the -3 dB/octave reference removed. There is no deconvolution code in
-   this module at all.
+   Reference-aware measurement lives elsewhere and produces impulse
+   responses, which ``load_impulse_response`` then reads: the log sweep
+   (``tools/sweep.py``, Farina deconvolution), MLS and two-channel pink/white
+   noise H1 (``curvegen/excitation.py``). ``load_wav`` is kept for old
+   recordings only; it is the single-channel Welch PSD described above.
 """
 from __future__ import annotations
 
@@ -120,6 +121,18 @@ def load_impulse_response(path: str, channel: int = 0) -> FreqResponse:
     if data.ndim == 2:
         data = data[:, channel % data.shape[1]]
 
+    freqs, magnitude_db = spectrum_of_ir(data, sr)
+    return freqs, magnitude_db, sr
+
+
+def spectrum_of_ir(data: np.ndarray, sr: int) -> Tuple[np.ndarray, np.ndarray]:
+    """(freqs, magnitude_db) of an impulse response held in memory.
+
+    The body of ``load_impulse_response``, shared so that IRs produced in
+    memory (``excitation.mls_ir``, ``excitation.h1_ir``) get exactly the same
+    view as a file does. See that function for why the peak is centred.
+    """
+    data = np.asarray(data, dtype=np.float64)
     # Centre the peak, then window the IR to reduce spectral leakage.
     if data.size:
         peak_index = int(np.argmax(np.abs(data)))
@@ -131,8 +144,7 @@ def load_impulse_response(path: str, channel: int = 0) -> FreqResponse:
     freqs    = np.fft.rfftfreq(len(windowed), d=1.0 / sr)
 
     magnitude_db = 20.0 * np.log10(np.abs(spectrum) + 1e-12)
-
-    return freqs, magnitude_db, sr
+    return freqs, magnitude_db
 
 
 def smooth_octave(freqs: np.ndarray, magnitude_db: np.ndarray,
