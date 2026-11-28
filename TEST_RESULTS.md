@@ -681,11 +681,60 @@ inside the engine, before the device, and the bypass take is bit-exact.
 
 ### Not run
 
-- **L4 on the host** needs an elevated shell (UAC), so it waits for the user.
+- **L4 on the host** needs an elevated shell (UAC), so it waits for the user
+  (it ran later the same day: Run 6).
   The VM says what to expect: the legacy `,5` key only, never `,5` and `,6`
   together. Equalizer APO must be detached from the DC04U, or its config left
   empty, or the two curves stack.
 - **L3** and **L6**, as before.
+
+---
+
+## Run 6 — 2026-11-28, host: L4 on the DC04U
+
+**Procedure:** [`LIVE_TEST_PLAN.md`](LIVE_TEST_PLAN.md) L4 layout A (legacy
+`,5` only), run by the user, elevated, with
+[`Equalizer/tests/live/host_l4.ps1`](Equalizer/tests/live/host_l4.ps1).
+**Commit:** `6961152`; `Equalizer.dll` Release x64 rebuilt from `95bf953`
+(SHA-256 `09898C84…3666FB`). Results:
+`Equalizer/tests/live/results/host-l4-20261128-130052/` (git-ignored).
+**Outcome:** **the project's own APO processes live audio on the user's
+machine: the compiled-in curve, applied exactly once, within 0.014 dB.** It is
+the first time `Equalizer.dll` has been seen working outside the VM, and it
+matches the VM (Run 4) to the last digit.
+
+| Step | Expectation | Result |
+|---|---|---|
+| 01 before | flat | ✅ 0.000 dB |
+| 02 after `regsvr32` + `,5` = our CLSID + audiosrv restart | curve once | ✅ **0.014 dB** max, RMS 0.003 |
+| | | `Equalizer.dll` loaded in `audiodg.exe`: yes |
+| 03 same state | flat | ❌ 6.142 dB off, as it must be |
+| 04 same state | curve twice | ❌ 6.143 dB off, as it must be |
+| 05 after the undo | flat | ✅ 0.000 dB |
+
+Environment: DC04U `{9178ae2c-b58a-44f5-b12b-67e2d0374366}`, 44.1 kHz;
+`DisableProtectedAudioDG` = 1 (read, not changed); Equalizer APO's post-mix
+APO stayed in `,7` with a `config.txt` whose lines are all commented out.
+
+The undo worked: all 7 `FxProperties` values matched the backup, `regsvr32 /u`
+removed both keys, the test folder was deleted, and the DC04U measured flat
+again. Three things in the script's reporting were wrong, all fixed since:
+
+- It tried to start again *every* service that had been running before the
+  test and was stopped afterwards. That included Group Policy Client
+  (`gpsvc`), which stops and starts on its own and which administrators may
+  not start, so the run reported a spurious "RESTORE PROBLEM". The audio
+  restart had not touched it, and it was running again minutes later. Now
+  only services that depend on `audiosrv` are considered.
+- That message lost the service's name (`$_` inside a `catch` is the error).
+- `summary.txt` came out half ASCII, half UTF-16, because Windows PowerShell
+  5.1's `Tee-Object -Append` writes UTF-16. It is written as ASCII now.
+
+An earlier attempt the same day closed its window at once, having changed
+nothing. Started elevated from PowerShell 7, Windows PowerShell 5.1 inherited
+PowerShell 7's `PSModulePath`, loaded its `Microsoft.PowerShell.Utility`, and
+had no `Get-FileHash`; the error came before the script's pause. The scripts
+now reset `PSModulePath` under 5.1 and pause on any unexpected error.
 
 ---
 

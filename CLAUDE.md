@@ -37,6 +37,7 @@ Equalizer/
 ├── CurveGen/                # Python acoustic curve generator
 │   └── curvegen/
 │       ├── measurement.py  # WAV loading, PSD, smoothing
+│       ├── excitation.py   # MLS + two-channel pink/white noise (H1) -> IR; method comparison
 │       ├── flatten.py      # Graphic solver: gains on a fixed 10-band grid
 │       ├── parametric.py   # Parametric solver: chooses Fc, Q and gain per filter
 │       ├── channels.py     # Channel layouts + per-channel curve containers
@@ -44,6 +45,7 @@ Equalizer/
 │       ├── export.py       # JSON preset write/read
 │       └── cli.py          # measure / eqapo / visualize / plot / send
 │   └── tools/              # Sweep capture + Farina deconvolution (needs sounddevice);
+│                            # (MLS / noise H1 deconvolution: curvegen/excitation.py);
 │                            # loopback.py: digital check of the live audio engine (needs soundcard)
 ├── Equalizer/               # Windows APO DLL (legacy)
 │   ├── ApoDsp.{h,cpp}      # Per-block gain/EQ/clamp math, extracted from APOProcess for testability (cross-platform)

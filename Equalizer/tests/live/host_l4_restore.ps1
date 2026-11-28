@@ -16,8 +16,8 @@
   1. The DC04U's FxProperties registry values, written back from the copy
      host_l4.ps1 saved before changing them, then compared one by one with it.
   2. Restarts the Windows Audio service, so audiodg.exe lets go of our DLL,
-     and starts again any service that was running before the test and is
-     stopped now.
+     and starts again any service that depends on it, was running before
+     the test and is stopped now.
   3. Unregisters our APO (regsvr32 /u), which removes its two registry keys,
      and checks that both are gone.
   4. Deletes the folder the test created for the DLL, but only if it holds
@@ -33,7 +33,8 @@
 #>
 
 # -Results:  the run's folder; host_l4.ps1 prints it, and it holds the backups.
-# -Running:  names of the services running before the test. host_l4.ps1 passes
+# -Running:  the services that depend on Windows Audio and were running before
+#            the test. host_l4.ps1 passes
 #            it; by hand, leave it out and it is read from state.clixml.
 param(
     [Parameter(Mandatory)] [string] $Results,
@@ -50,6 +51,11 @@ $ErrorActionPreference = 'Stop'
 if ($PSVersionTable.PSEdition -eq 'Desktop') {
     $env:PSModulePath = [Environment]::GetEnvironmentVariable('PSModulePath', 'Machine')
 }
+
+# Append the piped lines to a text file as ASCII and pass them on. Not
+# Tee-Object -Append, which in Windows PowerShell 5.1 writes UTF-16, so one
+# summary.txt ended up half ASCII, half UTF-16 (the 2026-11-28 run).
+function Log([string] $path) { process { Add-Content -Encoding ascii -LiteralPath $path -Value $_; $_ } }
 
 # ---------------------------------------------------------------- constants --
 # This script sits in <repo>\Equalizer\tests\live\, so the repo root is three
@@ -127,11 +133,13 @@ Write-Host '--- restarting Windows Audio'
 # -Force: also stops the services that depend on audiosrv...
 Restart-Service audiosrv -Force
 Start-Sleep 3
-# ...but does not start them again. Start every service that was running
-# before the test and is not running now.
+# ...but does not start them again. $Running lists only the services that
+# depend on audiosrv and were running before the test; start any of those
+# that are stopped now. Services unrelated to audio are not touched.
 Get-Service $Running -ErrorAction SilentlyContinue | Where-Object Status -ne 'Running' | ForEach-Object {
-    Write-Host "starting $($_.Name) again"
-    try { Start-Service $_.Name } catch { $problems += "could not restart service $($_.Name): $_" }
+    $svc = $_.Name                      # saved: inside catch, $_ is the error
+    Write-Host "starting $svc again"
+    try { Start-Service $svc } catch { $problems += "could not restart service ${svc}: $_" }
 }
 
 # ------------------------------------------------ 3. unregister our APO --
@@ -163,9 +171,9 @@ if (Test-Path $dir) {
 # ------------------------------------------------------------------- report --
 if ($problems) {
     $problems | ForEach-Object { "RESTORE PROBLEM: $_" } |
-        Tee-Object -Append (Join-Path $Results 'summary.txt') | Write-Host -ForegroundColor Red
+        Log (Join-Path $Results 'summary.txt') | Write-Host -ForegroundColor Red
     exit 1
 }
 'RESTORED: FxProperties match the backup, our APO is unregistered, test folder gone' |
-    Tee-Object -Append (Join-Path $Results 'summary.txt') | Write-Host -ForegroundColor Green
+    Log (Join-Path $Results 'summary.txt') | Write-Host -ForegroundColor Green
 exit 0

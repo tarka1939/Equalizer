@@ -45,10 +45,13 @@
   Written to <repo>\Equalizer\tests\live\results\host-l4-<time>\ (git-ignored):
   transcript.txt (everything the window showed), summary.txt, one log per
   measurement, the FxProperties backup and state.clixml.
+    Three checks against competing expectations; exactly one can match.
     02-once   exit 0  -> our APO runs and applies its built-in curve exactly
                          once: the L4 pass.
-    03-flat   exit 0  -> it did not load, or loaded and did not process.
-    04-twice  exit 0  -> it ran twice (not expected with only ,5 set).
+    03-flat   control: exit 1 on a passing run. exit 0 = it did not load, or
+                         loaded and did not process.
+    04-twice  control: exit 1 on a passing run. exit 0 = it ran twice.
+  The window ends with one VERDICT line (green = pass) that reads all three.
   01-before and 05-after-restore must both be flat (exit 0).
 #>
 
@@ -126,10 +129,14 @@ $pinned = [ordered]@{
     $srcDll              = '09898C8485F737AF56377D623E9D1D36145C374DB00CF0C384AD8565EB3666FB'
     $setfx               = 'FCDABF035A2A6AEBDA01800F5B584865459BABB3CC239B9B35ED2B9EED3DF48B'
     "$tools\loopback.py" = 'C60CD00DF6E57BF3B977B6D190A47DEAB8DA998EEE8B2AF1252EDAD3300CE63D'
-    $restore             = '111808473A56D82E97E682BFCBC6B14C20226229FDDE685D7506B22871A01115'
+    $restore             = '362C16AB078966A0A2B2007BC8787CE59F574FF4930543B225D858DF7707942B'
 }
 
 # ------------------------------------------------------------------ helpers --
+# Append the piped lines to a text file as ASCII and pass them on. Not
+# Tee-Object -Append, which in Windows PowerShell 5.1 writes UTF-16, so one
+# summary.txt ended up half ASCII, half UTF-16 (the 2026-11-28 run).
+function Log([string] $path) { process { Add-Content -Encoding ascii -LiteralPath $path -Value $_; $_ } }
 # Measure the DC04U once. loopback.py plays a quiet sine sweep (-26 dBFS;
 # -40 dBFS for the flat checks), records the engine's loopback of it, and
 # compares the response with $expect: an Equalizer APO-style list of filters,
@@ -144,7 +151,7 @@ function Loopback([string] $name, [string] $expect, [double] $amp = 0.05) {
     Push-Location $tools
     try { & $py @argv 2>&1 | ForEach-Object { "$_" } | Tee-Object "$out\$name.log" | Write-Host; $rc = $LASTEXITCODE }
     finally { Pop-Location }
-    "RESULT $name exit $rc" | Tee-Object -Append "$out\summary.txt" | Write-Host
+    "RESULT $name exit $rc" | Log "$out\summary.txt" | Write-Host
     return $rc
 }
 
@@ -257,12 +264,15 @@ $out = "$PSScriptRoot\results\host-l4-$(Get-Date -Format 'yyyyMMdd-HHmmss')"
 New-Item -ItemType Directory -Force $out | Out-Null
 # Copy everything the window shows into transcript.txt.
 Start-Transcript "$out\transcript.txt" | Out-Null
-# The services running now. The audio restart stops some of them, and the
-# script starts those again afterwards.
+# The services running now.
 $running = @(Get-Service | Where-Object Status -eq 'Running' | ForEach-Object Name)
+# Of those, the ones that depend on Windows Audio: the only ones the audio
+# restart stops, so the only ones started again afterwards.
+$audioDeps = @((Get-Service audiosrv).DependentServices | Where-Object Status -eq 'Running' | ForEach-Object Name)
+"services that depend on Windows Audio and are running: $(if ($audioDeps) { $audioDeps -join ', ' } else { 'none' })"
 # Write what the undo needs before the first change. If this window dies
 # mid-run, host_l4_restore.ps1 can still finish the job from this file.
-[pscustomobject]@{ Endpoint = $ep; Running = $running } | Export-Clixml "$out\state.clixml"
+[pscustomobject]@{ Endpoint = $ep; Running = $audioDeps } | Export-Clixml "$out\state.clixml"
 "endpoint $ep; DisableProtectedAudioDG $dpadg; dll sha256 $($pinned[$srcDll])" | Set-Content "$out\summary.txt"
 
 # The curve compiled into the APO (Equalizer/BandEqualizer.cpp: six peaking
@@ -275,6 +285,7 @@ $curve = @('Filter: ON PK Fc 31.25 Hz Gain 5 dB Q 1', 'Filter: ON PK Fc 62.5 Hz 
 (@('Preamp: 0 dB') + $curve) | Set-Content -Encoding ascii "$out\inrepo_default.txt"
 (@('Preamp: 0 dB') + $curve + $curve) | Set-Content -Encoding ascii "$out\inrepo_twice.txt"
 
+$verdict = $null   # set after the measurements; printed last
 try {
     # ---------------------------------------------------- 1. baseline -----
     # Before any change the DC04U must measure flat; Equalizer APO is on it
@@ -307,22 +318,42 @@ try {
     Write-Host '--- restarting Windows Audio'
     Restart-Service audiosrv -Force
     Start-Sleep 3
-    # Start again any service the restart stopped (Restart-Service -Force stops
-    # the services that depend on audiosrv without starting them again).
-    Get-Service $running -ErrorAction SilentlyContinue | Where-Object Status -ne 'Running' |
-        ForEach-Object { Write-Host "starting $($_.Name) again"; try { Start-Service $_.Name } catch { Write-Host "  could not: $_" } }
+    # Start again the services the restart stopped. Restart-Service -Force
+    # stops the services that depend on audiosrv without starting them again.
+    # Only those are considered: other services (Group Policy Client,
+    # AppX Deployment, ...) start and stop on their own, and the first host
+    # run wrongly tried to start one of them.
+    Get-Service $audioDeps -ErrorAction SilentlyContinue | Where-Object Status -ne 'Running' |
+        ForEach-Object { $svc = $_.Name; Write-Host "starting $svc again"; try { Start-Service $svc } catch { Write-Host "  could not start ${svc}: $_" } }
     Wait-Endpoint
 
     # Compare the output with all three expectations; the one that passes
     # says what happened (see .RESULT in the header).
-    [void](Loopback '02-once'  "$out\inrepo_default.txt")
-    "Equalizer.dll loaded in audiodg: $(Audiodg-Has-Dll)" | Tee-Object -Append "$out\summary.txt"
-    [void](Loopback '03-flat'  '')
-    [void](Loopback '04-twice' "$out\inrepo_twice.txt")
+    # Exactly one of these three can match. 03 and 04 are controls: on a
+    # passing run they FAIL (loopback.py exit 1). That proves the measurement
+    # can tell "curve once" from "not processed" and from "applied twice".
+    Write-Host '--- 02: is the curve applied once? (the L4 test)'
+    $rcOnce  = Loopback '02-once'  "$out\inrepo_default.txt"
+    $loaded  = Audiodg-Has-Dll
+    "Equalizer.dll loaded in audiodg: $loaded" | Log "$out\summary.txt"
+    Write-Host '--- 03: control, is the audio unprocessed? (should FAIL)'
+    $rcFlat  = Loopback '03-flat'  ''
+    Write-Host '--- 04: control, is the curve applied twice? (should FAIL)'
+    $rcTwice = Loopback '04-twice' "$out\inrepo_twice.txt"
+
+    # One verdict from the three exit codes (0 = matches, 1 = does not,
+    # 2 = no clean recording, so that expectation was not tested).
+    $verdict =
+        if ($rcOnce -eq 0 -and $rcFlat -eq 1 -and $rcTwice -eq 1) { 'L4 PASS: our APO runs in audiodg and applies its curve exactly once (03/04 failing is correct)' }
+        elseif ($rcFlat -eq 0) { 'L4 FAIL: output is unprocessed - the APO did not load, or loaded and did nothing' }
+        elseif ($rcTwice -eq 0) { 'L4 FAIL: the curve is applied twice - two instances of the APO are running' }
+        elseif (2 -in @($rcOnce, $rcFlat, $rcTwice)) { 'L4 INCONCLUSIVE: a measurement had no clean recording; run again' }
+        else { 'L4 FAIL: the output matches none of the three expectations' }
+    "VERDICT $verdict" | Log "$out\summary.txt" | Out-Null
 } catch {
     # A failure after a change: record it. The finally block below undoes
     # everything anyway.
-    "ERROR: $_" | Tee-Object -Append "$out\summary.txt" | Write-Host -ForegroundColor Red
+    "ERROR: $_" | Log "$out\summary.txt" | Write-Host -ForegroundColor Red
 } finally {
     # ------------------------------------------------------------ 5. undo --
     # Runs after success, after an error and after Ctrl+C. It does not run if
@@ -330,16 +361,21 @@ try {
     # by hand (its header has the command).
     Write-Host '=== putting everything back'
     try {
-        & $restore -Results $out -Running $running
+        & $restore -Results $out -Running $audioDeps
         # The DC04U must measure flat again, as it did before the change.
         Wait-Endpoint
         [void](Loopback '05-after-restore' '' 0.01)
     } catch {
         "RESTORE FAILED: $_ -- run host_l4_restore.ps1 -Results `"$out`" elevated" |
-            Tee-Object -Append "$out\summary.txt" | Write-Host -ForegroundColor Red
+            Log "$out\summary.txt" | Write-Host -ForegroundColor Red
     }
     Stop-Transcript | Out-Null
     Write-Host "`n=== summary"; Get-Content "$out\summary.txt" | Write-Host
+    # The verdict last and in colour, so it is the one line to read.
+    if ($verdict) {
+        $colour = if ($verdict -like 'L4 PASS*') { 'Green' } elseif ($verdict -like '*INCONCLUSIVE*') { 'Yellow' } else { 'Red' }
+        Write-Host "`n$verdict" -ForegroundColor $colour
+    }
     Write-Host "`nResults: $out"
     Read-Host 'Press Enter to close'
 }
