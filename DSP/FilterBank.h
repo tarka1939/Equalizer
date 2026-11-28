@@ -1,0 +1,134 @@
+#pragma once
+
+#include "Biquad.h"
+
+#include <array>
+#include <atomic>
+#include <cstdint>
+#include <vector>
+
+namespace DSP
+{
+    // The filter types the engine carries. They are the same three
+    // CurveGen's EQ layers write (curvegen/layers.py) and Equalizer APO reads:
+    // PK, LSC and HSC, all RBJ Audio EQ Cookbook biquads, shelves with Q.
+    enum class FilterType : uint8_t
+    {
+        Peaking = 0,   // "PK"
+        LowShelf = 1,  // "LSC"
+        HighShelf = 2, // "HSC"
+    };
+
+    // One filter as the user (or CurveGen) specifies it.
+    struct FilterSpec
+    {
+        FilterType type = FilterType::Peaking;
+        float fc = 1000.0f;   // Hz
+        float q = 1.0f;
+        float gainDb = 0.0f;
+        bool enabled = true;
+    };
+
+    // RBJ cookbook coefficients for `spec` at `sampleRate`, normalised to
+    // a0 = 1. The formulas are the ones curvegen/layers.py::_coeffs uses, so
+    // the engine and CurveGen's prediction agree. Fc is clamped to
+    // [1 Hz, 0.99 * Nyquist] and Q to >= 0.001, exactly as Biquad::SetPeaking
+    // does, so a peaking spec gives bit-identical coefficients to it.
+    // Returns false (and leaves `out` untouched) if an argument or a result
+    // is non-finite. Non-RT (sin/cos/pow).
+    bool DesignBiquad(const FilterSpec& spec, float sampleRate, Biquad::Coeffs& out) noexcept;
+
+    // An arbitrary list of up to kMaxFilters biquads, cascaded: the engine
+    // that replaces the fixed 10-band Equalizer10Band.
+    //
+    // RT-safety:
+    //   - Prepare() is non-RT (allocates the per-channel filter history) and
+    //     must not run concurrently with Process(); callers fence the RT
+    //     thread off around it, as they already do for EqPipeline.
+    //   - SetFilters() is non-RT (designs coefficients) but may run
+    //     concurrently with Process(): it writes the coefficient table
+    //     Process() is not reading and publishes it with one atomic store.
+    //     Process() reads the active table index once per call, so a block is
+    //     never processed with half an old curve and half a new one. The same
+    //     caveat as Biquad's double buffer applies: two SetFilters() calls
+    //     inside one Process() call can reuse the slot being read. The
+    //     control side is rate-limited in practice (GUI throttle, command-
+    //     driven IPC); see Biquad.h.
+    //   - Process() and Reset() are RT-safe: no allocation, no locks.
+    //
+    // Filter history: slot i keeps its history when a new list is published,
+    // so changing the curve while audio plays gives at most a brief transient
+    // rather than a click from cleared state.
+    //
+    // The specs are kept (control-thread side only), so a Prepare() at a new
+    // sample rate redesigns every filter for that rate by itself.
+    class FilterBank
+    {
+    public:
+        static constexpr uint32_t kMaxFilters = 128;
+
+        FilterBank() noexcept;
+
+        // Non-RT. Allocates history for `channels` channels and redesigns the
+        // current filter list for `sampleRate`. A sampleRate <= 0 means 48 kHz.
+        void Prepare(float sampleRate, uint32_t channels) noexcept;
+
+        // RT-safe. Clears filter history; keeps the curve.
+        void Reset() noexcept;
+
+        // Non-RT. Installs `count` filters. Disabled filters are kept in the
+        // spec list (GetFilters() returns them) but not processed. Rejects
+        // the whole list -- and changes nothing -- if count > kMaxFilters,
+        // specs is null with count > 0, or any spec has a non-finite field,
+        // a non-positive Fc or Q, or an unknown type.
+        bool SetFilters(const FilterSpec* specs, uint32_t count) noexcept;
+
+        // Non-RT convenience for the legacy 10-band curve: `count` peaking
+        // filters at the given centres and gains, all with the same Q (a
+        // Q <= 0.001 means 1.0, as Equalizer10Band did).
+        bool SetPeakingBands(const float* centersHz, const float* gainsDb,
+                             uint32_t count, float q) noexcept;
+
+        // Control-thread side: the spec list last installed.
+        uint32_t GetFilterCount() const noexcept { return m_specCount; }
+        const FilterSpec* GetFilters() const noexcept { return m_specs.data(); }
+
+        // Number of biquads Process() currently runs (enabled filters).
+        uint32_t GetActiveCount() const noexcept;
+
+        float GetSampleRate() const noexcept { return m_sampleRate; }
+
+        // RT-safe. Interleaved, in-place allowed. An unprepared instance (or
+        // one with no enabled filters) copies input to output.
+        void Process(const float* input, float* output, uint32_t frames, uint32_t channels) noexcept;
+
+    private:
+        struct ChannelState
+        {
+            float x1, x2, y1, y2;
+        };
+
+        struct Table
+        {
+            std::array<Biquad::Coeffs, kMaxFilters> coeffs;
+            uint32_t count;
+        };
+
+        // Designs m_specs into the inactive table and publishes it.
+        void Publish() noexcept;
+
+        float m_sampleRate = 48000.0f;
+        uint32_t m_channels = 0;
+
+        // Control-thread side.
+        std::array<FilterSpec, kMaxFilters> m_specs{};
+        uint32_t m_specCount = 0;
+
+        // Shared with the RT thread.
+        Table m_tables[2];
+        std::atomic<uint32_t> m_active{0};
+
+        // kMaxFilters * channels entries, allocated in Prepare().
+        std::vector<ChannelState> m_states;
+    };
+} // namespace DSP

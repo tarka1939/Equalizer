@@ -39,6 +39,8 @@ add_library(dsp STATIC
     DSP/Biquad.h
     DSP/Equalizer10Band.h
     DSP/Equalizer10Band.inline.h
+    DSP/FilterBank.h
+    DSP/FilterBank.cpp
     DSP/OverlapAdd.h
     DSP/OverlapAdd.cpp
     DSP/EqPipeline.h
@@ -91,6 +93,14 @@ if(EQUALIZER_BUILD_TESTS)
         $<$<CXX_COMPILER_ID:MSVC>:/W4 /O2>
     )
     add_test(NAME eq_pipeline_tests COMMAND eq_pipeline_tests)
+
+    add_executable(filter_bank_tests DSP/tests/test_filter_bank.cpp)
+    target_link_libraries(filter_bank_tests PRIVATE dsp)
+    target_compile_options(filter_bank_tests PRIVATE
+        $<$<CXX_COMPILER_ID:GNU,Clang>:-Wall -Wextra -O2>
+        $<$<CXX_COMPILER_ID:MSVC>:/W4 /O2>
+    )
+    add_test(NAME filter_bank_tests COMMAND filter_bank_tests)
 
     # ──────────────────────────────────────────────────────────────────────────
     # BandEqualizer + ApoDsp unit tests — the parts of Equalizer/ (the Windows

@@ -279,7 +279,7 @@ void EqPipeline_SetImpulseResponseRejectsOversizedTaps() {
     CHECK(pipeline.IsFirActive() == false);
 }
 
-void EqPipeline_RePrepareResetsFirButPreservesIir() {
+void EqPipeline_RePrepareResetsFirAndRedesignsIir() {
     // Regression test for a real behavioral difference between the two
     // sub-engines: OverlapAdd::Prepare() always reinstalls an identity
     // filter (so FIR necessarily goes inactive on re-Prepare), but
@@ -306,24 +306,15 @@ void EqPipeline_RePrepareResetsFirButPreservesIir() {
     CHECK(pipeline.IsFirActive() == false);   // FIR: necessarily reset
     CHECK(pipeline.IsIirActive() == true);    // IIR: must survive
 
-    // And IIR must still actually apply the previously-configured
-    // coefficients, not just report itself active -- compare against a
-    // reference engine driven through the exact same sequence (Prepare at
-    // the original rate, SetBandsPeaking, then re-Prepare at the new rate
-    // *without* re-calling SetBandsPeaking). This reference is NOT
-    // "SetBandsPeaking recomputed for 44100 Hz": Biquad's coefficients are
-    // computed once, at SetPeaking() time, from whatever sample rate was
-    // active *then* (see DSP/Biquad.cpp's omega = 2*pi*centerHz/sr), and
-    // Prepare() never recomputes them. So the correct expectation after a
-    // sample-rate-only re-Prepare is "still filtering with the *old*
-    // rate's coefficients", exactly matching pre-existing
-    // Equalizer10Band behavior (and pipewire_backend.cpp's
-    // OnParamChanged(), which never re-sends set_bands on a format
-    // change) -- not "coefficients magically re-tuned to the new rate".
+    // And IIR must still apply the configured curve -- redesigned for the
+    // new rate. FilterBank keeps the specs and redesigns them in Prepare(),
+    // so the reference is the same curve designed at 44.1 kHz. (Before
+    // FilterBank, Biquad kept the old rate's coefficients and this test
+    // pinned that; the PipeWire backend then had to redesign by hand, which
+    // its first live run found missing -- F9.)
     DSP::Equalizer10Band reference;
-    reference.Prepare(kSampleRate, kChannels);
-    reference.SetBandsPeaking(DefaultCenters(), SampleGains(), 0.9f);
     reference.Prepare(44100.0f, kChannels);
+    reference.SetBandsPeaking(DefaultCenters(), SampleGains(), 0.9f);
 
     auto input = GenerateTestSignal(200, kChannels, 7);
     std::vector<float> actual(input.size());
@@ -440,7 +431,7 @@ int main() {
     RUN_TEST(EqPipeline_ClearImpulseResponseFallsBackToIirOnly);
     RUN_TEST(EqPipeline_ResetPreservesActiveFlagsAndConfiguration);
     RUN_TEST(EqPipeline_SetImpulseResponseRejectsOversizedTaps);
-    RUN_TEST(EqPipeline_RePrepareResetsFirButPreservesIir);
+    RUN_TEST(EqPipeline_RePrepareResetsFirAndRedesignsIir);
     RUN_TEST(EqPipeline_ChannelMismatchIsPassthroughNotUntouched);
     RUN_TEST(EqPipeline_ChannelMismatchInPlaceLeavesDataIntact);
     RUN_TEST(EqPipeline_NullBuffersAreIgnored);

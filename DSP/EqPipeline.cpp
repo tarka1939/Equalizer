@@ -29,19 +29,13 @@ namespace DSP
         m_firActive.store(false, std::memory_order_release);
 
         // IIR's active/inactive state is deliberately left untouched here.
-        // Unlike OverlapAdd, Equalizer10Band::Prepare() (-> Biquad::Prepare())
-        // only resizes/clears per-channel filter *history*
-        // (Biquad::m_states) -- it never touches the configured
-        // coefficients (Biquad::m_coeffs), which live in a separate
-        // double-buffer written only by SetPeaking()/SetCoefficients(). So
-        // a previously-configured EQ curve survives a Prepare() call (e.g.
-        // pipewire_backend.cpp's OnParamChanged() re-Prepares on every
-        // sample-rate/channel-count change) exactly as it already did
-        // before this class existed; resetting m_iirActive here would be a
-        // regression, silently dropping a live curve back to passthrough
-        // on every format change. m_iirActive's only false-by-default state
-        // is its constructor initializer, before SetBandsPeaking() has ever
-        // been called.
+        // Unlike OverlapAdd, FilterBank::Prepare() keeps the configured
+        // filter specs and redesigns them for the new rate, so a curve
+        // survives a Prepare() call (the PipeWire backend re-Prepares on
+        // every sample-rate change); resetting m_iirActive here would
+        // silently drop a live curve back to passthrough on every format
+        // change. m_iirActive's only false-by-default state is its
+        // constructor initializer, before any curve has been installed.
         return true;
     }
 
@@ -55,7 +49,9 @@ namespace DSP
         const std::array<float, Equalizer10Band::BandCount>& bandsGainDb,
         float Q) noexcept
     {
-        m_iir.SetBandsPeaking(bandsCenterHz, bandsGainDb, Q);
+        if (!m_iir.SetPeakingBands(bandsCenterHz.data(), bandsGainDb.data(),
+                                   Equalizer10Band::BandCount, Q))
+            return;
 
         bool anyNonZero = false;
         for (float g : bandsGainDb)
@@ -67,6 +63,24 @@ namespace DSP
             }
         }
         m_iirActive.store(anyNonZero, std::memory_order_release);
+    }
+
+    bool EqPipeline::SetFilters(const FilterSpec* specs, uint32_t count) noexcept
+    {
+        if (!m_iir.SetFilters(specs, count))
+            return false;
+
+        bool anyNonZero = false;
+        for (uint32_t i = 0; i < count; ++i)
+        {
+            if (specs[i].enabled && specs[i].gainDb != 0.0f)
+            {
+                anyNonZero = true;
+                break;
+            }
+        }
+        m_iirActive.store(anyNonZero, std::memory_order_release);
+        return true;
     }
 
     bool EqPipeline::SetImpulseResponse(const float* taps, uint32_t length) noexcept
