@@ -25,7 +25,9 @@ For deeper architectural context (data flow, RT-safety model, IPC protocol, know
 Equalizer/
 ├── CMakeLists.txt          # Root build: DSP lib + daemon + WavEqTest
 ├── DSP/                    # Platform-agnostic biquad / 10-band EQ (C++)
-│   └── OverlapAdd.{h,cpp}  # FFT block-convolution engine (FIR-filter prep, not yet wired in)
+│   ├── FilterBank.{h,cpp}  # The IIR engine every host runs: up to 128 PK/LSC/HSC filters, RT-safe swap
+│   ├── EqPipeline.{h,cpp}  # FIR (OverlapAdd) then FilterBank; what the PipeWire backend drives
+│   └── OverlapAdd.{h,cpp}  # FFT block-convolution engine (the FIR stage of EqPipeline)
 ├── daemon/                 # Cross-platform audio daemon (C++)
 │   ├── eq_state.h          # Lock-free RT <-> non-RT state
 │   ├── audio_backend.h     # Abstract backend interface
@@ -39,6 +41,7 @@ Equalizer/
 │   ├── Views/PlotView.cs        # Draws any tool report's plots (no plotting package); PNG export
 │   ├── Models/LiveTestReport.cs # The "eq-livetest-report/1" JSON every tool writes with --json
 │   ├── Models/EqProject.cs      # EQ project JSON, edited in place (unknown keys kept; GUI state under "gui")
+│   ├── Models/EnginePreset.cs   # Version-2 filter preset (layers --preset) the EQ tab sends to eq-daemon
 │   └── Services/                # LiveTestService (tool calls), EqApoSession (config.txt backup +
 │                                # Include: live_test.txt), ResultsStore (timestamped run folders), ProcessRunner
 ├── GUI.Tests/              # xUnit: view models + services against a fake process runner (nothing plays)
@@ -243,20 +246,29 @@ English paths below; every file has a Polish twin under `docs/pl/`.
   by design. It is off by default because a single mic is rarely equidistant
   from both speakers, so a measured imbalance is often geometry rather than the
   speakers, and "correcting" it moves the stereo image permanently.
-- **A parametric curve can only be applied by Equalizer APO.**
-  `curvegen/parametric.py` (`eq-curvegen eqapo --mode parametric`) chooses each
-  filter's centre frequency and Q, not just its gain. `eqapo_export` and
-  `response` handle that fine, but **nothing else in the repo does**:
-  `shared/preset_schema.json` pins `bands` to exactly 10 entries,
-  `DSP::Equalizer10Band` is `BandCount = 10` with a *single shared* Q, and the
-  IPC `set_bands` command carries gains only. So don't wire parametric output
-  into `measure`, the JSON preset or the daemon without widening those
-  three first. Since 2026-11-28 parametric (best-fit auto-EQ) is `eqapo`'s
-  default, at the user's request; `measure` (the JSON preset) is always
-  graphic, and so is anything sent to the daemon. The GUI's EQ layers
-  (`curvegen/layers.py`: auto-EQ + ISO graphic + user PK/LSC/HSC) go to
-  Equalizer APO only, for the same reason. See issue #4 and
-  `ARCHITECTURE.md` §6.
+- **A parametric curve goes to Equalizer APO or, as a filter list, to the
+  daemon — nowhere else.** `curvegen/parametric.py` chooses each filter's
+  centre frequency and Q, not just its gain. Since 2026-11-28 the engine is
+  widened: `DSP::FilterBank` runs any list of up to 128 PK/LSC/HSC filters,
+  the daemon takes it as `set_filters`, the preset schema has a version 2
+  (`filters`), and `layers --preset` / `autoeq --preset` write it for `send`
+  and the GUI's **Apply to eq-daemon**. What did *not* widen: `measure` and
+  its version-1 preset (10 bands, one Q), the main window's ten sliders and
+  `set_bands`, per-channel curves (one curve for all channels; L/R stays
+  Equalizer APO-only), and the Windows APO, which runs `FilterBank` but only
+  ever its compiled-in 10-band curve. Parametric (best-fit auto-EQ) is
+  `eqapo`'s default, at the user's request. See issue #4 and
+  `ARCHITECTURE.md` §2.4 and §6.
+- **The 128-filter limit lives in five places — change them together:**
+  `DSP::FilterBank::kMaxFilters`, `eq::kMaxFilters` (`daemon/eq_state.h`,
+  pinned to the first by a `static_assert` in `pipewire_backend.cpp`),
+  `curvegen.export.MAX_FILTERS`, `maxItems` in `shared/preset_schema.json`,
+  and `IpcClient.MaxFilters` in the GUI. Only the first two are checked
+  against each other at build time.
+- **`set_bands` and `set_filters` replace each other — last wins.** They are
+  two ways of setting the one IIR curve, not two stacked stages;
+  `get_state`'s `"curve"` says which is live. `FilterBank::SetFilters`
+  rejects a list with any bad entry whole, so a curve is never half-applied.
 - **Any Equalizer APO config CurveGen writes must parse with
   `tools/loopback.parse_eqapo`.** It is the model the L2 loopback check and
   the GUI's predict/compare judge against, and it raises on any line it does
@@ -310,8 +322,10 @@ English paths below; every file has a Polish twin under `docs/pl/`.
   order). Its first *run* then found it never tracked the graph's sample
   rate — a `pw_filter`'s DSP ports negotiate a format with **no rate in it**,
   so `param_changed` is useless for that; the rate comes from
-  `position->clock.rate` in `OnProcess`, and after a re-`Prepare()` the bands
-  must be redesigned (`Prepare()` keeps the old rate's coefficients). And it
+  `position->clock.rate` in `OnProcess`, and a re-`Prepare()` at the new rate
+  follows (`FilterBank` keeps its specs and redesigns them itself; the old
+  `Equalizer10Band` kept the old rate's coefficients, so the backend used to
+  re-send its bands). And it
   segfaulted at shutdown about every second run: **`pw_main_loop_quit()` is
   not a harmless flag-set** — it runs SPA loop-plugin code on the calling
   thread, and the loop thread's teardown ends in `pw_deinit()`, which unloads
@@ -333,14 +347,16 @@ English paths below; every file has a Polish twin under `docs/pl/`.
   Don't put `─`, `→`, `…` and the like back into `print()`.
 - **Nothing that allocates or runs an FFT may be called from an audio
   callback**, and this is easy to get wrong indirectly: `EqPipeline::
-  SetBandsPeaking()` and `SetImpulseResponse()` look like simple setters but
-  are documented non-RT (transcendental math; a full FFT). `pipewire_backend`
+  SetBandsPeaking()`, `SetFilters()` and `SetImpulseResponse()` look like
+  simple setters but are documented non-RT (transcendental math; a full FFT). `pipewire_backend`
   used to call both straight from `OnProcess()`. They belong on the backend's
   control thread — see `ARCHITECTURE.md` section 4.1.
 
 - **OverlapAdd is wired into the live signal path** via `DSP::EqPipeline`
   (`DSP/EqPipeline.{h,cpp}`), which the PipeWire backend drives. The Windows
-  APO (`Equalizer/`) still does not use it — that path is IIR-only.
+  APO (`Equalizer/`) still does not use it — it runs a bare `DSP::FilterBank`,
+  IIR-only, bit-exact with the `Equalizer10Band` it replaced on its default
+  curve (`ApoProcess_OutputIsBitExactWithTheTenBandEngineItReplaced`).
 - **MSVC and the Windows SDK *are* available on this machine** — Visual Studio
   2026 Community (`C:\Program Files\Microsoft Visual Studio\18\Community`),
   MSVC 14.51, Windows Kits 10, plus a CMake and Ninja bundled under
@@ -349,9 +365,12 @@ English paths below; every file has a Polish twin under `docs/pl/`.
   CMake/Ninja directories. This entry previously claimed the opposite, and
   that claim caused real bugs to sit unnoticed — the whole Windows build was
   broken and nobody could see it. Verified working: the full CMake build and
-  `ctest` (7 tests), `Equalizer.vcxproj` → `Equalizer.dll`, and both
-  Windows-only test projects (`EqualizerRegistryUtilTests` 28 checks,
-  `EqualizerComExportsTests` 34 checks, 0 failures). PipeWire dev headers
+  `ctest` (8 tests; 9 on Linux, where `ipc_server_tests` builds),
+  `Equalizer.vcxproj` → `Equalizer.dll`, and both Windows-only test projects
+  (`EqualizerRegistryUtilTests` 42 checks, `EqualizerComExportsTests` 74
+  checks, 0 failures). `Equalizer.vcxproj` and `EqualizerComExportsTests.vcxproj`
+  compile `DSP/FilterBank.cpp` directly — add any new DSP source the APO uses
+  to both. PipeWire dev headers
   are absent on *this* host; `pipewire_backend.cpp` is built and run in the
   `eq-linux` VM instead — see the entry above and `docs/en/vm.md`.
 - **Both Windows `.vcxproj` files need `<LanguageStandard>stdcpp17</LanguageStandard>`

@@ -236,8 +236,9 @@ what blocked the in-repo APO.
 
 #### L2.3 Parametric and per-channel configs in the live engine [agent]
 
-These are the CurveGen outputs that only Equalizer APO can apply, and until
-now they are verified only as *text*. Generate them from two synthetic rooms:
+These are CurveGen outputs Equalizer APO applies (the daemon now takes the
+parametric ones too, as a filter list: L5.4i/j; per-channel ones it does
+not), and until now they are verified only as *text*. Generate them from two synthetic rooms:
 
 ```python
 # make_room_pair.py -- two different, known rooms for L and R
@@ -422,7 +423,7 @@ python vm/linux/run_tests.py --worktree
 | L5.1 First compile | `cmake -G Ninja` + build succeeds. Any error here is a real defect in code that was "corrected by reading the API" (`CLAUDE.md`). |
 | L5.2 Tests | ctest all green, including `ipc_server_tests` (POSIX-only); CurveGen pytest; `dotnet build` of the GUI |
 | L5.3 Live graph | `eq-daemon` creates its filter node with 2 in + 2 out ports; two JACK clients (`pipewire-jack`) wire a player → the daemon → a recorder, clocked by PipeWire's dummy driver; bypass is bit-exact; a flat curve measures flat |
-| L5.4 IPC in a live graph | `set_bands`, `set_preamp`, `set_fir`, `clear_fir` each change the measured response to exactly the modelled one (≤ 0.05 dB); L and R stay isolated; CurveGen `measure` → `send` corrects a synthetic room; 28 live `set_bands` flips under a tone cause no NaN, dropout or xrun; a forced graph-rate change (48 → 44.1 kHz) is followed: `get_state` reports the new rate and the response matches the curve designed at it |
+| L5.4 IPC in a live graph | `set_bands`, `set_preamp`, `set_fir`, `clear_fir` each change the measured response to exactly the modelled one (≤ 0.05 dB); L and R stay isolated; CurveGen `measure` → `send` corrects a synthetic room; 28 live `set_bands` flips under a tone cause no NaN, dropout or xrun; a forced graph-rate change (48 → 44.1 kHz) is followed: `get_state` reports the new rate and the response matches the curve designed at it; **L5.4i** `set_filters` (PK, LSC, HSC, Q 0.7–8, one filter off) matches CurveGen's model and `get_state` reports `"curve": "filters"`, then `set_bands` takes over again; **L5.4j** an EQ project (auto + 31-band ISO graphic + user shelves) → `layers --preset` → `send` → the delivered response matches the project's drawn total |
 
 The scenarios are in `vm/linux/pw_live_test.py`; every verdict and number
 goes to `pw_live_test.json` in the run's results folder.

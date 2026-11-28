@@ -23,6 +23,43 @@ odrzucane: inaczej trafiłoby do biquada, zapisało się w historii filtra i
 każda kolejna próbka wyjściowa byłaby już na zawsze `NaN` — żadna późniejsza
 poprawna krzywa nie jest w stanie tego odwrócić.
 
+Pasma to 10 filtrów szczytowych o częstotliwościach środkowych podanych na
+końcu tej strony, wszystkie z Q 1. Do wszystkiego innego — innych
+częstotliwości, osobnego Q dla każdego filtra, półek, więcej niż dziesięciu
+filtrów — służy `set_filters`.
+
+### `set_filters`
+Zastępuje krzywą listą do **128** filtrów, z których każdy ma własny typ,
+częstotliwość, Q i wzmocnienie (`DSP::FilterBank`). Tą drogą do demona
+trafia parametryczny auto-EQ, graficzny EQ na pasmach ISO (15 lub 31) i
+własne filtry użytkownika — zakładka EQ w GUI, `eq-curvegen layers --preset`.
+```json
+{ "cmd": "set_filters", "filters": [
+    { "type": "PK",  "fc": 1000.0, "q": 2.0, "gain_db": 6.0 },
+    { "type": "LSC", "fc": 80.0,   "q": 0.7, "gain_db": 4.0 },
+    { "type": "HSC", "fc": 8000.0, "q": 0.7, "gain_db": -3.0, "enabled": false } ] }
+```
+- `type`: `PK` (szczytowy), `LSC` / `HSC` (półka dolna / górna, RBJ cookbook
+  z Q — te same wzory, których używają Equalizer APO i `curvegen/layers.py`).
+- `fc`, `q`, `gain_db`: wymagane liczby skończone, przy czym
+  `0 < fc < Nyquist` dla częstotliwości, z którą demon właśnie pracuje,
+  `0 < q ≤ 100` i `|gain_db| ≤ 30`.
+- `enabled`: opcjonalne, domyślnie `true`. Wyłączony filtr jest zachowany
+  (i zgłaszany przez `get_state`), ale nie działa.
+- Pusta lista to płaska krzywa. Kolejność nie zmienia charakterystyki
+  amplitudowej.
+
+Cała lista jest sprawdzana, zanim cokolwiek się zmieni: jeden zły filtr
+odrzuca polecenie i obecna krzywa zostaje. Błędy wskazują filtr po pozycji,
+np. `filter 2: q must be in (0, 100]`; ponad 128 filtrów daje
+`too many filters (max 128)`.
+
+`set_bands` i `set_filters` zastępują się nawzajem: krzywą jest to, co
+wysłano ostatnio. Oba przechodzą przez to samo przekazanie do wątku
+sterującego co `set_fir`, więc zmianę słychać po kilku milisekundach. Po
+zmianie częstotliwości próbkowania demon przeprojektowuje listę dla nowej
+częstotliwości.
+
 ### `set_preamp`
 Ustawia globalne wzmocnienie przedwzmacniacza (dB). Musi to być skończona
 liczba z zakresu **[-60, +20] dB**; wartość spoza zakresu albo
@@ -89,9 +126,16 @@ Pobiera pełny bieżący stan.
   "enabled": true,
   "sample_rate": 48000,
   "channels": 2,
-  "fir_length": 0
+  "fir_length": 0,
+  "curve": "filters",
+  "filters": [ { "type": "PK", "fc": 1000, "q": 2, "gain_db": 6, "enabled": true } ]
 }
 ```
+`curve` mówi, które polecenie ustawiło krzywą jako ostatnie: `"bands"`
+(`set_bands`; domyślnie po starcie) albo `"filters"` (`set_filters`).
+`filters` to lista zainstalowana przez `set_filters`, łącznie z wyłączonymi
+filtrami, a `[]`, gdy krzywą są pasma. `gains_db` to w obu przypadkach
+ostatnia krzywa z `set_bands`.
 `fir_length` to liczba współczynników aktualnie stosowanych przez `set_fir`
 (`0`, gdy FIR nie jest skonfigurowany, czyli wywołano `clear_fir` albo nigdy
 go nie ustawiono). `sample_rate` to częstotliwość, *dla której* DSP jest

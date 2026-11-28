@@ -22,6 +22,40 @@ otherwise reach the biquad, land in the filter history, and make every
 subsequent output sample `NaN` forever — no later valid curve can recover
 from that.
 
+The bands are 10 peaking filters at the centres listed at the end of this
+page, all at Q 1. For anything else — other frequencies, a Q per filter,
+shelves, more than ten — use `set_filters`.
+
+### `set_filters`
+Replace the curve with a list of up to **128** filters, each with its own
+type, frequency, Q and gain (`DSP::FilterBank`). This is how a parametric
+auto-EQ, an ISO graphic EQ (15 or 31 bands) and the user's own filters —
+the GUI's EQ tab, `eq-curvegen layers --preset` — reach the daemon.
+```json
+{ "cmd": "set_filters", "filters": [
+    { "type": "PK",  "fc": 1000.0, "q": 2.0, "gain_db": 6.0 },
+    { "type": "LSC", "fc": 80.0,   "q": 0.7, "gain_db": 4.0 },
+    { "type": "HSC", "fc": 8000.0, "q": 0.7, "gain_db": -3.0, "enabled": false } ] }
+```
+- `type`: `PK` (peaking), `LSC` / `HSC` (low / high shelf, RBJ cookbook with
+  Q — the same formulas Equalizer APO and `curvegen/layers.py` use).
+- `fc`, `q`, `gain_db`: required finite numbers, with `0 < fc < Nyquist` of
+  the rate the daemon currently runs at, `0 < q ≤ 100` and
+  `|gain_db| ≤ 30`.
+- `enabled`: optional, default `true`. A disabled filter is kept (and
+  reported by `get_state`) but not applied.
+- An empty list is a flat curve. The order does not change the magnitude.
+
+The whole list is checked before anything changes: one bad filter rejects
+the command and the current curve stays. Errors name the filter by its
+position, e.g. `filter 2: q must be in (0, 100]`; more than 128 filters
+gives `too many filters (max 128)`.
+
+`set_bands` and `set_filters` replace each other: whichever was sent last is
+the curve. Both go through the same control-thread handoff as `set_fir`,
+so a change is heard within a few milliseconds. After a sample-rate change
+the daemon redesigns the list for the new rate.
+
 ### `set_preamp`
 Set global preamp gain (dB). Must be a finite number in the range
 **[-60, +20] dB**; anything outside that, or a `NaN`/`Infinity`, is rejected
@@ -88,9 +122,15 @@ Query full current state.
   "enabled": true,
   "sample_rate": 48000,
   "channels": 2,
-  "fir_length": 0
+  "fir_length": 0,
+  "curve": "filters",
+  "filters": [ { "type": "PK", "fc": 1000, "q": 2, "gain_db": 6, "enabled": true } ]
 }
 ```
+`curve` says which command set the curve last: `"bands"` (`set_bands`; the
+default at start-up) or `"filters"` (`set_filters`). `filters` is the list
+`set_filters` installed, disabled filters included, and `[]` while the curve
+is bands. `gains_db` is the last `set_bands` curve either way.
 `fir_length` is the number of taps currently applied by `set_fir` (`0` if
 no FIR is configured, i.e. `clear_fir` was called or it was never set).
 `sample_rate` is the rate the DSP is currently *designed for*. On PipeWire it

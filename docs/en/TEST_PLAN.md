@@ -455,10 +455,14 @@ Fc and Q — and a config whose `Filter` lines carry differing `Q` values. This
 fits real rooms considerably better, especially narrow low-frequency modes,
 which the fixed grid cannot place a filter on at all.
 
-**It only works through Equalizer APO.** The JSON preset schema and this
-project's own `DSP::Equalizer10Band` are both fixed at ten bands with a single
-shared Q, so `measure` has no parametric mode and a parametric curve cannot be
-loaded into the GUI or the daemon. See `ARCHITECTURE.md` §6.
+**Equalizer APO applies it, and so does the daemon.** `measure`'s preset
+(schema version 1) is ten bands at one shared Q, so `measure` has no
+parametric mode. To put a parametric curve on this project's own engine, go
+through an EQ project: `eq-curvegen autoeq --ir ... --project eq.json
+--preset engine.json` writes the fitted chain as a version-2 filter preset,
+and `eq-curvegen send --preset engine.json` loads it with `set_filters`
+(`DSP::FilterBank`). Per-channel curves remain Equalizer APO-only. See
+`ARCHITECTURE.md` §6.
 
 #### Optional: per-channel (left/right) correction
 

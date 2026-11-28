@@ -59,12 +59,12 @@ planowany kolejny krok (zob. §13).
 
 | Moduł | Ścieżka | Język | Cel |
 |---|---|---|---|
-| Rdzeń DSP | `DSP/` | C++17 | Filtry biquad, 10-pasmowy EQ, splot FFT (FIR) |
+| Rdzeń DSP | `DSP/` | C++17 | Filtry biquad, `FilterBank` (do 128 filtrów PK / LSC / HSC), splot FFT (FIR) |
 | Demon | `daemon/` | C++17 | Proces audio czasu rzeczywistego z serwerem IPC JSON-line; backend PipeWire na Linuksie |
 | APO dla Windows | `Equalizer/` | C++ | Audio Processing Object (COM) ładowany przez silnik audio Windows |
 | GUI | `GUI/` | C# / Avalonia (.NET 8) | 10 suwaków, karta Measure & Test, karta warstw EQ |
 | CurveGen | `CurveGen/` | Python 3.11+ | Pomiar, generowanie krzywych, eksport do Equalizer APO, narzędzia testów na żywo |
-| Wspólny schemat | `shared/preset_schema.json` | JSON Schema | Format presetu 10-pasmowego |
+| Wspólny schemat | `shared/preset_schema.json` | JSON Schema | Format presetu: v1 10 pasm, v2 lista filtrów |
 | Testowe VM | `vm/` | Python / PowerShell | Jednorazowe maszyny VirtualBox do testów na Linuksie i Windows |
 | Narzędzie WAV | `Tools/WavEqTest.cpp` | C++ | Przepuszcza plik WAV przez EQ offline |
 | Dokumentacja | `docs/en/`, `docs/pl/` | Markdown | Cała dokumentacja, po angielsku i po polsku |
@@ -191,13 +191,21 @@ Szczegóły: [`ARCHITECTURE.md`](ARCHITECTURE.md) §3 i §7.1/§7.7,
 
 **Protokół IPC:** JSON rozdzielany znakami nowej linii przez gniazdo Unix
 `/tmp/eq-daemon.sock`. Polecenia to `set_bands` (10 wzmocnień),
-`set_preamp`, `set_enabled`, `set_fir`, `clear_fir` i `get_state`.
-`load_preset` to zaślepka, która zawsze odpowiada błędem.
+`set_filters` (lista do 128 filtrów PK / LSC / HSC, każdy z własnym Fc, Q i
+wzmocnieniem), `set_preamp`, `set_enabled`, `set_fir`, `clear_fir` i
+`get_state`. Krzywą jest to, co przyszło ostatnie: `set_bands` albo
+`set_filters`, a `get_state` mówi które (`"curve"`). `load_preset` to
+zaślepka, która zawsze odpowiada błędem.
 
 ```
 {"cmd":"set_bands","gains_db":[3,2,0,0,0,0,0,1,2,3]}
 {"ok":true}
+{"cmd":"set_filters","filters":[{"type":"PK","fc":90,"q":5,"gain_db":-6},{"type":"LSC","fc":80,"q":0.7,"gain_db":3}]}
+{"ok":true}
 ```
+
+Za oboma stoi silnik `DSP::FilterBank` (`ARCHITECTURE.md` §2.4); APO dla
+Windows też go używa, nadal z wbudowaną krzywą 10 pasm.
 
 Szczegóły: [`ARCHITECTURE.md`](ARCHITECTURE.md) §4,
 [`ipc_protocol.md`](ipc_protocol.md).
@@ -241,8 +249,10 @@ bezwzględnego poziomu. Istnieją dwa solvery:
   modzie +10 dB przy 90 Hz, Q 6, najgorszy pozostały błąd to 0,56 dB, wobec
   6,70 dB dla stałej siatki.
 
-Krzywa parametryczna może trafić tylko do **Equalizer APO**. Preset JSON,
-suwaki GUI i demon niosą 10 wzmocnień przy jednym wspólnym Q.
+Krzywa parametryczna trafia do **Equalizer APO** albo, jako preset filtrów
+w wersji 2 (`layers --preset`, `autoeq --preset`), do demona przez `send`
+(`set_filters`). Preset JSON z `measure` i suwaki głównego okna to nadal 10
+wzmocnień przy jednym wspólnym Q.
 
 ### 7.3 Kanały
 
@@ -437,11 +447,12 @@ Defekty znalezione w tych przebiegach i naprawione (numerowane F1–F22 w
 
 ## 13. Znane ograniczenia
 
-- **Własne silniki projektu niosą 10 pasm przy jednym Q.** Dotyczy to
-  `DSP::Equalizer10Band`, schematu presetu JSON i polecenia IPC
-  `set_bands`. Krzywe parametryczne, korektor graficzny ISO 15/31-pasmowy,
-  półki i krzywe osobne dla kanałów wymagają więc Equalizer APO. Poszerzenie
-  silnika to kolejny planowany krok.
+- **Demon niesie jedną krzywą dla wszystkich kanałów.** Krzywe
+  parametryczne, korektor graficzny ISO 15/31-pasmowy i półki docierają do
+  niego teraz jako lista filtrów (`set_filters`, `DSP::FilterBank`), ale
+  krzywe osobne dla kanałów (L/P) nadal wymagają Equalizer APO. APO dla
+  Windows używa tego samego silnika, lecz stosuje tylko wbudowaną krzywą
+  10 pasm; nic nie wczytuje do niego listy filtrów.
 - **Windows:** backend WASAPI demona i oba końce IPC przez nazwany potok to
   zaślepki, więc karta Equalizer w GUI niczym na Windows nie steruje.
   Repozytoryjne APO ma wkompilowaną krzywą i nie ma IPC.

@@ -122,8 +122,16 @@ eq-curvegen eqapo --input my_room.wav --ir --mode graphic --output my_graphic_cu
 
 That fits real defects far better — a narrow room mode at 90 Hz that the fixed
 grid leaves 6.7 dB out is corrected to 0.6 dB by a single filter — but the
-result is applicable **only through Equalizer APO**: the JSON preset schema and
-this project's own DSP are both fixed at ten bands with one shared Q. See
+result needs free centre frequencies and Qs. Equalizer APO applies it, and
+so does this project's own daemon, which runs any list of up to 128 PK / LSC /
+HSC filters (`DSP::FilterBank`). Write it as a filter preset and send it:
+
+```bash
+eq-curvegen layers --project eq.json --preset engine.json
+eq-curvegen send --preset engine.json        # set_preamp + set_filters
+```
+
+`measure`'s JSON preset is still the 10-band graphic one. See
 [`ARCHITECTURE.md` §6](ARCHITECTURE.md#6-curvegen-curvegen).
 
 ### Layered EQ: auto-EQ + ISO graphic EQ + your own filters
@@ -256,7 +264,7 @@ the real PipeWire/CoreAudio backends are still untested.
 ```
 Equalizer/
 ├── CMakeLists.txt          # Root build (DSP lib + daemon + WavEqTest)
-├── DSP/                    # Platform-agnostic biquad / 10-band EQ (C++)
+├── DSP/                    # Platform-agnostic biquads, FilterBank (≤128 filters), FIR (C++)
 │   └── OverlapAdd.{h,cpp}  # FFT block-convolution engine (FIR-filter prep, not yet wired in)
 ├── daemon/                 # Cross-platform audio daemon (C++)
 │   ├── main.cpp

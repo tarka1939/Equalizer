@@ -108,6 +108,13 @@ renderuje do numerowanego folderu przebiegu `eq-apply`, prosi o
 potwierdzenie i zapisuje `live_test.txt`. **Measure AFTER + compare** ocenia
 potem tę konfigurację.
 
+**Apply to eq-daemon** wysyła ten sam łańcuch warstw do własnego demona
+projektu, jako listę filtrów. Renderuje do numerowanego folderu przebiegu
+`eq-daemon` z presetem w wersji 2 (`engine.json`), prosi o potwierdzenie,
+potem wysyła `set_preamp` i `set_filters` i odczytuje `get_state`, żeby
+sprawdzić, że demon je przyjął. Niczego w Equalizer APO nie dotyka. Demon nie
+ma jeszcze IPC na Windows, więc tam przycisk tylko o tym informuje.
+
 Pliki projektu:
 
 - Projekt utworzony tutaj leży w `<sesja>\eq\project.json`.

@@ -127,9 +127,18 @@ eq-curvegen eqapo --input my_room.wav --ir --mode graphic --output my_graphic_cu
 
 To znacznie lepiej dopasowuje prawdziwe defekty — wąski mod pomieszczenia
 przy 90 Hz, który stała siatka zostawia z błędem 6,7 dB, jeden filtr koryguje
-do 0,6 dB — ale wynik da się zastosować **tylko przez Equalizer APO**: schemat
-presetu JSON i własny DSP tego projektu mają na sztywno dziesięć pasm ze
-wspólnym Q. Zob. [`ARCHITECTURE.md` §6](ARCHITECTURE.md#6-curvegen-curvegen).
+do 0,6 dB — ale wynik wymaga dowolnych częstotliwości środkowych i Q.
+Stosuje go Equalizer APO, a także własny demon tego projektu, który uruchamia
+dowolną listę do 128 filtrów PK / LSC / HSC (`DSP::FilterBank`). Zapisz go jako
+preset filtrów i wyślij:
+
+```bash
+eq-curvegen layers --project eq.json --preset engine.json
+eq-curvegen send --preset engine.json        # set_preamp + set_filters
+```
+
+Preset JSON z `measure` to nadal 10-pasmowy preset graficzny. Zob.
+[`ARCHITECTURE.md` §6](ARCHITECTURE.md#6-curvegen-curvegen).
 
 ### Warstwowy EQ: auto-EQ + korektor graficzny ISO + Twoje filtry
 
@@ -267,7 +276,7 @@ prawdziwe backendy PipeWire/CoreAudio nadal nie są testowane.
 ```
 Equalizer/
 ├── CMakeLists.txt          # Główny build (biblioteka DSP + demon + WavEqTest)
-├── DSP/                    # Niezależny od platformy biquad / 10-pasmowy EQ (C++)
+├── DSP/                    # Niezależne od platformy biquady, FilterBank (≤128 filtrów), FIR (C++)
 │   └── OverlapAdd.{h,cpp}  # Silnik splotu blokowego FFT (przygotowanie pod FIR, jeszcze niepodłączony)
 ├── daemon/                 # Wieloplatformowy demon audio (C++)
 │   ├── main.cpp

@@ -127,6 +127,10 @@ technice przekazywania RT/nie-RT zamiast na blokadach.
 
 ### 2.2 `Equalizer10Band` — 10 kaskadowych `Biquad`ów
 
+*Żaden host już tego nie uruchamia: APO, demon i `WavEqTest` używają
+`FilterBank` (§2.4), który projektuje te same dziesięć pasm bit w bit. Klasa
+zostaje jako wzorzec, z którym porównują je testy.*
+
 Stałe 10 pasm (`BandCount = 10`), standardowe środki w stylu ISO
 `{31, 62, 125, 250, 500, 1000, 2000, 4000, 8000, 16000}` Hz, jedno wspólne
 `Q` dla wszystkich pasm. `Process()` uruchamia pasma jedno po drugim, wyjście
@@ -223,6 +227,61 @@ audio, a stałym rozmiarem bloku analizy.
 obsługi filtrów osobnych dla kanałów — niepotrzebna, dopóki coś faktycznie
 nie podepnie tego silnika do łańcucha sygnałowego).
 
+### 2.4 `FilterBank` i `EqPipeline` — co hosty faktycznie uruchamiają
+
+**`FilterBank`** (`DSP/FilterBank.{h,cpp}`) to silnik IIR: dowolna lista do
+`kMaxFilters = 128` biquadów, każdy opisany przez `FilterSpec {type, fc, q,
+gainDb, enabled}`, gdzie `type` to `Peaking`, `LowShelf` albo `HighShelf`
+(RBJ cookbook, półki z Q — wzory z `curvegen/layers.py::_coeffs` i z
+Equalizer APO). Dzięki niemu własny silnik projektu stosuje to, co dopasowuje
+CurveGen: parametryczny auto-EQ (dowolne Fc i Q), graficzny EQ na 10, 15 lub
+31 pasmach ISO i półki użytkownika, zsumowane w jedną listę (§6.3).
+
+- `SetFilters(specs, n)` najpierw sprawdza całą listę (wartości skończone,
+  `n ≤ 128`) i przy jakimkolwiek złym wpisie odrzuca ją w całości, więc
+  krzywa nie może zostać zastosowana w połowie. Przy projektowaniu `fc` jest
+  przycinane do `[1 Hz, 0,99 · Nyquist]`, a `q` do `≥ 0,001`. Wyłączone
+  filtry zostają w specyfikacji, ale nie trafiają do tablicy współczynników,
+  więc nic nie kosztują.
+- `SetPeakingBands(centres, gains, n, q)` to przypadek 10 pasm. Projekt i
+  pętla Direct Form I są skopiowane z `Biquad`, więc na tej samej krzywej
+  wynik jest **identyczny bit w bit** z `Equalizer10Band`
+  (`DSP/tests/test_filter_bank.cpp`; dla APO także
+  `ApoProcess_OutputIsBitExactWithTheTenBandEngineItReplaced`).
+- **Bezpieczeństwo RT** to znowu wzorzec z §2.1: dwie tablice
+  współczynników, wątek sterujący zapisuje tę, której `Process()` nie czyta,
+  i publikuje ją jednym atomowym zapisem indeksu; `Process()` czyta indeks
+  raz na wywołanie. `Prepare()` alokuje historię dla każdego kanału
+  (`kMaxFilters × channels` stanów) i nie jest RT.
+- **Ponowne `Prepare()` przeprojektowuje krzywą dla nowej częstotliwości.**
+  Specyfikacje są zachowane, więc po zmianie częstotliwości próbkowania te
+  same filtry są na tych samych częstotliwościach. `Equalizer10Band`
+  zachowywał współczynniki starej częstotliwości, dlatego backend PipeWire
+  musiał po zmianie częstotliwości ponownie wysyłać pasma (`CLAUDE.md`); to
+  obejście zniknęło.
+- Limit `128` jest powtórzony w `eq::kMaxFilters` (`daemon/eq_state.h`,
+  przypięty `static_assert` w `pipewire_backend.cpp`),
+  `curvegen.export.MAX_FILTERS`, `maxItems` schematu i `IpcClient.MaxFilters`
+  w GUI — zmieniaj je razem.
+
+**`EqPipeline`** (`DSP/EqPipeline.{h,cpp}`) łączy `OverlapAdd` (§2.3) i
+`FilterBank` i przy każdym wywołaniu decyduje, co uruchomić:
+
+| IIR skonfigurowane | FIR skonfigurowany | `Process()` uruchamia |
+|---|---|---|
+| tak | nie | tylko IIR |
+| nie | tak | tylko FIR |
+| tak | tak | FIR, potem IIR |
+| nie | nie | zwykłą kopię |
+
+IIR liczy się jako skonfigurowane, gdy jakiś włączony filtr ma niezerowe
+wzmocnienie, więc płaska krzywa nic nie kosztuje; FIR — gdy
+`SetImpulseResponse()` się powiodło i od tego czasu nie wywołano
+`ClearImpulseResponse()`, więc nikt nie płaci za opóźnienie blokowe
+`OverlapAdd`, jeśli o nie nie prosił. `Prepare()` ustawia FIR jako
+nieaktywny i zachowuje krzywą IIR (przeprojektowaną). Używają go backend
+PipeWire i `WavEqTest`; APO dla Windows używa samego `FilterBank` (§3).
+
 ---
 
 ## 3. APO dla Windows (`Equalizer/`)
@@ -238,12 +297,19 @@ Liczą się dwa punkty wejścia COM:
 
 - **`LockForProcess()`** — wywoływany raz, gdy silnik audio blokuje format.
   Odczytuje wynegocjowaną częstotliwość próbkowania i liczbę kanałów z
-  `WAVEFORMATEX`, potem buduje `DSP::Equalizer10Band`, wywołuje `Prepare()` i
-  `SetBandsPeaking()` z domyślną krzywą w kształcie V z `BandEqualizer` i
+  `WAVEFORMATEX`, potem przygotowuje swój `DSP::FilterBank` (§2.4), wywołuje
+  `SetPeakingBands()` z domyślną krzywą w kształcie V z `BandEqualizer` i
   wywołuje na nim `Reset()`.
 - **`APOProcess()`** — wywoływany na wątku czasu rzeczywistego dla każdego
-  bufora audio. Stosuje wzmocnienie preampu, przepuszcza sygnał przez
-  `Equalizer10Band`, a potem twardo obcina do `[-1, 1]`.
+  bufora audio. Stosuje wzmocnienie preampu, przepuszcza sygnał przez ten
+  `FilterBank`, a potem twardo obcina do `[-1, 1]`.
+
+APO używało `Equalizer10Band`, dopóki silnik demona nie został poszerzony;
+zamiana jest bit w bit identyczna na tej domyślnej krzywej (przypięte w
+`test_com_exports.cpp`), więc wyniki L4 na prawdziwym sprzęcie nadal go
+opisują. APO wciąż stosuje wyłącznie wbudowaną krzywą domyślną: nic jeszcze
+nie podaje mu listy filtrów (naturalnym miejscem byłby odczyt pliku w
+`LockForProcess()`, odgrodzony tak, jak wyjaśnia §7.1).
 
 Matematyka wzmocnienia/EQ/obcinania z `APOProcess()` znajduje się teraz w
 `ApoDsp::ProcessBlock()` (`Equalizer/ApoDsp.{h,cpp}`) — wydzielona właśnie
@@ -643,14 +709,14 @@ smooth_octave               optional Harman)       joint refine of
   dzielenie jednego filtra na kilka, czyli dokładnie tę degenerację, której
   miała zapobiegać.
 
-  **Gdzie krzywa parametryczna może faktycznie trafić: tylko do Equalizer
-  APO.** To zostało sprawdzone, a nie założone. `eqapo_export` i `response`
-  już obsługują dowolną liczbę filtrów i Q na filtr, ale
-  `shared/preset_schema.json` przypina `bands` do dokładnie 10 wpisów,
-  `DSP::Equalizer10Band` ma `BandCount = 10` z *jednym wspólnym* Q, a
-  polecenie IPC `set_bands` niesie tylko wzmocnienia — bez środków, bez Q.
-  Dlatego `measure` (preset JSON) pozostaje tylko graficzne, a poszerzenie
-  DSP, schematu i protokołu to osobna praca. Zob. issue #4.
+  **Gdzie krzywa parametryczna może trafić.** Do Equalizer APO (`eqapo`,
+  `layers --eqapo`), a od poszerzenia silnika także do demona tego projektu:
+  `layers --preset` / `autoeq --preset` zapisują preset w wersji 2 (listę
+  filtrów, `shared/preset_schema.json`), `send` dostarcza go poleceniem
+  `set_filters`, a uruchamia go `DSP::FilterBank` (§2.4). `measure` nadal
+  zapisuje 10-pasmowy preset w wersji 1 i pozostaje tylko graficzne; dziesięć
+  suwaków głównego okna i `set_bands` to nadal dziesięć pasm przy jednym Q.
+  O to prosiło issue #4.
 
 - **`channels.py`**: tożsamość kanałów i kontener krzywych wielokanałowych.
   Korekcja pomieszczenia jest osobna dla każdego głośnika — lewy głośnik w
@@ -754,7 +820,9 @@ smooth_octave               optional Harman)       joint refine of
   APO**; `plot` robi potok plus wykres matplotlib (surowa vs. wygładzona
   odpowiedź, wykres słupkowy wzmocnień pasm); `send` wczytuje preset z
   powrotem i wysyła go do działającego demona przez to samo gniazdo Unix /
-  protokół JSON-line co GUI (`set_preamp`, potem `set_bands`), całkowicie
+  protokół JSON-line co GUI (`set_preamp`, potem `set_bands` dla presetu w
+  wersji 1 albo `set_filters` dla presetu filtrów w wersji 2; `--socket`
+  wybiera gniazdo), całkowicie
   niezależnie od GUI; `visualize` buduje 4-etapowy raport walidacyjny opisany
   w §6.1.
 
@@ -879,9 +947,14 @@ przewidywanie/porównanie w GUI; na potrzeby tego poszerzono go o
 `LSC`/`HSC` i `OFF` (`EqFilter.type`, nadal 3-krotka dla starych
 wywołujących).
 
-Nie do zastosowania przez własny silnik projektu: `DSP::Equalizer10Band`,
-schemat presetu JSON i IPC `set_bands` to 10 pasm szczytowych przy jednym
-wspólnym Q. Ich poszerzenie to planowany kolejny krok po Equalizer APO.
+Ten sam łańcuch trafia do własnego silnika projektu jako lista filtrów:
+`engine_filters(project)` wymienia dokładnie te filtry, które zapisuje
+`render_eqapo`, w tej samej kolejności (wyłączone warstwy pominięte, wyłączony
+filtr we włączonej warstwie zachowany z `enabled: false`, pasma graficzne z
+0 dB pominięte), najwyżej 128; `--preset` zapisuje go jako preset w wersji 2,
+a `eq-curvegen send` / przycisk GUI **Apply to eq-daemon** wysyłają go
+poleceniem `set_filters`. Test w żywym grafie sprawdza, że demon daje to, co
+rysuje projekt (`LIVE_TEST_PLAN.md` L5.4j).
 
 ## 7. Znane problemy i rozbieżności
 
@@ -1163,7 +1236,8 @@ częścią celu `WavEqTest`.
 | Matematyka biquada | `DSP/tests/test_biquad.cpp` | Tożsamość jedności/przepustu 0 dB, dokładność wzmocnienia RBJ w częstotliwości środkowej (tolerancja liniowa ±0,1–0,15), izolacja stanu między kanałami, czyszczenie stanu sprzężenia przez `Reset()` |
 | Kaskada 10 pasm | `DSP/tests/test_biquad.cpp` | Przepust nieprzygotowanej instancji (przyczyna źródłowa z §7.1), przepust przy wszystkich wzmocnieniach zerowych, podbicie jednego pasma, równoważność w miejscu i poza miejscem |
 | Przekazywanie wzmocnień RT/nie-RT | `daemon/tests/test_eq_state.cpp` | Stan domyślny, semantyka flagi dirty, jednokrotne konsumowanie, brak synchronizacji `pending_gains`/`current_gains` (§4.1) |
-| Protokół IPC | `daemon/tests/test_ipc_server.cpp` | `set_bands` (poprawne i o złej długości), `set_preamp`, `set_enabled`, `get_state`, `load_preset` (dokumentuje zaślepkę), nieznane polecenie, pusta linia — wszystko przez prawdziwe gniazdo Unix |
+| Silnik listy filtrów | `DSP/tests/test_filter_bank.cpp` | Bit w bit zgodny z `Equalizer10Band` i z `Biquad::SetPeaking`; PK + LSC + HSC zmierzone względem modelu CurveGen z dokładnością 0,02 dB; wyłączone filtry, odrzucenie całej listy przy złym wpisie, 128 filtrów, pusta lista, przeprojektowanie po ponownym `Prepare()`, niezależność kanałów |
+| Protokół IPC | `daemon/tests/test_ipc_server.cpp` | `set_filters` (poprawna lista, pusta lista, każdy przypadek złego filtra), `set_bands` (poprawne i o złej długości), `set_preamp`, `set_enabled`, `get_state`, `load_preset` (dokumentuje zaślepkę), nieznane polecenie, pusta linia — wszystko przez prawdziwe gniazdo Unix |
 | Metody pomiaru (MLS, szum H1) | `CurveGen/tests/test_excitation.py` | MLS to +/-1 z deltą jako kołową autokorelacją, dokładna skala i opóźnienie na czystym opóźnieniu, odzyskanie znanego pomieszczenia-biquada do <0,5 dB, minimum 2 okresów; H1 z szumem różowym i białym odzyskuje pomieszczenie do <0,5 dB ze zniesioną barwą szumu, bezwzględne wzmocnienie, koherencja >0,99 na czysto i <0,5 zakopana w szumie; nachylenie różowego −3 dB/okt.; ziarna powtarzalne; sweep, MLS i szum zgodne w granicach 0,5 dB, 40 Hz–16 kHz |
 | Pomiar WAV/PSD/FFT | `CurveGen/tests/test_measurement.py` | Normalizacja PCM (int16/int32/uint8/float32/float64), dokładność częstotliwości szczytu dla ścieżek Welch-PSD i FFT-IR, wybór kanału mono/stereo łącznie z zawijaniem modulo, wygładzanie ułamkowooktawowe (bezpieczeństwo prążka DC, wygładzanie pików, wrażliwość na ułamek) |
 | Kanały i eksport wielokanałowy | `CurveGen/tests/test_channels.py`, `CurveGen/tests/test_eqapo_multichannel.py`, `CurveGen/tests/test_cli_channels.py` | Tabela układów względem udokumentowanych skrótów Equalizer APO (łącznie z `LFE` zamiast `SUB`, mono na `C`, numeryczny fallback), parsowanie specyfikacji kanałów (przecinek/spacja, `all`, numery od 1, kolejność, duplikaty i każda ścieżka odrzucenia), walidacja `ChannelCurve`/`MultiChannelCurve` i wspólny preamp najgorszego przypadku, matematyka przesunięć poziomu (tylko cięcia, nigdy podbicia). Testy eksportu utrwalają dwie własności kolejności — globalny preamp przed pierwszym `Channel:`, końcowe `Channel: all` — plus numerację filtrów w kanałach i przycięcie poziomu wewnątrz bloku. Testy CLI przepuszczają dwa *różne* syntetyczne pomieszczenia (mod 70 Hz po lewej, dołek 3 kHz po prawej) przez obie formy wejścia i oba tryby solvera, sprawdzając, że właściwy filtr ląduje na właściwym głośniku i że oba kanały nie dostają tej samej krzywej. |

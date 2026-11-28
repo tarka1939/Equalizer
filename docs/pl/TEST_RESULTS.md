@@ -783,6 +783,60 @@ każdym nieoczekiwanym błędzie.
 
 ---
 
+## Przebieg 7 — 2026-11-28, poszerzony silnik: testy kompilacji i L5 w `eq-linux`
+
+**Co się zmieniło:** własny silnik projektu przeszedł z 10 pasm szczytowych
+przy jednym Q na `DSP::FilterBank`, dowolną listę do 128 filtrów PK / LSC / HSC
+(`ARCHITECTURE.md` §2.4). Demon przyjmuje ją jako `set_filters`
+(`ipc_protocol.md`), CurveGen zapisuje ją jako preset w wersji 2
+(`layers --preset`, `autoeq --preset`), a `send` ją dostarcza; zakładka EQ w
+GUI ma **Apply to eq-daemon**, a APO dla Windows uruchamia `FilterBank` w
+miejsce `Equalizer10Band`. **Commity:** od `ac6fe2f` do `2016c61`.
+**Przebieg w VM:** `D:\VMs\results\linux-20261128-160201`.
+**Wynik:** wszystko zielone. Demon stosuje listę parametryczną z półkami, a
+także cały projekt EQ, z dokładnością do 0,03 dB w żywym grafie PipeWire;
+wyjście APO nie zmieniło się ani o bit.
+
+| Zestaw | Gdzie | Wynik |
+|---|---|---|
+| `ctest` | `eq-linux` (GCC) | ✅ 9/9, z `filter_bank_tests` |
+| `ctest` | host (MSVC) | ✅ 8/8 (bez `ipc_server_tests` na Windows) |
+| `EqualizerComExportsTests` | host | ✅ 74 sprawdzenia, 0 błędów |
+| `EqualizerRegistryUtilTests` | host | ✅ 42 sprawdzenia, 0 błędów |
+| CurveGen `pytest` | `eq-linux` | ✅ 304 zaliczone |
+| `GUI.Tests` | host | ✅ 51 zaliczonych, z testem prawdziwego CurveGen |
+| L5 w żywym grafie | `eq-linux` | ✅ 14/14 scenariuszy, 0 xrunów, 0 powtórek |
+
+Dwa nowe scenariusze na żywo oraz te, które zamiana silnika mogła przesunąć
+(ten sam próg co w przebiegu 3: 0,05 dB, 20 Hz–20 kHz):
+
+| Scenariusz | | Maks. \|błąd\| |
+|---|---|---|
+| L5.4a `set_bands`, krzywa 10 pasm | ✅ | 0,0203 dB (bez zmian względem przebiegu 3) |
+| L5.4f CurveGen `measure` → `send` | ✅ | 0,0130 dB (bez zmian) |
+| L5.4h graf wymuszony 48 → 44,1 kHz | ✅ | 0,0105 dB, teraz bez ponownego wysyłania pasm przez backend |
+| **L5.4i** `set_filters`: PK, LSC, HSC, Q 0,7–8, jeden filtr wyłączony | ✅ | 0,0268 dB względem modelu CurveGen; `get_state` zgłasza `"curve": "filters"` |
+| **L5.4j** projekt EQ → `layers --preset` → `send` | ✅ | 0,0135 dB względem presetu; 0,0185 dB względem sumy rysowanej przez projekt |
+
+Zamiana w APO jest przypięta testem, a nie zmierzona:
+`ApoProcess_OutputIsBitExactWithTheTenBandEngineItReplaced` przechodzi
+prawdziwą ścieżkę `LockForProcess()` → `APOProcess()` i porównuje próbka po
+próbce ze starym silnikiem, więc wynik L4 z przebiegu 6 nadal opisuje tę DLL.
+Na DC04U nie był powtarzany.
+
+Pierwsza próba w VM (`linux-20261128-155200`) nie przeszła kroków `venv`,
+`gui_build` i `pipewire_live` przez awarię DNS w gościu (pip i NuGet nie mogły
+rozwiązać nazw); kompilacja i `ctest` przeszły. Powtórka powyżej niczego nie
+zmieniała.
+
+### Nie uruchomiono
+
+- Demona na Windows (backend WASAPI to nadal zaślepka).
+- Listy filtrów w APO: nadal stosuje tylko wkompilowaną krzywą.
+- Akustycznego sprawdzenia krzywej parametrycznej przez demona; L5 jest cyfrowe.
+
+---
+
 ## Załącznik — narzędzia przechwytywania
 
 Napisane na potrzeby tego przebiegu i **teraz część repozytorium**, w

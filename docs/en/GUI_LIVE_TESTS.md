@@ -105,6 +105,13 @@ written. **Apply to Equalizer APO** needs the test session, renders into a
 numbered `eq-apply` run folder, asks for confirmation and writes
 `live_test.txt`. **Measure AFTER + compare** then judges that config.
 
+**Apply to eq-daemon** sends the same layered chain to this project's own
+daemon instead, as a filter list. It renders into a numbered `eq-daemon` run
+folder with a version-2 preset (`engine.json`), asks for confirmation, then
+sends `set_preamp` and `set_filters` and reads `get_state` back to check the
+daemon took them. It touches nothing of Equalizer APO's. The daemon has no
+Windows IPC yet, so on Windows the button only says so.
+
 Project files:
 
 - A project made here lives at `<session>\eq\project.json`.

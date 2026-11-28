@@ -59,12 +59,12 @@ step (see §13).
 
 | Module | Path | Language | Purpose |
 |---|---|---|---|
-| DSP core | `DSP/` | C++17 | Biquad filters, the 10-band EQ, FFT convolution (FIR) |
+| DSP core | `DSP/` | C++17 | Biquad filters, `FilterBank` (up to 128 PK / LSC / HSC filters), FFT convolution (FIR) |
 | Daemon | `daemon/` | C++17 | Real-time audio process with a JSON-line IPC server; PipeWire backend on Linux |
 | Windows APO | `Equalizer/` | C++ | A COM Audio Processing Object loaded by the Windows audio engine |
 | GUI | `GUI/` | C# / Avalonia (.NET 8) | 10-band sliders, the Measure & Test tab, the EQ layers tab |
 | CurveGen | `CurveGen/` | Python 3.11+ | Measurement, curve generation, Equalizer APO export, live-test tools |
-| Shared schema | `shared/preset_schema.json` | JSON Schema | The 10-band preset format |
+| Shared schema | `shared/preset_schema.json` | JSON Schema | The preset format: v1 10 bands, v2 a filter list |
 | Test VMs | `vm/` | Python / PowerShell | Disposable VirtualBox machines for Linux and Windows tests |
 | WAV tool | `Tools/WavEqTest.cpp` | C++ | Runs the EQ over a WAV file offline |
 | Docs | `docs/en/`, `docs/pl/` | Markdown | All documentation, in English and Polish |
@@ -185,14 +185,22 @@ Details: [`ARCHITECTURE.md`](ARCHITECTURE.md) §3 and §7.1/§7.7,
 - **macOS:** there is no backend; the target is skipped.
 
 **IPC protocol:** newline-delimited JSON over the Unix socket
-`/tmp/eq-daemon.sock`. Commands are `set_bands` (10 gains), `set_preamp`,
-`set_enabled`, `set_fir`, `clear_fir` and `get_state`. `load_preset` is a
-stub that always answers with an error.
+`/tmp/eq-daemon.sock`. Commands are `set_bands` (10 gains), `set_filters`
+(a list of up to 128 PK / LSC / HSC filters, each with its own Fc, Q and
+gain), `set_preamp`, `set_enabled`, `set_fir`, `clear_fir` and `get_state`.
+Whichever of `set_bands` and `set_filters` came last is the curve, and
+`get_state` says which (`"curve"`). `load_preset` is a stub that always
+answers with an error.
 
 ```
 {"cmd":"set_bands","gains_db":[3,2,0,0,0,0,0,1,2,3]}
 {"ok":true}
+{"cmd":"set_filters","filters":[{"type":"PK","fc":90,"q":5,"gain_db":-6},{"type":"LSC","fc":80,"q":0.7,"gain_db":3}]}
+{"ok":true}
 ```
+
+The engine behind both is `DSP::FilterBank` (`ARCHITECTURE.md` §2.4); the
+Windows APO runs it too, still with its built-in 10-band curve.
 
 Details: [`ARCHITECTURE.md`](ARCHITECTURE.md) §4,
 [`ipc_protocol.md`](ipc_protocol.md).
@@ -235,8 +243,10 @@ absolute level. Two solvers exist:
   90 Hz, Q 6, the worst remaining error is 0.56 dB, against 6.70 dB for the
   fixed grid.
 
-A parametric curve can only go to **Equalizer APO**. The JSON preset, the GUI
-sliders and the daemon all carry 10 gains at one shared Q.
+A parametric curve goes to **Equalizer APO** or, as a version-2 filter
+preset (`layers --preset`, `autoeq --preset`), to the daemon with `send`
+(`set_filters`). `measure`'s JSON preset and the main window's sliders are
+still 10 gains at one shared Q.
 
 ### 7.3 Channels
 
@@ -425,11 +435,11 @@ Defects found by these runs and fixed (numbered F1–F22 in
 
 ## 13. Known limitations
 
-- **The project's own engines carry 10 bands at one Q.** That covers
-  `DSP::Equalizer10Band`, the JSON preset schema and the IPC `set_bands`
-  command. Parametric curves, ISO 15/31-band graphic EQ, shelves and
-  per-channel curves therefore need Equalizer APO. Widening the engine is the
-  next planned step.
+- **The daemon carries one curve for all channels.** Parametric curves,
+  ISO 15/31-band graphic EQ and shelves now reach it as a filter list
+  (`set_filters`, `DSP::FilterBank`), but per-channel (L/R) curves still need
+  Equalizer APO. The Windows APO runs the same engine yet only ever applies
+  its built-in 10-band curve; nothing loads a filter list into it.
 - **Windows:** the daemon's WASAPI backend and both ends of the named-pipe IPC
   are stubs, so the GUI's Equalizer tab controls nothing on Windows. The
   in-repo APO has a compiled-in curve and no IPC.

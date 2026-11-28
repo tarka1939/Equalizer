@@ -740,6 +740,58 @@ now reset `PSModulePath` under 5.1 and pause on any unexpected error.
 
 ---
 
+## Run 7 — 2026-11-28, the widened engine: build tests and L5 in `eq-linux`
+
+**What changed:** the project's own engine went from 10 peaking bands at one
+Q to `DSP::FilterBank`, any list of up to 128 PK / LSC / HSC filters
+(`ARCHITECTURE.md` §2.4). The daemon takes it as `set_filters`
+(`ipc_protocol.md`), CurveGen writes it as a version-2 preset
+(`layers --preset`, `autoeq --preset`) and `send` delivers it, the GUI's EQ tab
+has **Apply to eq-daemon**, and the Windows APO runs `FilterBank` in place of
+`Equalizer10Band`. **Commits:** `ac6fe2f` to `2016c61`.
+**VM run:** `D:\VMs\results\linux-20261128-160201`.
+**Outcome:** all green. The daemon applies a parametric list with shelves,
+and a whole EQ project, to within 0.03 dB in a live PipeWire graph; the APO's
+output did not change by one bit.
+
+| Suite | Where | Result |
+|---|---|---|
+| `ctest` | `eq-linux` (GCC) | ✅ 9/9, `filter_bank_tests` included |
+| `ctest` | host (MSVC) | ✅ 8/8 (no `ipc_server_tests` on Windows) |
+| `EqualizerComExportsTests` | host | ✅ 74 checks, 0 failures |
+| `EqualizerRegistryUtilTests` | host | ✅ 42 checks, 0 failures |
+| CurveGen `pytest` | `eq-linux` | ✅ 304 passed |
+| `GUI.Tests` | host | ✅ 51 passed, the real-CurveGen test included |
+| L5 live graph | `eq-linux` | ✅ 14/14 scenarios, 0 xruns, 0 rig retakes |
+
+The two new live scenarios, plus the ones the engine swap could have moved
+(same bar as Run 3: 0.05 dB, 20 Hz–20 kHz):
+
+| Scenario | | Max \|error\| |
+|---|---|---|
+| L5.4a `set_bands`, 10-band curve | ✅ | 0.0203 dB (unchanged from Run 3) |
+| L5.4f CurveGen `measure` → `send` | ✅ | 0.0130 dB (unchanged) |
+| L5.4h graph forced 48 → 44.1 kHz | ✅ | 0.0105 dB, now without the backend re-sending its bands |
+| **L5.4i** `set_filters`: PK, LSC, HSC, Q 0.7–8, one filter off | ✅ | 0.0268 dB vs CurveGen's model; `get_state` reports `"curve": "filters"` |
+| **L5.4j** EQ project → `layers --preset` → `send` | ✅ | 0.0135 dB vs the preset; 0.0185 dB vs the project's drawn total |
+
+The APO swap is pinned rather than measured:
+`ApoProcess_OutputIsBitExactWithTheTenBandEngineItReplaced` drives the real `LockForProcess()` → `APOProcess()`
+path and compares sample by sample with the old engine, so Run 6's L4 result
+still describes the DLL. It was not re-run on the DC04U.
+
+The first VM attempt (`linux-20261128-155200`) failed `venv`, `gui_build` and
+`pipewire_live` on a DNS outage inside the guest (pip and NuGet could not
+resolve); its build and `ctest` had passed. The rerun above changed nothing.
+
+### Not run
+
+- The daemon on Windows (the WASAPI backend is still a stub).
+- A filter list in the APO: it still applies only its compiled-in curve.
+- An acoustic check of a parametric curve through the daemon; L5 is digital.
+
+---
+
 ## Appendix — capture tooling
 
 Written for this run and **now part of the repo**, at
