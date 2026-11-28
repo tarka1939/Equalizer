@@ -449,10 +449,12 @@ Defekty znalezione w tych przebiegach i naprawione (numerowane F1–F22 w
 
 ## 13. Znane ograniczenia
 
-- **Demon niesie jedną krzywą dla wszystkich kanałów.** Krzywe
-  parametryczne, korektor graficzny ISO 15/31-pasmowy i półki docierają do
-  niego teraz jako lista filtrów (`set_filters`, `DSP::FilterBank`), ale
-  krzywe osobne dla kanałów (L/P) nadal wymagają Equalizer APO. APO dla
+- **Krzywe osobne dla kanałów docierają do demona tylko jako lista
+  filtrów.** Krzywe parametryczne, korektor graficzny ISO 15/31-pasmowy,
+  półki i korekcje osobne dla głośników (filtry zawężone do kanałów,
+  wzmocnienia kanałów) docierają do niego przez `set_filters`, ale jego etap
+  FIR (warstwa krzywej projektu EQ) to jeden filtr dla wszystkich kanałów,
+  a sam projekt EQ nie ma jeszcze warstwy osobnej dla kanałów. APO dla
   Windows używa tego samego silnika, lecz stosuje tylko wbudowaną krzywą
   10 pasm; nic nie wczytuje do niego listy filtrów.
 - **Windows:** backend WASAPI demona i oba końce IPC przez nazwany potok to

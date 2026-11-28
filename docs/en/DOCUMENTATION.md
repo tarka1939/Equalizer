@@ -437,11 +437,13 @@ Defects found by these runs and fixed (numbered F1–F22 in
 
 ## 13. Known limitations
 
-- **The daemon carries one curve for all channels.** Parametric curves,
-  ISO 15/31-band graphic EQ and shelves now reach it as a filter list
-  (`set_filters`, `DSP::FilterBank`), but per-channel (L/R) curves still need
-  Equalizer APO. The Windows APO runs the same engine yet only ever applies
-  its built-in 10-band curve; nothing loads a filter list into it.
+- **Per-channel curves reach the daemon only as a filter list.** Parametric
+  curves, ISO 15/31-band graphic EQ, shelves and per-speaker corrections
+  (filters limited to channels, per-channel gains) reach it with
+  `set_filters`, but its FIR stage (an EQ project's curve layer) is one
+  filter for every channel, and an EQ project itself has no per-channel
+  layer yet. The Windows APO runs the same engine yet only ever applies its
+  built-in 10-band curve; nothing loads a filter list into it.
 - **Windows:** the daemon's WASAPI backend and both ends of the named-pipe IPC
   are stubs, so the GUI's Equalizer tab controls nothing on Windows. The
   in-repo APO has a compiled-in curve and no IPC.

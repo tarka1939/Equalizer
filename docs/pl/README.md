@@ -209,6 +209,12 @@ głośnikami — domyślnie wyłączone, bo przy jednym mikrofonie zmierzona
 nierównowaga to często pozycja mikrofonu, a nie głośniki. Zob.
 [`ARCHITECTURE.md` §6](ARCHITECTURE.md#6-curvegen-curvegen).
 
+Na Linuksie tę samą korekcję osobną dla głośników można zamiast tego wysłać
+do `eq-daemon`: dodaj `--preset engine.json` i wczytaj go przez
+`eq-curvegen send --preset engine.json`. Każdy filtr jest zawężony do swojego
+głośnika, a przycięcia poziomu stają się wzmocnieniami kanałów
+(`set_filters`; zob. [`ipc_protocol.md`](ipc_protocol.md)).
+
 Potem zainstaluj Equalizer APO i albo wklej zawartość `my_curve.txt` do jego
 `config.txt`, albo odwołaj się do niego linią `Include: <ścieżka>`. Zob.
 [`ARCHITECTURE.md` §6](ARCHITECTURE.md#6-curvegen-curvegen), dlaczego istnieje

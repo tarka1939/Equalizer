@@ -244,9 +244,20 @@ before it reaches the engine.
   checks every type sample by sample against a reference written from
   `BiQuad.cpp`, at 48, 96 and 192 kHz.
 
+- **Per-channel curves.** A `FilterSpec` also has a `channelMask`
+  (`kAllChannels` by default; bit c is channel c, 0 = left, 1 = right, then
+  Equalizer APO's order): Equalizer APO's `Channel:` scoping. A channel
+  outside a filter's mask passes through it with its history untouched.
+  `SetFilters(specs, n, channelGainsDb, gainCount)` also takes up to
+  `kMaxChannelGains = 8` per-channel gains (|g| ≤ 60 dB) applied after the
+  filters: Equalizer APO's `Preamp` under a `Channel:` line, e.g.
+  `--match-channels`. They are part of the curve, so they are published in
+  the same table as the filters and replaced by the next `SetFilters()`
+  (none given means none); all 0 dB costs nothing. The FIR stage (§2.3) is
+  still one filter for every channel.
 - `SetFilters(specs, n)` validates the whole list first (finite values,
-  `n ≤ 128`) and rejects it whole on any bad entry, so a half-applied curve
-  cannot happen. `fc` is clamped to `[1 Hz, 0.99 · Nyquist]` and `q` to
+  `n ≤ 128`, a non-empty mask, the gains in range) and rejects it whole on
+  any bad entry, so a half-applied curve cannot happen. `fc` is clamped to `[1 Hz, 0.99 · Nyquist]` and `q` to
   `≥ 0.001` at design time. Disabled filters are kept in the specs but left
   out of the coefficient table, so they cost nothing.
 - `SetPeakingBands(centres, gains, n, q)` is the 10-band case. On the same
@@ -279,8 +290,12 @@ before it reaches the engine.
 | yes | yes | FIR, then IIR |
 | no | no | a plain copy |
 
-IIR counts as configured when some enabled filter has a nonzero gain, so a
-flat curve costs nothing; FIR when `SetImpulseResponse()` succeeded and
+IIR counts as configured when some enabled filter changes the signal (a
+peaking filter or shelf with a nonzero gain, or any LP / HP / BP / NO / AP,
+which have no gain) or some channel gain is nonzero, so a flat curve costs
+nothing. Until 2026-11-28 only a nonzero gain counted, so a list of only
+pass / notch / all-pass filters was skipped as passthrough
+(`EqPipeline_GainlessFiltersAndChannelGainsActivateIir`); FIR when `SetImpulseResponse()` succeeded and
 `ClearImpulseResponse()` has not been called since, so nobody pays
 `OverlapAdd`'s block latency without asking for it. `Prepare()` resets FIR to
 inactive and keeps the IIR curve (redesigned). The PipeWire backend and
@@ -791,6 +806,16 @@ smooth_octave               optional Harman)       joint refine of
   APO's config files back in, and it has no runtime relationship to this
   project's own DSP; it is generated once and consumed entirely by the
   separate, third-party Equalizer APO application.
+
+  `eqapo --preset` writes the same correction for this project's own engine
+  (a version-2 preset, `eq-curvegen send`). For a per-channel correction
+  `channels.engine_filters` limits each filter to its speaker (`"channels"`,
+  the label's position in the playback stream: `L` is 0 and `R` is 1 even
+  when `R` was given first) and turns the `--match-channels` trims into
+  `"channel_gains_db"`, after one shared preamp as in the config.
+  `tests/test_channel_preset.py` checks it channel by channel against the
+  config, read back with `loopback.parse_eqapo`, and L5.4n checks it in the
+  live daemon.
 
 - **`cli.py`**: `measure` runs the full pipeline and writes a preset;
   **`eqapo` runs the exact same measurement + correction pipeline** (both

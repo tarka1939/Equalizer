@@ -480,8 +480,8 @@ trybu parametrycznego. Żeby krzywa parametryczna trafiła do własnego silnika
 projektu, trzeba przejść przez projekt EQ: `eq-curvegen autoeq --ir ...
 --project eq.json --preset engine.json` zapisuje dopasowany łańcuch jako
 preset filtrów w wersji 2, a `eq-curvegen send --preset engine.json` wczytuje
-go poleceniem `set_filters` (`DSP::FilterBank`). Krzywe osobne dla kanałów
-pozostają tylko dla Equalizer APO. Zob. `ARCHITECTURE.md` §6.
+go poleceniem `set_filters` (`DSP::FilterBank`). Trafia tam też korekcja
+osobna dla kanałów: zob. następną sekcję. Zob. `ARCHITECTURE.md` §6.
 
 #### Opcjonalnie: korekcja osobno dla kanałów (lewy/prawy)
 

@@ -230,16 +230,20 @@ English paths below; every file has a Polish twin under `docs/pl/`.
   playback chain actually applies. `solver="pointwise"` still selects the old
   behaviour, but only so tests can pin the defect. See `ARCHITECTURE.md` §6
   "The gain solver" and issue #3.
-- **Per-channel correction is Equalizer APO-only too, and its config
-  ordering is load-bearing.** `eq-curvegen eqapo --channels L,R` (or
-  `--channel-input L=left.wav --channel-input R=right.wav`) emits a `Channel:`
-  block per speaker. `Channel:` scopes **both** `Filter` and `Preamp`, so
-  (1) the shared preamp must stay *before* the first `Channel:` line or it
-  attenuates one speaker only, and (2) the file must end with `Channel: all`
-  or the selection leaks into whatever the user `Include:`s next. Both are
-  pinned by `tests/test_eqapo_multichannel.py`. Same downstream limit as
-  parametric mode: the JSON preset, the GUI and the daemon all carry a single
-  curve, so don't route multichannel output to them.
+- **Per-channel correction: its config ordering is load-bearing, and the
+  engine takes it only as a filter list.** `eq-curvegen eqapo --channels L,R`
+  (or `--channel-input L=left.wav --channel-input R=right.wav`) emits a
+  `Channel:` block per speaker. `Channel:` scopes **both** `Filter` and
+  `Preamp`, so (1) the shared preamp must stay *before* the first `Channel:`
+  line or it attenuates one speaker only, and (2) the file must end with
+  `Channel: all` or the selection leaks into whatever the user `Include:`s
+  next. Both are pinned by `tests/test_eqapo_multichannel.py`. With
+  `--preset` the same correction goes to the daemon: each filter carries
+  `"channels"` (`FilterSpec::channelMask`; the label's stream position, not
+  the order given) and the trims are `"channel_gains_db"` (FilterBank's
+  per-channel gains, at most 8, published with the filters and replaced with
+  them). Still single-curve: `measure`'s version-1 preset, `set_bands`, the
+  main window's sliders, the FIR stage, and an EQ project's layers.
 - **Channel level imbalance is a gain, not a filter, and is off by default.**
   `--match-channels` trims louder channels down to the quietest via a `Preamp`
   line inside each channel block. Don't try to implement it by referencing the
@@ -257,8 +261,7 @@ English paths below; every file has a Polish twin under `docs/pl/`.
   (`filters`), and `layers --preset` / `autoeq --preset` write it for `send`
   and the GUI's **Apply to eq-daemon**. What did *not* widen: `measure` and
   its version-1 preset (10 bands, one Q), the main window's ten sliders and
-  `set_bands`, per-channel curves (one curve for all channels; L/R stays
-  Equalizer APO-only), and the Windows APO, which runs `FilterBank` but only
+  `set_bands`, and the Windows APO, which runs `FilterBank` but only
   ever its compiled-in 10-band curve. Parametric (best-fit auto-EQ) is
   `eqapo`'s default, at the user's request. See issue #4 and
   `ARCHITECTURE.md` §2.4 and §6.
@@ -283,7 +286,10 @@ English paths below; every file has a Polish twin under `docs/pl/`.
   `fir.curve_db` models, but it has not been measured in `eq-win` yet.
 - **`set_bands` and `set_filters` replace each other — last wins.** They are
   two ways of setting the one IIR curve, not two stacked stages;
-  `get_state`'s `"curve"` says which is live. `FilterBank::SetFilters`
+  `get_state`'s `"curve"` says which is live. A filter list's channel gains
+  go with it. `EqPipeline` skips the IIR stage only when nothing in the list
+  changes the signal: an LP / HP / BP / NO / AP counts even at gain 0 (it
+  once did not, and a list of only those was passthrough). `FilterBank::SetFilters`
   rejects a list with any bad entry whole, so a curve is never half-applied.
 - **Any Equalizer APO config CurveGen writes must parse with
   `tools/loopback.parse_eqapo`.** It is the model the L2 loopback check and

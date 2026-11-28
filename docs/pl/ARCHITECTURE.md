@@ -252,8 +252,20 @@ zamienia na te osiem, zanim trafi do silnika.
   `EveryType_IsEqualizerApoBiquad_AtEveryRate` sprawdza każdy typ próbka po
   próbce względem wzorca napisanego z `BiQuad.cpp`, przy 48, 96 i 192 kHz.
 
+- **Krzywe osobne dla kanałów.** `FilterSpec` ma też `channelMask`
+  (domyślnie `kAllChannels`; bit c to kanał c, 0 = lewy, 1 = prawy, dalej
+  w kolejności Equalizer APO): to zawężanie `Channel:` z Equalizer APO. Kanał
+  spoza maski filtra przechodzi przez niego bez zmian, a jego historia
+  zostaje nietknięta. `SetFilters(specs, n, channelGainsDb, gainCount)`
+  przyjmuje też do `kMaxChannelGains = 8` wzmocnień na kanał (|g| ≤ 60 dB),
+  stosowanych po filtrach: to `Preamp` pod linią `Channel:` w Equalizer APO,
+  np. `--match-channels`. Należą do krzywej, więc są publikowane w tej samej
+  tablicy co filtry i zastępowane przez następne `SetFilters()` (gdy ich nie
+  podano, nie ma żadnych); same 0 dB nic nie kosztują. Etap FIR (§2.3) to
+  nadal jeden filtr dla wszystkich kanałów.
 - `SetFilters(specs, n)` najpierw sprawdza całą listę (wartości skończone,
-  `n ≤ 128`) i przy jakimkolwiek złym wpisie odrzuca ją w całości, więc
+  `n ≤ 128`, niepusta maska, wzmocnienia w zakresie) i przy jakimkolwiek
+  złym wpisie odrzuca ją w całości, więc
   krzywa nie może zostać zastosowana w połowie. Przy projektowaniu `fc` jest
   przycinane do `[1 Hz, 0,99 · Nyquist]`, a `q` do `≥ 0,001`. Wyłączone
   filtry zostają w specyfikacji, ale nie trafiają do tablicy współczynników,
@@ -290,8 +302,13 @@ zamienia na te osiem, zanim trafi do silnika.
 | tak | tak | FIR, potem IIR |
 | nie | nie | zwykłą kopię |
 
-IIR liczy się jako skonfigurowane, gdy jakiś włączony filtr ma niezerowe
-wzmocnienie, więc płaska krzywa nic nie kosztuje; FIR — gdy
+IIR liczy się jako skonfigurowane, gdy jakiś włączony filtr zmienia sygnał
+(filtr szczytowy lub półka z niezerowym wzmocnieniem albo dowolny LP / HP /
+BP / NO / AP, które wzmocnienia nie mają) lub jakieś wzmocnienie kanału jest
+niezerowe, więc płaska krzywa nic nie kosztuje. Do 2026-11-28 liczyło się
+tylko niezerowe wzmocnienie, więc lista samych filtrów pasmowych, wycinających
+i wszechprzepustowych była pomijana jak przejście bez zmian
+(`EqPipeline_GainlessFiltersAndChannelGainsActivateIir`); FIR — gdy
 `SetImpulseResponse()` się powiodło i od tego czasu nie wywołano
 `ClearImpulseResponse()`, więc nikt nie płaci za opóźnienie blokowe
 `OverlapAdd`, jeśli o nie nie prosił. `Prepare()` ustawia FIR jako
@@ -835,6 +852,16 @@ smooth_octave               optional Harman)       joint refine of
   parsuje z powrotem plików konfiguracji Equalizer APO i nie ma żadnego
   związku w czasie działania z własnym DSP projektu; jest generowany raz i w
   całości konsumowany przez oddzielną, zewnętrzną aplikację Equalizer APO.
+
+  `eqapo --preset` zapisuje tę samą korekcję dla własnego silnika projektu
+  (preset w wersji 2, `eq-curvegen send`). Przy korekcji osobnej dla kanałów
+  `channels.engine_filters` zawęża każdy filtr do jego głośnika
+  (`"channels"`, pozycja etykiety w strumieniu odtwarzania: `L` to 0, a `R`
+  to 1, nawet gdy `R` podano pierwsze) i zamienia przycięcia
+  `--match-channels` na `"channel_gains_db"`, po jednym wspólnym preampie jak
+  w konfiguracji. `tests/test_channel_preset.py` sprawdza ją kanał po kanale
+  względem konfiguracji odczytanej z powrotem przez `loopback.parse_eqapo`,
+  a L5.4n — w działającym demonie.
 
 - **`cli.py`**: `measure` uruchamia cały potok i zapisuje preset; **`eqapo`
   uruchamia dokładnie ten sam potok pomiaru i korekcji** (oba polecenia

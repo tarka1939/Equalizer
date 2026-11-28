@@ -201,6 +201,12 @@ speakers — off by default, because with a single microphone a measured
 imbalance is often the mic's position rather than the speakers. See
 [`ARCHITECTURE.md` §6](ARCHITECTURE.md#6-curvegen-curvegen).
 
+On Linux the same per-speaker correction can go to `eq-daemon` instead: add
+`--preset engine.json` and load it with `eq-curvegen send --preset
+engine.json`. Each filter is limited to its speaker and the level trims
+become per-channel gains (`set_filters`; see
+[`ipc_protocol.md`](ipc_protocol.md)).
+
 Then install Equalizer APO and either paste `my_curve.txt`'s contents into
 its `config.txt`, or reference it with an `Include: <path>` line. See
 [`ARCHITECTURE.md` §6](ARCHITECTURE.md#6-curvegen-curvegen) for why this

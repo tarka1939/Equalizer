@@ -53,8 +53,26 @@ własne filtry użytkownika — zakładka EQ w GUI, `eq-curvegen layers --preset
   `0 < q ≤ 100` i `|gain_db| ≤ 30`.
 - `enabled`: opcjonalne, domyślnie `true`. Wyłączony filtr jest zachowany
   (i zgłaszany przez `get_state`), ale nie działa.
+- `channels`: opcjonalne, niepusta tablica indeksów kanałów liczonych od 0
+  (0 = lewy, 1 = prawy, dalej w kolejności Equalizer APO; każdy 0–31), do
+  których filtr jest zawężony, tak jak `Channel:` w Equalizer APO. Bez niej
+  filtr działa na każdy kanał.
 - Pusta lista to płaska krzywa. Kolejność nie zmienia charakterystyki
   amplitudowej.
+
+Opcjonalne pole najwyższego poziomu `"channel_gains_db": [g0, g1, ...]`
+(najwyżej 8 wartości, każda w granicach ±60 dB) to wzmocnienie na kanał
+stosowane po filtrach: `Preamp` pod linią `Channel:` w Equalizer APO, czyli
+to, co zapisuje `eq-curvegen eqapo --match-channels --preset`. Kanały poza
+listą dostają 0 dB. Wzmocnienia należą do listy: następne `set_filters` bez
+nich je czyści, tak samo `set_bands`.
+
+```json
+{ "cmd": "set_filters", "filters": [
+    { "type": "PK", "fc": 70,   "q": 5, "gain_db": -9, "channels": [0] },
+    { "type": "PK", "fc": 3000, "q": 2, "gain_db": 7,  "channels": [1] } ],
+  "channel_gains_db": [0, -2.0] }
+```
 
 Cała lista jest sprawdzana, zanim cokolwiek się zmieni: jeden zły filtr
 odrzuca polecenie i obecna krzywa zostaje. Błędy wskazują filtr po pozycji,
@@ -144,13 +162,19 @@ Pobiera pełny bieżący stan.
   "channels": 2,
   "fir_length": 0,
   "curve": "filters",
-  "filters": [ { "type": "PK", "fc": 1000, "q": 2, "gain_db": 6, "enabled": true } ]
+  "filters": [ { "type": "PK", "fc": 1000, "q": 2, "gain_db": 6, "enabled": true,
+                 "channels": [0] } ],
+  "channel_gains_db": [0, -2]
 }
 ```
 `curve` mówi, które polecenie ustawiło krzywą jako ostatnie: `"bands"`
 (`set_bands`; domyślnie po starcie) albo `"filters"` (`set_filters`).
 `filters` to lista zainstalowana przez `set_filters`, łącznie z wyłączonymi
-filtrami, a `[]`, gdy krzywą są pasma. `gains_db` to w obu przypadkach
+filtrami, a `[]`, gdy krzywą są pasma. Filtr zawężony do części kanałów
+wymienia je w `channels`; filtr dla wszystkich kanałów nie ma klucza
+`channels`. `channel_gains_db` to wzmocnienia kanałów tej listy (`[]`, gdy
+ich nie ma, i gdy krzywą są pasma). `channels` najwyższego poziomu to liczba
+kanałów strumienia. `gains_db` to w obu przypadkach
 ostatnia krzywa z `set_bands`.
 `fir_length` to liczba współczynników aktualnie stosowanych przez `set_fir`
 (`0`, gdy FIR nie jest skonfigurowany, czyli wywołano `clear_fir` albo nigdy

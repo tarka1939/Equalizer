@@ -461,8 +461,8 @@ parametric mode. To put a parametric curve on this project's own engine, go
 through an EQ project: `eq-curvegen autoeq --ir ... --project eq.json
 --preset engine.json` writes the fitted chain as a version-2 filter preset,
 and `eq-curvegen send --preset engine.json` loads it with `set_filters`
-(`DSP::FilterBank`). Per-channel curves remain Equalizer APO-only. See
-`ARCHITECTURE.md` §6.
+(`DSP::FilterBank`). A per-channel correction gets there too: see the
+next section. See `ARCHITECTURE.md` §6.
 
 #### Optional: per-channel (left/right) correction
 

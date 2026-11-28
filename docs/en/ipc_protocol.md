@@ -51,7 +51,25 @@ the GUI's EQ tab, `eq-curvegen layers --preset` — reach the daemon.
   `|gain_db| ≤ 30`.
 - `enabled`: optional, default `true`. A disabled filter is kept (and
   reported by `get_state`) but not applied.
+- `channels`: optional, a non-empty array of 0-based channel indices
+  (0 = left, 1 = right, then Equalizer APO's order; each 0–31) the filter is
+  limited to, as Equalizer APO's `Channel:` scopes a filter. Without it the
+  filter applies to every channel.
 - An empty list is a flat curve. The order does not change the magnitude.
+
+An optional top-level `"channel_gains_db": [g0, g1, ...]` (at most 8 values,
+each within ±60 dB) is a gain per channel applied after the filters:
+Equalizer APO's `Preamp` under a `Channel:` line, which is what
+`eq-curvegen eqapo --match-channels --preset` writes. Channels past the list
+get 0 dB. The gains belong to the list: the next `set_filters` without them
+clears them, and so does `set_bands`.
+
+```json
+{ "cmd": "set_filters", "filters": [
+    { "type": "PK", "fc": 70,   "q": 5, "gain_db": -9, "channels": [0] },
+    { "type": "PK", "fc": 3000, "q": 2, "gain_db": 7,  "channels": [1] } ],
+  "channel_gains_db": [0, -2.0] }
+```
 
 The whole list is checked before anything changes: one bad filter rejects
 the command and the current curve stays. Errors name the filter by its
@@ -139,13 +157,18 @@ Query full current state.
   "channels": 2,
   "fir_length": 0,
   "curve": "filters",
-  "filters": [ { "type": "PK", "fc": 1000, "q": 2, "gain_db": 6, "enabled": true } ]
+  "filters": [ { "type": "PK", "fc": 1000, "q": 2, "gain_db": 6, "enabled": true,
+                 "channels": [0] } ],
+  "channel_gains_db": [0, -2]
 }
 ```
 `curve` says which command set the curve last: `"bands"` (`set_bands`; the
 default at start-up) or `"filters"` (`set_filters`). `filters` is the list
 `set_filters` installed, disabled filters included, and `[]` while the curve
-is bands. `gains_db` is the last `set_bands` curve either way.
+is bands. A filter limited to some channels lists them in `channels`; one for
+every channel has no `channels` key. `channel_gains_db` is the list's
+per-channel gains (`[]` for none, and while the curve is bands). The
+top-level `channels` is the stream's channel count. `gains_db` is the last `set_bands` curve either way.
 `fir_length` is the number of taps currently applied by `set_fir` (`0` if
 no FIR is configured, i.e. `clear_fir` was called or it was never set).
 `sample_rate` is the rate the DSP is currently *designed for*. On PipeWire it
