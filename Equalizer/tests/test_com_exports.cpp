@@ -31,7 +31,11 @@
  * project's tests).
  */
 #include "../Equalizer.h"
+#include "../ApoDsp.h"
+#include "../BandEqualizer.h"
+#include "../../DSP/Equalizer10Band.h"
 
+#include <array>
 #include <cmath>
 #include <cstdio>
 #include <vector>
@@ -404,6 +408,67 @@ void ApoProcess_AppliesTheCurveConfiguredByLockForProcess() {
     CHECK(bassPeak > 0.30f);
 }
 
+void ApoProcess_OutputIsBitExactWithTheTenBandEngineItReplaced() {
+    // Equalizer::m_eq became a DSP::FilterBank (was DSP::Equalizer10Band).
+    // Drive the real LockForProcess() -> APOProcess() path on a stereo
+    // chirp and compare with the old engine set to the same default curve:
+    // every sample must be identical, so the L4 results on real hardware
+    // (LIVE_TEST_PLAN.md) still describe this DLL.
+    const DWORD  sr       = 48000;
+    const WORD   channels = 2;
+    const UINT32 frames   = 4096;
+
+    FakeMediaType mediaType(channels, sr);
+    APO_CONNECTION_DESCRIPTOR inDesc{};
+    inDesc.Type             = APO_CONNECTION_BUFFER_TYPE_ALLOCATED;
+    inDesc.u32MaxFrameCount = frames;
+    inDesc.pFormat          = &mediaType;
+    APO_CONNECTION_DESCRIPTOR outDesc = inDesc;
+    APO_CONNECTION_DESCRIPTOR* inDescPtr  = &inDesc;
+    APO_CONNECTION_DESCRIPTOR* outDescPtr = &outDesc;
+
+    std::vector<float> in(frames * channels), out(frames * channels, 0.0f);
+    for (UINT32 i = 0; i < frames; ++i) {
+        const double t = static_cast<double>(i) / sr;
+        in[2 * i]     = 0.3f * static_cast<float>(std::sin(2.0 * 3.14159265358979 * (30.0 + 3000.0 * t) * t));
+        in[2 * i + 1] = 0.3f * static_cast<float>(std::sin(2.0 * 3.14159265358979 * 62.0 * t));
+    }
+
+    Equalizer eqObj;
+    CHECK(SUCCEEDED(eqObj.LockForProcess(1, &inDescPtr, 1, &outDescPtr)));
+    APO_CONNECTION_PROPERTY inConn{};
+    inConn.pBuffer            = reinterpret_cast<UINT_PTR>(in.data());
+    inConn.u32ValidFrameCount = frames;
+    inConn.u32BufferFlags     = BUFFER_VALID;
+    APO_CONNECTION_PROPERTY outConn{};
+    outConn.pBuffer        = reinterpret_cast<UINT_PTR>(out.data());
+    outConn.u32BufferFlags = BUFFER_VALID;
+    APO_CONNECTION_PROPERTY* inPtr  = &inConn;
+    APO_CONNECTION_PROPERTY* outPtr = &outConn;
+    eqObj.APOProcess(1, &inPtr, 1, &outPtr);
+    CHECK(outConn.u32ValidFrameCount == frames);
+
+    // The old engine: Equalizer10Band with BandEqualizer's default curve, Q 1.
+    BandEqualizer bands;
+    std::array<float, 10> centres{}, gains{};
+    for (size_t i = 0; i < 10; ++i) {
+        centres[i] = bands.GetBands()[i].centerHz;
+        gains[i]   = bands.GetBands()[i].gainDb;
+    }
+    DSP::Equalizer10Band ten;
+    ten.Prepare(static_cast<float>(sr), channels);
+    ten.SetBandsPeaking(centres, gains, 1.0f);
+    ten.Reset();
+    std::vector<float> ref(in.size());
+    ApoDsp::ProcessBlock(in.data(), ref.data(), frames, channels, 1.0f, ten);
+
+    size_t mismatches = 0;
+    for (size_t i = 0; i < ref.size(); ++i)
+        mismatches += (out[i] != ref[i]);
+    CHECK(mismatches == 0);
+    CHECK(out[2 * (frames - 1) + 1] != in[2 * (frames - 1) + 1]);   // and the curve is not flat
+}
+
 void ApoProcess_ZeroInputConnectionsIsNoOp() {
     Equalizer eqObj;
 
@@ -460,6 +525,7 @@ int main() {
     RUN_TEST(DllCanUnloadNow_TracksLocksAndLiveObjects);
     RUN_TEST(ApoProcess_WithoutLockForProcessLeavesOutputUntouched);
     RUN_TEST(ApoProcess_AppliesTheCurveConfiguredByLockForProcess);
+    RUN_TEST(ApoProcess_OutputIsBitExactWithTheTenBandEngineItReplaced);
     RUN_TEST(ApoProcess_ZeroInputConnectionsIsNoOp);
     RUN_TEST(ApoProcess_ZeroFrameCountSetsOutputFrameCountToZero);
 

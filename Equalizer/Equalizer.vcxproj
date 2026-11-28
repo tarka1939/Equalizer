@@ -189,6 +189,7 @@
   </ItemDefinitionGroup>
   <ItemGroup>
     <ClCompile Include="..\DSP\Biquad.cpp" />
+    <ClCompile Include="..\DSP\FilterBank.cpp" />
     <ClCompile Include="ApoDsp.cpp" />
     <ClCompile Include="BandEqualizer.cpp" />
     <ClCompile Include="ComExports.cpp" />
@@ -205,6 +206,7 @@
     <ClInclude Include="..\DSP\Biquad.h" />
     <ClInclude Include="..\DSP\Equalizer10Band.h" />
     <ClInclude Include="..\DSP\Equalizer10Band.inline.h" />
+    <ClInclude Include="..\DSP\FilterBank.h" />
     <ClInclude Include="ApoDsp.h" />
     <ClInclude Include="BandEqualizer.h" />
     <ClInclude Include="Diagnostics.h" />

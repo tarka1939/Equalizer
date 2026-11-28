@@ -1,5 +1,5 @@
 ﻿#pragma once
-#include "../DSP/Equalizer10Band.h"
+#include "../DSP/FilterBank.h"
 #include "Diagnostics.h"
 #include <audioenginebaseapo.h>
 #include <audiopolicy.h>
@@ -127,7 +127,11 @@ private:
     float m_gain = 1.0f;
     UINT32 m_channels = 0;
 
-    // The 10-band EQ this APO instance runs audio through.
+    // The EQ this APO instance runs audio through: a DSP::FilterBank (any
+    // list of up to 128 PK / LSC / HSC biquads, the daemon's engine too).
+    // LockForProcess() gives it the default 10-band curve -- designed exactly
+    // as Equalizer10Band did (DSP/tests/test_filter_bank.cpp pins that
+    // bit-exact), so what the APO outputs did not change with the switch.
     //
     // This used to be two *separate* function-local `static
     // DSP::Equalizer10Band s_eq` objects -- one in LockForProcess(), one in
@@ -144,9 +148,9 @@ private:
     // than active today -- GetRegistrationProperties() reports
     // u32MaxInstances = 1 -- but a member is the right shape regardless.
     //
-    // THREADING: LockForProcess() calls m_eq.Prepare(), which resizes each
-    // Biquad's per-channel state vector (Biquad::Prepare -> m_states.resize),
-    // i.e. it reallocates buffers that APOProcess() reads. Those two must
+    // THREADING: LockForProcess() calls m_eq.Prepare(), which reallocates the
+    // per-channel filter history (FilterBank::Prepare), i.e. buffers that
+    // APOProcess() reads. Those two must
     // never overlap. They don't, because the APO contract only permits
     // APOProcess() between LockForProcess() and UnlockForProcess() -- the
     // same contract that already lets m_channels/m_maxFrameCount/
@@ -156,7 +160,7 @@ private:
     // reconfiguration path here without fencing the RT callback off first;
     // see daemon/pipewire_backend.cpp's Begin/EndReconfigure for how the
     // daemon side does it.
-    DSP::Equalizer10Band m_eq;
+    DSP::FilterBank m_eq;
 
     // Frame capacity of the locked connections (the smaller of the input and
     // output descriptors' u32MaxFrameCount). APOProcess() clamps the caller's

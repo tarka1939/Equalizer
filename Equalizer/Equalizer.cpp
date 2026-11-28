@@ -2,7 +2,7 @@
 #include "ApoDsp.h"
 #include "BandEqualizer.h"
 #include "Diagnostics.h"
-#include "../DSP/Equalizer10Band.h"
+#include "../DSP/FilterBank.h"
 #include <initguid.h>
 #include <ksmedia.h>
 #include <mmreg.h>
@@ -386,7 +386,7 @@ HRESULT Equalizer::LockForProcessChecked(UINT32 u32NumInputConnections, APO_CONN
         gains[i] = b[i].gainDb;
     }
 
-    m_eq.SetBandsPeaking(centers, gains, 1.0f);
+    m_eq.SetPeakingBands(centers.data(), gains.data(), static_cast<uint32_t>(BandEqualizer::BandCount), 1.0f);
     m_eq.Reset();
 
     return S_OK;

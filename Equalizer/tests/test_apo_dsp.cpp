@@ -11,6 +11,7 @@
  */
 #include "../ApoDsp.h"
 #include "../../DSP/Equalizer10Band.h"
+#include "../../DSP/FilterBank.h"
 
 #include <array>
 #include <cmath>
@@ -160,6 +161,46 @@ void ProcessBlock_MultiChannelInterleavedFrameCount() {
         CHECK_NEAR(out[i], in[i], 1e-6f);
 }
 
+void ProcessBlock_FilterBankMatchesTheTenBandEqBitExactly() {
+    // The APO switched from Equalizer10Band to FilterBank (Equalizer::m_eq).
+    // On the same 10-band curve the whole block pipeline -- gain, EQ, clamp
+    // -- must give the same samples, so nothing the APO outputs changed.
+    const std::array<float, 10> centres{31, 62, 125, 250, 500, 1000, 2000, 4000, 8000, 16000};
+    const std::array<float, 10> gains{4, 3, 0, -2, 0, 0, 1, -3, 5, 2};
+    const uint32_t frames = 2048, channels = 2;
+    DSP::Equalizer10Band ten;
+    DSP::FilterBank bank;
+    ten.Prepare(48000.0f, channels);
+    bank.Prepare(48000.0f, channels);
+    ten.SetBandsPeaking(centres, gains, 1.0f);
+    CHECK(bank.SetPeakingBands(centres.data(), gains.data(), 10, 1.0f));
+
+    std::vector<float> in(frames * channels);
+    for (uint32_t i = 0; i < frames; ++i) {
+        const float t = static_cast<float>(i) / 48000.0f;
+        in[2 * i]     = 0.6f * std::sin(2.0f * 3.14159265f * (60.0f + 4000.0f * t) * t);
+        in[2 * i + 1] = 0.6f * std::sin(2.0f * 3.14159265f * 7000.0f * t);   // clamps at times
+    }
+    std::vector<float> a(in.size()), b(in.size());
+    for (uint32_t blk = 0; blk < frames; blk += 512) {   // a few blocks: state carries over
+        ApoDsp::ProcessBlock(in.data() + blk * channels, a.data() + blk * channels, 512, channels, 0.9f, ten);
+        ApoDsp::ProcessBlock(in.data() + blk * channels, b.data() + blk * channels, 512, channels, 0.9f, bank);
+    }
+    size_t mismatches = 0;
+    for (size_t i = 0; i < in.size(); ++i)
+        mismatches += (a[i] != b[i]);
+    CHECK(mismatches == 0);
+}
+
+void ProcessBlock_UnpreparedFilterBankIsPassthrough() {
+    DSP::FilterBank bank;   // never Prepare()'d
+    std::vector<float> in = { 0.1f, -0.2f, 0.3f, -0.4f };
+    std::vector<float> out(in.size());
+    CHECK(ApoDsp::ProcessBlock(in.data(), out.data(), 2, 2, 1.0f, bank) == 2);
+    for (size_t i = 0; i < in.size(); ++i)
+        CHECK(out[i] == in[i]);
+}
+
 }  // namespace
 
 int main() {
@@ -171,6 +212,8 @@ int main() {
     RUN_TEST(ProcessBlock_ClampsNegativeOverrange);
     RUN_TEST(ProcessBlock_InPlaceMatchesOutOfPlace);
     RUN_TEST(ProcessBlock_MultiChannelInterleavedFrameCount);
+    RUN_TEST(ProcessBlock_FilterBankMatchesTheTenBandEqBitExactly);
+    RUN_TEST(ProcessBlock_UnpreparedFilterBankIsPassthrough);
 
     std::printf("\n%d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;

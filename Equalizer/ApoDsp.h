@@ -8,13 +8,14 @@
  * and runs under the cross-platform CMake build (see Equalizer/tests/).
  */
 #include "../DSP/Equalizer10Band.h"
+#include "../DSP/FilterBank.h"
 #include <cstdint>
 
 namespace ApoDsp
 {
     // Runs one processing block:
     //   1. out[i] = in[i] * gain            (preamp)
-    //   2. eq.Process(out, out, frameCount, channels)   (in-place 10-band EQ)
+    //   2. eq.Process(out, out, frameCount, channels)   (in-place EQ)
     //   3. clamp out to [-1.0, 1.0]          (safety limiter for boosted EQ)
     //
     // `in` and `out` may point at the same buffer (in-place). Both must be
@@ -22,6 +23,12 @@ namespace ApoDsp
     // is left untouched and 0 is returned.
     //
     // RT-safe: no allocation, no locking, no blocking calls.
+    //
+    // The APO runs a DSP::FilterBank (any list of PK / LSC / HSC biquads,
+    // the same engine the daemon uses); the Equalizer10Band overload is the
+    // same pipeline for the fixed 10 bands.
+    uint32_t ProcessBlock(const float* in, float* out, uint32_t frameCount,
+                           uint32_t channels, float gain, DSP::FilterBank& eq) noexcept;
     uint32_t ProcessBlock(const float* in, float* out, uint32_t frameCount,
                            uint32_t channels, float gain, DSP::Equalizer10Band& eq) noexcept;
 }
