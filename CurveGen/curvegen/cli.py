@@ -25,6 +25,7 @@ Examples
   eq-curvegen visualize  --input room_before.wav --recorded-output room_after.wav --output report.png
   eq-curvegen plot       --input room.wav
   eq-curvegen send       --preset preset.json
+  eq-curvegen layers     --project eq.json --preset engine.json   (then: send --preset engine.json)
   eq-curvegen autoeq     --ir before_L.wav --mic-cal umik.txt --project eq.json --eqapo config.txt
   eq-curvegen layers     --project eq.json --bands 15 --eqapo config.txt --json plot.json
 """
@@ -426,9 +427,14 @@ def cmd_plot(args: argparse.Namespace) -> int:
 
 def cmd_send(args: argparse.Namespace) -> int:
     preset = export.read_preset(args.preset)
-    gains, preamp = export.preset_to_gains(preset)
+    if export.is_filter_preset(preset):
+        filters, preamp = export.preset_to_filters(preset)
+        curve_cmd = {"cmd": "set_filters", "filters": filters}
+    else:
+        gains, preamp = export.preset_to_gains(preset)
+        curve_cmd = {"cmd": "set_bands", "gains_db": gains}
 
-    sock_path = "/tmp/eq-daemon.sock"
+    sock_path = args.socket
     try:
         with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
             s.connect(sock_path)
@@ -439,11 +445,13 @@ def cmd_send(args: argparse.Namespace) -> int:
             resp = s.recv(256).decode().strip()
             print(f"[IPC] set_preamp -> {resp}")
 
-            # Set bands
-            msg = json.dumps({"cmd": "set_bands", "gains_db": gains}) + "\n"
+            # Set the curve: 10 bands or a filter list
+            msg = json.dumps(curve_cmd) + "\n"
             s.sendall(msg.encode())
-            resp = s.recv(256).decode().strip()
-            print(f"[IPC] set_bands  -> {resp}")
+            resp = s.recv(1024).decode().strip()
+            print(f"[IPC] {curve_cmd['cmd']} -> {resp}")
+            if '"ok":true' not in resp:
+                return 1
 
     except FileNotFoundError:
         print(f"[ERROR] Daemon socket not found at {sock_path}. Is eq-daemon running?")
@@ -467,6 +475,11 @@ def _project_outputs(args, project) -> None:
     if getattr(args, "json", None):
         layers.write_report(layers.plot_report(project), args.json)
         print(f"[curvegen] Plot report written: {args.json}")
+    if getattr(args, "preset", None):
+        export.write_filter_preset(args.preset, Path(args.project).stem,
+                                   layers.engine_filters(project),
+                                   layers.preamp_db(project),
+                                   description=f"EQ project {args.project}")
 
 
 def cmd_autoeq(args: argparse.Namespace) -> int:
@@ -502,7 +515,7 @@ def cmd_layers(args: argparse.Namespace) -> int:
         layers.set_graphic_bands(project, args.bands)
         layers.save_project(project, args.project)
         print(f"[curvegen] Graphic layer switched to {args.bands} bands: {args.project}")
-    if not (args.eqapo or args.json or args.bands):
+    if not (args.eqapo or args.json or args.bands or args.preset):
         print(layers.render_eqapo(project), end="")
     _project_outputs(args, project)
     return 0
@@ -644,7 +657,11 @@ def main(argv: "list[str] | None" = None) -> None:
 
     # send
     p_send = sub.add_parser("send", help="Send a preset JSON to the running daemon")
-    p_send.add_argument("--preset", required=True, help="Preset JSON file")
+    p_send.add_argument("--preset", required=True,
+                        help="Preset JSON file: version 1 (10 bands, sent with set_bands) or "
+                             "version 2 (a filter list, sent with set_filters)")
+    p_send.add_argument("--socket", default="/tmp/eq-daemon.sock",
+                        help="The daemon's IPC socket (default: /tmp/eq-daemon.sock)")
 
     # autoeq
     p_auto = sub.add_parser("autoeq", help="Best-fit auto-EQ from an IR -> EQ project (+ APO config)")
@@ -666,6 +683,9 @@ def main(argv: "list[str] | None" = None) -> None:
     p_auto.add_argument("--freq-range", type=float, nargs=2, default=list(parametric.DEFAULT_FREQ_RANGE))
     p_auto.add_argument("--eqapo", default=None, help="Also write the combined Equalizer APO config")
     p_auto.add_argument("--json", default=None, help="Also write the plot report (GUI)")
+    p_auto.add_argument("--preset", default=None,
+                        help="Also write the combined chain as a filter preset (version 2) "
+                             "for this project's own engine (eq-curvegen send)")
 
     # layers
     p_lay = sub.add_parser("layers", help="Render an EQ project to an APO config / plot report")
@@ -675,6 +695,9 @@ def main(argv: "list[str] | None" = None) -> None:
                             "and save the project")
     p_lay.add_argument("--eqapo", default=None, help="Write the combined Equalizer APO config")
     p_lay.add_argument("--json", default=None, help="Write the plot report (GUI)")
+    p_lay.add_argument("--preset", default=None,
+                       help="Write the combined chain as a filter preset (version 2) for "
+                            "this project's own engine (eq-curvegen send)")
 
     args = parser.parse_args(argv)
 

@@ -23,10 +23,12 @@ value.
 
 Where it can be applied
 -----------------------
-Equalizer APO only, for now: it takes any number of filters of these types.
-This project's own engine (DSP::Equalizer10Band, the JSON preset schema, the
-IPC ``set_bands`` command) is fixed at 10 peaking bands with one shared Q and
-cannot carry a project. Widening those three is the planned next step.
+* Equalizer APO: ``render_eqapo`` / ``write_eqapo`` -- any number of filters.
+* This project's own engine (the Linux daemon's DSP::FilterBank): up to
+  128 filters, through a version-2 JSON preset (``engine_filters`` +
+  ``export.write_filter_preset``; ``eq-curvegen layers --preset``) sent with
+  ``eq-curvegen send``, which uses the daemon's ``set_filters`` command.
+  The Windows APO in this repo still carries a compiled-in curve.
 
 Project file (JSON, ``"format": "curvegen-eq-project"``, ``"version": 1``)
 ------------------------------------------------------------------------
@@ -382,6 +384,35 @@ def render_eqapo(project: Dict, comment: str = "") -> str:
         lines.append(f"# {titles[name]}")
         lines.extend(_filter_line(f) for f in fl)
     return "\n".join(lines) + "\n"
+
+
+#: Longest list engine_filters may return: DSP::FilterBank::kMaxFilters.
+MAX_ENGINE_FILTERS = 128
+
+
+def engine_filters(project: Dict) -> List[Dict]:
+    """The combined chain as one flat filter list, for this project's engine.
+
+    The same filters, in the same order, as ``render_eqapo`` writes: disabled
+    layers are left out, a disabled filter inside an enabled auto/user layer
+    stays in the list with ``enabled: false``, and graphic bands at 0 dB are
+    not included. Raises if the list is longer than MAX_ENGINE_FILTERS.
+    """
+    validate(project)
+    out: List[Dict] = []
+    for name in LAYERS:
+        layer = project[name]
+        if not layer.get("enabled", True):
+            continue
+        fl = graphic_filters(project) if name == "graphic" else layer["filters"]
+        out.extend({"type": f["type"], "fc": float(f["fc"]), "q": float(f["q"]),
+                    "gain_db": float(f["gain_db"]), "enabled": bool(f.get("enabled", True))}
+                   for f in fl)
+    if len(out) > MAX_ENGINE_FILTERS:
+        raise ValueError(f"the project has {len(out)} filters; the engine takes at most "
+                         f"{MAX_ENGINE_FILTERS} (fewer auto-EQ filters or a smaller graphic "
+                         f"band set will fit)")
+    return out
 
 
 def write_eqapo(project: Dict, path: str, comment: str = "") -> None:

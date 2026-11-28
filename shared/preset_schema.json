@@ -2,15 +2,12 @@
   "$schema": "http://json-schema.org/draft-07/schema#",
   "$id": "https://github.com/ktarka/equalizer/preset_schema.json",
   "title": "EQ Preset",
-  "description": "Equalizer preset file format shared between the daemon, GUI, and CurveGen.",
-  "type": "object",
-  "required": ["version", "name", "preamp_db", "bands"],
-  "properties": {
-    "version": {
-      "type": "integer",
-      "const": 1,
-      "description": "Schema version."
-    },
+  "description": "Equalizer preset file format shared between the daemon, GUI, and CurveGen. Version 1 carries exactly 10 graphic bands (the daemon's set_bands); version 2 carries a list of up to 128 PK / LSC / HSC filters, each with its own Fc, Q and gain (the daemon's set_filters; DSP::FilterBank).",
+  "oneOf": [
+    { "$ref": "#/definitions/bandsPreset" },
+    { "$ref": "#/definitions/filtersPreset" }
+  ],
+  "definitions": {
     "name": {
       "type": "string",
       "description": "Human-readable preset name."
@@ -23,37 +20,104 @@
       "type": "number",
       "minimum": -30,
       "maximum": 30,
-      "description": "Global preamp gain applied before all band filters (dB)."
+      "description": "Global preamp gain applied before all filters (dB)."
     },
-    "bands": {
-      "type": "array",
-      "minItems": 10,
-      "maxItems": 10,
-      "description": "Exactly 10 EQ bands in ascending centre-frequency order.",
-      "items": {
-        "type": "object",
-        "required": ["hz", "gain_db"],
-        "properties": {
-          "hz": {
-            "type": "number",
-            "exclusiveMinimum": 0,
-            "description": "Band centre frequency in Hz."
-          },
-          "gain_db": {
-            "type": "number",
-            "minimum": -30,
-            "maximum": 30,
-            "description": "Band gain in dB."
-          },
-          "q": {
-            "type": "number",
-            "exclusiveMinimum": 0,
-            "description": "Optional Q factor override for this band (default: 1.0)."
-          }
+    "bandsPreset": {
+      "type": "object",
+      "required": ["version", "name", "preamp_db", "bands"],
+      "properties": {
+        "version": {
+          "type": "integer",
+          "const": 1,
+          "description": "Schema version 1: 10 graphic bands."
         },
-        "additionalProperties": false
-      }
+        "name": { "$ref": "#/definitions/name" },
+        "description": { "$ref": "#/definitions/description" },
+        "preamp_db": { "$ref": "#/definitions/preamp_db" },
+        "bands": {
+          "type": "array",
+          "minItems": 10,
+          "maxItems": 10,
+          "description": "Exactly 10 EQ bands in ascending centre-frequency order.",
+          "items": {
+            "type": "object",
+            "required": ["hz", "gain_db"],
+            "properties": {
+              "hz": {
+                "type": "number",
+                "exclusiveMinimum": 0,
+                "description": "Band centre frequency in Hz."
+              },
+              "gain_db": {
+                "type": "number",
+                "minimum": -30,
+                "maximum": 30,
+                "description": "Band gain in dB."
+              },
+              "q": {
+                "type": "number",
+                "exclusiveMinimum": 0,
+                "description": "Optional Q factor override for this band (default: 1.0)."
+              }
+            },
+            "additionalProperties": false
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "filtersPreset": {
+      "type": "object",
+      "required": ["version", "name", "preamp_db", "filters"],
+      "properties": {
+        "version": {
+          "type": "integer",
+          "const": 2,
+          "description": "Schema version 2: a filter list."
+        },
+        "name": { "$ref": "#/definitions/name" },
+        "description": { "$ref": "#/definitions/description" },
+        "preamp_db": { "$ref": "#/definitions/preamp_db" },
+        "filters": {
+          "type": "array",
+          "maxItems": 128,
+          "description": "Filters, applied in order (the order does not change the magnitude). An empty list is a flat curve.",
+          "items": {
+            "type": "object",
+            "required": ["type", "fc", "q", "gain_db"],
+            "properties": {
+              "type": {
+                "enum": ["PK", "LSC", "HSC"],
+                "description": "PK = peaking, LSC / HSC = low / high shelf (RBJ cookbook, with Q)."
+              },
+              "fc": {
+                "type": "number",
+                "exclusiveMinimum": 0,
+                "description": "Centre (PK) or corner (LSC/HSC) frequency in Hz; must be below the playback rate's Nyquist."
+              },
+              "q": {
+                "type": "number",
+                "exclusiveMinimum": 0,
+                "maximum": 100,
+                "description": "Quality factor."
+              },
+              "gain_db": {
+                "type": "number",
+                "minimum": -30,
+                "maximum": 30,
+                "description": "Gain in dB."
+              },
+              "enabled": {
+                "type": "boolean",
+                "default": true,
+                "description": "A disabled filter is kept in the file but not applied."
+              }
+            },
+            "additionalProperties": false
+          }
+        }
+      },
+      "additionalProperties": false
     }
-  },
-  "additionalProperties": false
+  }
 }
