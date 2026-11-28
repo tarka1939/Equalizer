@@ -39,11 +39,12 @@ Equalizer/
 │       ├── measurement.py  # WAV loading, PSD, smoothing
 │       ├── excitation.py   # MLS + two-channel pink/white noise (H1) -> IR; method comparison
 │       ├── flatten.py      # Graphic solver: gains on a fixed 10-band grid
+│       ├── layers.py       # EQ project: auto-EQ + ISO graphic (10/15/31) + user PK/LSC/HSC -> one APO config
 │       ├── parametric.py   # Parametric solver: chooses Fc, Q and gain per filter
 │       ├── channels.py     # Channel layouts + per-channel curve containers
 │       ├── response.py     # Biquad cascade response model (mirrors DSP/Biquad.cpp)
 │       ├── export.py       # JSON preset write/read
-│       └── cli.py          # measure / eqapo / visualize / plot / send
+│       └── cli.py          # measure / eqapo / autoeq / layers / visualize / plot / send
 │   └── tools/              # Sweep capture + Farina deconvolution (needs sounddevice);
 │                            # (MLS / noise H1 deconvolution: curvegen/excitation.py);
 │                            # loopback.py: digital check of the live audio engine (needs soundcard)
@@ -215,9 +216,20 @@ This repo should be kept clean and current:
   `shared/preset_schema.json` pins `bands` to exactly 10 entries,
   `DSP::Equalizer10Band` is `BandCount = 10` with a *single shared* Q, and the
   IPC `set_bands` command carries gains only. So don't wire parametric output
-  into `measure`, the JSON preset, the GUI or the daemon without widening those
-  three first. Graphic mode remains the default everywhere. See issue #4 and
+  into `measure`, the JSON preset or the daemon without widening those
+  three first. Since 2026-11-28 parametric (best-fit auto-EQ) is `eqapo`'s
+  default, at the user's request; `measure` (the JSON preset) is always
+  graphic, and so is anything sent to the daemon. The GUI's EQ layers
+  (`curvegen/layers.py`: auto-EQ + ISO graphic + user PK/LSC/HSC) go to
+  Equalizer APO only, for the same reason. See issue #4 and
   `ARCHITECTURE.md` §6.
+- **Any Equalizer APO config CurveGen writes must parse with
+  `tools/loopback.parse_eqapo`.** It is the model the L2 loopback check and
+  the GUI's predict/compare judge against, and it raises on any line it does
+  not understand rather than guessing. It knows Preamp, `Channel:`, and
+  `PK`/`LSC`/`HSC` with Fc, Gain and Q, `ON` or `OFF`; shelves come back as
+  `EqFilter` 3-tuples whose `.type` `expected_db` honours. Add a filter type to
+  `layers.py` and the parser together, or L2 can no longer check that config.
 - **Never write an Equalizer APO `Fc` with exactly three decimals.** It takes
   a point followed by three digits as a thousands separator (a Room EQ Wizard
   workaround in `BiQuadFilterFactory::getFreq`; its own `demo.txt` spells

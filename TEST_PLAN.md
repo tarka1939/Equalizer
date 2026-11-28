@@ -268,7 +268,7 @@ print("wrote synthetic_ir.wav")
 ### 2.2 Run the pipeline against it
 
 ```cmd
-.venv\Scripts\eq-curvegen.exe eqapo --input synthetic_ir.wav --ir --output synthetic_config.txt
+.venv\Scripts\eq-curvegen.exe eqapo --input synthetic_ir.wav --ir --mode graphic --output synthetic_config.txt
 ```
 
 **Expected — these are measured values, tolerance ±0.3 dB:**
@@ -416,8 +416,12 @@ windowing.
 ### 3.2 Generate the correction curve
 
 ```cmd
-.venv\Scripts\eq-curvegen.exe eqapo --input room_before.wav --ir --harman --output room_curve.txt
+.venv\Scripts\eq-curvegen.exe eqapo --input room_before.wav --ir --harman --mode graphic --output room_curve.txt
 ```
+
+(`--mode graphic` because this procedure, and every run recorded against it,
+uses the fixed 10-band grid. Since 2026-11-28 `eqapo`'s default is
+`parametric`, the best-fit auto-EQ described below.)
 
 **Expected:** a per-band table plus `room_curve.txt`. Sanity-check it before
 listening:
@@ -434,11 +438,11 @@ Add `--max-gain 6` for a gentler first attempt, and `--q <value>` if you intend
 to change Q — it feeds both the solved gains and the headroom calculation, so
 they stay consistent.
 
-#### Optional: parametric mode
+#### Parametric mode (best-fit auto-EQ, `eqapo`'s default)
 
 The command above fits ten filters to the fixed ISO band centres at one shared
-Q. `--mode parametric` lets the solver choose each filter's centre frequency
-and Q instead:
+Q. `--mode parametric` -- the default when `--mode` is left out -- lets the
+solver choose each filter's centre frequency and Q instead:
 
 ```cmd
 .venv\Scripts\eq-curvegen.exe eqapo --input room_before.wav --ir --mode parametric --output room_curve.txt

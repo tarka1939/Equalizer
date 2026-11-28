@@ -279,59 +279,37 @@ def transfer_db(rec, played, sr, freqs):
 
 _PREAMP = re.compile(r"^\s*Preamp:\s*([-+\d.]+)\s*dB", re.I)
 _FILTER = re.compile(r"^\s*Filter(?:\s+\d+)?:\s*(ON|OFF)\s+(PK|LSC|HSC)\s+Fc\s+([\d.]+)\s*Hz\s+"
-                     r"Gain\s+([-+\d.]+)\s*dB\s+Q\s+([\d.]+)\s*$", re.I)
+                     r"Gain\s+([-+\d.]+)\s*dB\s+Q\s+([\d.]+)", re.I)
+
+
+class EqFilter(tuple):
+    """(fc, gain, q), as before, plus `.type`: "PK", "LSC" or "HSC".
+
+    A 3-tuple so every caller that unpacks `fc, gain, q` keeps working; only
+    code that models the response needs `.type` (expected_db does). Shelves
+    come from the user layer of an EQ project (curvegen/layers.py).
+    """
+
+    def __new__(cls, fc, gain, q, ftype="PK"):
+        self = super().__new__(cls, (fc, gain, q))
+        self.type = ftype
+        return self
 _CHANNEL = re.compile(r"^\s*Channel:\s*(.+?)\s*$", re.I)
 _CH_INDEX = {"L": 0, "R": 1}
 
 
-def shelf_coeffs(kind, fc, gain_db, q, sr):
-    """(b, a) of the RBJ cookbook low/high shelf with Q (Equalizer APO's LSC/HSC).
-
-    fc is the shelf's midpoint (half the gain), as in the cookbook; the same
-    form curvegen.layers writes.
-    """
-    A = 10.0 ** (gain_db / 40.0)
-    w0 = 2.0 * np.pi * fc / sr
-    cw, sw = np.cos(w0), np.sin(w0)
-    s = 2.0 * np.sqrt(A) * sw / (2.0 * q)
-    if kind == "LSC":
-        b = [A * ((A + 1) - (A - 1) * cw + s), 2 * A * ((A - 1) - (A + 1) * cw),
-             A * ((A + 1) - (A - 1) * cw - s)]
-        a = [(A + 1) + (A - 1) * cw + s, -2 * ((A - 1) + (A + 1) * cw), (A + 1) + (A - 1) * cw - s]
-    else:
-        b = [A * ((A + 1) + (A - 1) * cw + s), -2 * A * ((A - 1) + (A + 1) * cw),
-             A * ((A + 1) + (A - 1) * cw - s)]
-        a = [(A + 1) - (A - 1) * cw + s, 2 * ((A - 1) - (A + 1) * cw), (A + 1) - (A - 1) * cw - s]
-    return [v / a[0] for v in b], [v / a[0] for v in a]
-
-
-def shelf_db(kind, fc, gain_db, q, freqs, sr):
-    """Magnitude (dB) of shelf_coeffs' filter at `freqs`."""
-    b, a = shelf_coeffs(kind, fc, gain_db, q, sr)
-    z = np.exp(-1j * 2 * np.pi * np.asarray(freqs, dtype=float) / sr)
-    h = (b[0] + b[1] * z + b[2] * z * z) / (a[0] + a[1] * z + a[2] * z * z)
-    return 20 * np.log10(np.maximum(np.abs(h), 1e-12))
-
-
-def shelves_db(chan, freqs, sr):
-    total = np.zeros(len(freqs))
-    for kind, fc, gain, q in chan.get("shelves", []):
-        total += shelf_db(kind, fc, gain, q, freqs, sr)
-    return total
-
-
 def parse_eqapo(path, n_channels=2):
-    """Per-channel {"preamp", "filters": [(fc, gain, q)], "shelves": [(kind, fc, gain, q)]}.
+    """Per-channel (preamp_db, [(fc, gain, q), ...]) from a config file.
 
-    Covers what CurveGen emits: Preamp, PK / LSC / HSC filters (the EQ-layer
-    project adds shelves and writes switched-off filters as "Filter: OFF",
-    which apply nothing) and Channel scoping. Both Preamp and Filter are
-    scoped by the current Channel selection, exactly as Equalizer APO scopes
-    them -- the property test_eqapo_multichannel.py pins textually and this
-    tool checks in the live engine. Any other command is reported, not
-    silently ignored, since it would make the expectation wrong.
+    Covers what CurveGen emits: Preamp, PK / LSC / HSC filters (each with
+    Fc, Gain and Q), ON and OFF, and Channel scoping. OFF filters are skipped,
+    as Equalizer APO skips them. Both
+    Preamp and Filter are scoped by the current Channel selection, exactly as
+    Equalizer APO scopes them -- the property test_eqapo_multichannel.py pins
+    textually and this tool checks in the live engine. Any other command is
+    reported, not silently ignored, since it would make the expectation wrong.
     """
-    chans = [{"preamp": 0.0, "filters": [], "shelves": []} for _ in range(n_channels)]
+    chans = [{"preamp": 0.0, "filters": []} for _ in range(n_channels)]
     selected = list(range(n_channels))
     with open(path, encoding="utf-8") as f:
         for raw in f:
@@ -349,29 +327,33 @@ def parse_eqapo(path, n_channels=2):
                 for c in selected:
                     chans[c]["preamp"] += float(m.group(1))
             elif m := _FILTER.match(line):
-                state, kind, fc_text = m.group(1).upper(), m.group(2).upper(), m.group(3)
-                if re.fullmatch(r"\d+\.\d{3}", fc_text):
-                    raise SystemExit(f"{path}: Equalizer APO takes the point in Fc {fc_text} Hz as a "
-                                     f"thousands separator: it reads {float(fc_text) * 1000:.0f} Hz")
-                if state == "OFF":
+                state, ftype, fc, gain, q = m.groups()
+                if re.fullmatch(r"\d+\.\d{3}", fc):
+                    raise SystemExit(f"{path}: Equalizer APO takes the point in Fc {fc} Hz as a "
+                                     f"thousands separator: it reads {float(fc) * 1000:.0f} Hz")
+                if state.upper() == "OFF":
                     continue
-                fc, gain, q = (float(v) for v in m.groups()[2:])
                 for c in selected:
-                    if kind == "PK":
-                        chans[c]["filters"].append((fc, gain, q))
-                    else:
-                        chans[c]["shelves"].append((kind, fc, gain, q))
+                    chans[c]["filters"].append(EqFilter(float(fc), float(gain), float(q),
+                                                        ftype.upper()))
             else:
                 raise SystemExit(f"{path}: unsupported line for --expect: {raw.strip()!r}")
     return chans
 
 
 def expected_db(chan, freqs, sr):
-    shelves = shelves_db(chan, freqs, sr)
     if not chan["filters"]:
-        return chan["preamp"] + shelves
+        return np.full_like(freqs, chan["preamp"])
+    if any(getattr(f, "type", "PK") != "PK" for f in chan["filters"]):
+        from curvegen.layers import filter_response_db
+        total = np.zeros_like(np.asarray(freqs, dtype=float))
+        for f in chan["filters"]:
+            fc, gain, q = f
+            total += filter_response_db(freqs, {"type": getattr(f, "type", "PK"), "fc": fc,
+                                                "q": q, "gain_db": gain}, sr)
+        return chan["preamp"] + total
     fc, gain, q = zip(*chan["filters"])
-    return chan["preamp"] + shelves + evaluate_eq_response_db(freqs, fc, gain, list(q), sample_rate=sr)
+    return chan["preamp"] + evaluate_eq_response_db(freqs, fc, gain, list(q), sample_rate=sr)
 
 
 # --------------------------------------------------------------------------
