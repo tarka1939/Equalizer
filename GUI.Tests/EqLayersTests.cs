@@ -1,3 +1,5 @@
+using System.Reactive.Linq;
+using System.Globalization;
 using System.Text.Json.Nodes;
 using EqualizerGUI.Models;
 using EqualizerGUI.Services;
@@ -75,9 +77,23 @@ public class EqLayersTests : IDisposable
             p.Root["graphic"]!["gains_db"] = new JsonArray(Enumerable.Range(0, n).Select(i => (JsonNode?)(i == 0 ? 2.5 : 0.0)).ToArray());
             p.Save(project);
         }
+        if (FakeRunner.Arg(r, "--curve") is { } curveFile)
+        {
+            var p = EqProject.Load(project);
+            p.SetCurvePoints(File.ReadLines(curveFile).Select(l => l.Split(' '))
+                                 .Select(a => new CurvePoint(double.Parse(a[0], CultureInfo.InvariantCulture),
+                                                             double.Parse(a[1], CultureInfo.InvariantCulture))),
+                             Path.GetFileNameWithoutExtension(curveFile));
+            p.Save(project);
+        }
         File.WriteAllText(FakeRunner.Arg(r, "--eqapo")!, FakeConfig);
         if (FakeRunner.Arg(r, "--preset") is { } preset)
-            File.WriteAllText(preset, FakePreset);
+        {
+            // With a curve, the preset carries it as a FIR at the project's rate, as layers.py does.
+            var p = EqProject.Load(project);
+            File.WriteAllText(preset, p.CurvePoints.Count == 0 || !p.IsLayerEnabled("curve") ? FakePreset
+                : FakePreset.TrimEnd().TrimEnd('}') + $", \"fir\": {{\"sample_rate\": {p.SampleRate}, \"taps\": [1.0, 0.25, -0.125]}}}}");
+        }
         return FakeRunner.WriteReport(r, "info", new { preamp_db = -3.0 });
     }
 
@@ -321,7 +337,7 @@ public class EqLayersTests : IDisposable
 
         _dialogs.Answer = true;
         await vm.Eq.ApplyToDaemonAsync();
-        Assert.Equal(new[] { "set_preamp", "set_filters", "get_state" }, daemon.Sent);
+        Assert.Equal(new[] { "set_preamp", "set_filters", "clear_fir", "get_state" }, daemon.Sent);
         Assert.Equal(-3.0, daemon.Preamp);
         Assert.Equal(new[]
         {
@@ -369,6 +385,96 @@ public class EqLayersTests : IDisposable
         Assert.Contains("refused the filter list", vm.Eq.Status);
     }
 
+    // ── Layer 4: curve ──────────────────────────────────────────────────────
+
+    [Fact]
+    public void Project_CurvePoints_AreClampedSortedAndDeduplicated()
+    {
+        var p = EqProject.New();
+        Assert.Empty(p.CurvePoints);
+        p.SetCurvePoints(new[]
+        {
+            new CurvePoint(1000, 50), new CurvePoint(100, -3.333), new CurvePoint(100.001, 1),
+            new CurvePoint(double.NaN, 2), new CurvePoint(-5, 0),
+        }, "house");
+        Assert.Equal(new[] { new CurvePoint(1, 0), new CurvePoint(100, -3.33), new CurvePoint(1000, 30) }, p.CurvePoints);
+        Assert.Equal("house", p.CurveName);
+        // An older project without the layer gets an empty one.
+        var old = EqProject.New();
+        old.Root.Remove("curve");
+        var back = EqProject.Parse(old.Root.ToJsonString());
+        Assert.Empty(back.CurvePoints);
+        Assert.True(back.IsLayerEnabled("curve"));
+    }
+
+    [Fact]
+    public async Task CurveLayer_EditsAreSaved_AndImportGoesThroughLayers()
+    {
+        var vm = Vm();
+        await vm.Eq.NewProjectAsync();
+        Assert.Contains("No curve", vm.Eq.CurveStatus);
+        vm.Eq.AddCurvePointCommand.Execute().Subscribe();
+        vm.Eq.AddCurvePointCommand.Execute().Subscribe();
+        Assert.Equal(new[] { 1000.0, 2000.0 }, vm.Eq.CurvePoints.Select(r => r.Hz));
+        vm.Eq.CurvePoints[0].Hz = 60;
+        vm.Eq.CurvePoints[0].Db = 5;
+        var saved = EqProject.Load(vm.Eq.ProjectPath);
+        Assert.Equal(new[] { new CurvePoint(60, 5), new CurvePoint(2000, 0) }, saved.CurvePoints);
+        Assert.Contains("2 point(s)", vm.Eq.CurveStatus);
+
+        vm.Eq.RemoveCurvePointCommand.Execute(vm.Eq.CurvePoints[1]).Subscribe();
+        Assert.Single(EqProject.Load(vm.Eq.ProjectPath).CurvePoints);
+
+        // Import: CurveGen reads the file (layers --curve), the GUI reloads.
+        var file = Path.Combine(_t.Path, "room curve.txt");
+        File.WriteAllLines(file, Enumerable.Range(0, 100).Select(i => $"{20 * Math.Pow(1.07, i):0.###} {i % 7 - 3}"));
+        _dialogs.PickedFile = file;
+        _runner.Calls.Clear();
+        await vm.Eq.ImportCurveCommand.Execute();
+        Assert.Equal(file, FakeRunner.Arg(Assert.Single(_runner.Calls), "--curve"));
+        Assert.Equal(100, EqProject.Load(vm.Eq.ProjectPath).CurvePoints.Count);
+        Assert.False(vm.Eq.CurveEditable);               // too many rows to edit here
+        Assert.Empty(vm.Eq.CurvePoints);
+        Assert.Contains("100 point(s) (room curve)", vm.Eq.CurveStatus);
+        vm.Eq.AddCurvePointCommand.Execute().Subscribe();   // ignored: not editable
+        Assert.Equal(100, EqProject.Load(vm.Eq.ProjectPath).CurvePoints.Count);
+
+        vm.Eq.ClearCurveCommand.Execute().Subscribe();
+        Assert.Empty(EqProject.Load(vm.Eq.ProjectPath).CurvePoints);
+        Assert.True(vm.Eq.CurveEditable);
+    }
+
+    [Fact]
+    public async Task ApplyToDaemon_SendsTheCurveAsAFir_OnlyAtTheDaemonsRate()
+    {
+        var (vm, daemon) = VmWithDaemon();
+        await vm.Eq.NewProjectAsync();
+        vm.Eq.AddCurvePointCommand.Execute().Subscribe();
+        vm.Eq.CurvePoints[0].Db = 3;
+        _dialogs.Answer = true;
+
+        daemon.SampleRate = 44100;
+        await vm.Eq.ApplyToDaemonAsync();
+        Assert.Contains("curve as a 3-tap FIR at 48000 Hz", _dialogs.Asked.Last().Message);
+        Assert.Equal(new[] { "get_state" }, daemon.Sent);    // wrong rate: nothing changed
+        Assert.Contains("runs at 44100 Hz", vm.Eq.Status);
+        Assert.Null(daemon.Preamp);
+
+        daemon.Sent.Clear();
+        daemon.SampleRate = 48000;
+        await vm.Eq.ApplyToDaemonAsync();
+        Assert.Equal(new[] { "get_state", "set_preamp", "set_filters", "set_fir", "get_state" }, daemon.Sent);
+        Assert.Equal(new[] { 1.0, 0.25, -0.125 }, daemon.Fir);
+        Assert.Contains("eq-daemon now runs", vm.Eq.Status);
+
+        // Curve switched off: the next apply clears the FIR.
+        daemon.Sent.Clear();
+        vm.Eq.CurveEnabled = false;
+        await vm.Eq.ApplyToDaemonAsync();
+        Assert.Equal(new[] { "set_preamp", "set_filters", "clear_fir", "get_state" }, daemon.Sent);
+        Assert.Null(daemon.Fir);
+    }
+
     [Fact]
     public void EnginePreset_ReadsVersion2_AndRejectsEverythingElse()
     {
@@ -380,6 +486,11 @@ public class EqLayersTests : IDisposable
         Assert.Throws<InvalidDataException>(() => EnginePreset.Parse("{\"version\": 2, \"preamp_db\": 0, \"filters\": [{\"type\": \"BP\", \"fc\": 1, \"q\": 1, \"gain_db\": 0}]}"));
         Assert.Throws<InvalidDataException>(() => EnginePreset.Parse("{\"version\": 2, \"filters\": []}"));
         Assert.Throws<InvalidDataException>(() => EnginePreset.Parse("not json"));
+        Assert.Null(p.Fir);
+        var withFir = EnginePreset.Parse("{\"version\": 2, \"preamp_db\": 0, \"filters\": [], \"fir\": {\"sample_rate\": 44100, \"taps\": [0.5, 0.5]}}");
+        Assert.Equal(44100, withFir.Fir!.SampleRate);
+        Assert.Equal(new[] { 0.5, 0.5 }, withFir.Fir.Taps);
+        Assert.Throws<InvalidDataException>(() => EnginePreset.Parse("{\"version\": 2, \"preamp_db\": 0, \"filters\": [], \"fir\": {\"sample_rate\": 44100, \"taps\": []}}"));
     }
 
     /// <summary>
@@ -407,10 +518,14 @@ public class EqLayersTests : IDisposable
         vm.Eq.UserFilters[0].Fc = 80;
         vm.Eq.UserFilters[0].GainDb = 3;
         vm.Eq.AutoFilters.ToList().ForEach(r => r.Enabled = false);
+        vm.Eq.AddCurvePointCommand.Execute().Subscribe();    // 1 kHz
+        vm.Eq.AddCurvePointCommand.Execute().Subscribe();    // 2 kHz
+        vm.Eq.CurvePoints[1].Db = -2.5;
         await vm.Eq.RenderAsync();
         Assert.NotNull(vm.Eq.RenderedConfig);
         Assert.True(vm.Eq.ConfigText.Contains("Filter: ON LSC Fc 80 Hz Gain 3.00 dB Q 1.00"), vm.Eq.ConfigText + vm.Eq.Status);
         Assert.Contains("Filter: ON PK Fc 100 Hz Gain 4.00 dB Q 4.32", vm.Eq.ConfigText);
+        Assert.Contains("GraphicEQ: 1000 0.00; 2000 -2.50", vm.Eq.ConfigText);
         Assert.Contains(vm.Eq.Plots, p => p.Title == "EQ layers");
 
         var daemon = new FakeDaemon();                       // the real preset, a fake daemon
@@ -421,6 +536,7 @@ public class EqLayersTests : IDisposable
         Assert.Contains(new EqFilter("LSC", 80, 1.0, 3.0), daemon.Filters!);
         Assert.Contains(daemon.Filters!, f => f.Type == "PK" && f.Fc == 100 && f.GainDb == 4.0);
         Assert.Equal(vm.Eq.AutoFilters.Count, daemon.Filters!.Count(f => !f.Enabled));   // switched-off auto filters ride along, off
+        Assert.Equal(EnginePreset.MaxFirTaps, daemon.Fir!.Count);                        // the curve, as a FIR at 48 kHz
 
         await vm.Eq.SwitchBandsAsync(10);
         Assert.Equal(10, vm.Eq.Bands.Count);

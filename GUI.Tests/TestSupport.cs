@@ -66,6 +66,8 @@ public sealed class FakeDaemon : IDaemonClient
     public bool IsSupported { get; set; } = true;
     public bool Connects { get; set; } = true;
     public bool AcceptsFilters { get; set; } = true;
+    public double SampleRate { get; set; } = 48000;
+    public List<double>? Fir { get; private set; }
     public bool Connected { get; private set; }
     public bool Disposed { get; private set; }
     public List<string> Sent { get; } = new();
@@ -86,11 +88,26 @@ public sealed class FakeDaemon : IDaemonClient
         Filters = filters.ToList();
         return Task.FromResult(true);
     }
+    public Task<bool> SetFirAsync(IReadOnlyList<double> taps, CancellationToken ct = default)
+    {
+        Sent.Add("set_fir");
+        if (!Connected) return Task.FromResult(false);
+        Fir = taps.ToList();
+        return Task.FromResult(true);
+    }
+    public Task<bool> ClearFirAsync(CancellationToken ct = default)
+    {
+        Sent.Add("clear_fir");
+        if (!Connected) return Task.FromResult(false);
+        Fir = null;
+        return Task.FromResult(true);
+    }
     public Task<DaemonState?> GetStateAsync(CancellationToken ct = default)
     {
         Sent.Add("get_state");
         return Task.FromResult<DaemonState?>(new DaemonState
         {
+            SampleRate = SampleRate, FirLength = Fir?.Count ?? 0,
             PreampDb = Preamp ?? 0, Curve = Filters is null ? "bands" : "filters",
             Filters = (Filters ?? new()).Select(f => new DaemonFilter { Type = f.Type, Fc = f.Fc, Q = f.Q, GainDb = f.GainDb, Enabled = f.Enabled }).ToArray(),
         });
@@ -108,6 +125,8 @@ public sealed class FakeDialogs : IDialogService
         Asked.Add((title, message, loud));
         return Task.FromResult(Answer);
     }
-    public Task<string?> PickFileAsync(string title, params string[] patterns) => Task.FromResult<string?>(null);
+    /// <summary>What the next file picker returns (null: the operator cancelled).</summary>
+    public string? PickedFile { get; set; }
+    public Task<string?> PickFileAsync(string title, params string[] patterns) => Task.FromResult(PickedFile);
     public Task<string?> PickFolderAsync(string title) => Task.FromResult<string?>(null);
 }

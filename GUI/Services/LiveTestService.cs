@@ -273,7 +273,7 @@ public sealed class LiveTestService
     /// </summary>
     public async Task<RunEntry> RenderLayersAsync(string project, string dir, int? bands,
                                                   Action<string>? onLine, CancellationToken ct,
-                                                  bool enginePreset = false)
+                                                  bool enginePreset = false, string? curveFile = null)
     {
         var p = _paths();
         Directory.CreateDirectory(dir);
@@ -284,6 +284,7 @@ public sealed class LiveTestService
         var args = new List<string> { "-m", "curvegen.cli", "layers", "--project", project, "--eqapo", config };
         if (bands is { } n) args.AddRange(new[] { "--bands", n.ToString(CultureInfo.InvariantCulture) });
         if (enginePreset) args.AddRange(new[] { "--preset", preset });
+        if (!string.IsNullOrWhiteSpace(curveFile)) args.AddRange(new[] { "--curve", curveFile });
         var run = await RunInDirAsync(dir, "layers", "EQ layers", p.Python, args, p.CurveGenDir, onLine, ct);
         run = WithLayerFiles(run, project);
         if (enginePreset && !run.Report.IsError)

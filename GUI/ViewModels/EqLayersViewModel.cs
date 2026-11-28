@@ -109,12 +109,32 @@ public sealed class UserFilterRow : ReactiveObject
     }
 }
 
+/// <summary>One point of the curve layer: a frequency and a gain.</summary>
+public sealed class CurvePointRow : ReactiveObject
+{
+    private readonly Action _changed;
+    private double _hz, _db;
+
+    public CurvePointRow(CurvePoint p, Action changed)
+    {
+        _hz = p.Hz; _db = p.Db;
+        _changed = changed;
+    }
+
+    public double Hz { get => _hz; set { if (_hz == value) return; this.RaiseAndSetIfChanged(ref _hz, value); _changed(); } }
+    public double Db { get => _db; set { if (_db == value) return; this.RaiseAndSetIfChanged(ref _db, value); _changed(); } }
+    public CurvePoint ToPoint() => new(_hz, _db);
+}
+
 /// <summary>
-/// The EQ tab, Equalizer APO / REW style: three layers summed into one config.
+/// The EQ tab, Equalizer APO / REW style: four layers summed into one config.
 ///   1. Auto-EQ -- the best-fit parametric filters from a measurement
 ///      (<c>eq-curvegen autoeq</c>), read-only, each switchable;
 ///   2. graphic EQ on ISO bands (10 / 15 / 31, default 31), +/-12 dB;
-///   3. the user's own PK / LSC / HSC filters.
+///   3. the user's own PK / LSC / HSC filters;
+///   4. an arbitrary curve as frequency / gain points, typed in or imported
+///      from a REW-style 'Hz dB' file (Equalizer APO: a GraphicEQ line;
+///      eq-daemon: a minimum-phase FIR).
 ///
 /// The GUI only edits the project JSON. <c>eq-curvegen layers</c> renders it
 /// (config + plots) after each edit, so what is drawn is exactly what would
@@ -153,6 +173,10 @@ public sealed class EqLayersViewModel : ReactiveObject
         AddUserFilterCommand = ReactiveCommand.Create(AddUserFilter, hasProject);
         RemoveUserFilterCommand = ReactiveCommand.Create<UserFilterRow>(RemoveUserFilter);
         ResetGraphicCommand = ReactiveCommand.Create(ResetGraphic, hasProject);
+        AddCurvePointCommand = ReactiveCommand.Create(AddCurvePoint, hasProject);
+        RemoveCurvePointCommand = ReactiveCommand.Create<CurvePointRow>(RemoveCurvePoint);
+        ImportCurveCommand = ReactiveCommand.CreateFromTask(ImportCurveAsync, idleWithProject);
+        ClearCurveCommand = ReactiveCommand.Create(ClearCurve, hasProject);
 
         // Offer the Measure tab's 'before' IRs as auto-EQ inputs as they appear.
         host.WhenAnyValue(x => x.BeforeStatus).Subscribe(_ => RefreshIrOptions());
@@ -177,7 +201,7 @@ public sealed class EqLayersViewModel : ReactiveObject
     {
         var path = SessionProjectPath;
         if (File.Exists(path) && !await _host.Dialogs.ConfirmAsync("New EQ project",
-                $"Replace the EQ project\n  {path}\nwith an empty one (all three layers flat)?", "Replace"))
+                $"Replace the EQ project\n  {path}\nwith an empty one (all layers flat)?", "Replace"))
             return;
         var p = EqProject.New(bands: BandSet);
         p.Save(path);
@@ -325,6 +349,75 @@ public sealed class EqLayersViewModel : ReactiveObject
         Edited();
     }
 
+    // ── Layer 4: curve ──────────────────────────────────────────────────────
+
+    /// <summary>Above this many points the curve is not edited row by row (import replaces it).</summary>
+    public const int MaxEditableCurvePoints = 64;
+
+    public ObservableCollection<CurvePointRow> CurvePoints { get; } = new();
+    public bool CurveEnabled { get => _curveEnabled; set => SetLayer(ref _curveEnabled, value, "curve"); }
+    private bool _curveEnabled = true;
+    private bool _curveEditable = true;
+    public bool CurveEditable { get => _curveEditable; private set => this.RaiseAndSetIfChanged(ref _curveEditable, value); }
+    private string _curveStatus = "";
+    public string CurveStatus { get => _curveStatus; private set => this.RaiseAndSetIfChanged(ref _curveStatus, value); }
+
+    private void AddCurvePoint()
+    {
+        if (!CurveEditable) return;
+        var last = CurvePoints.Count > 0 ? CurvePoints.Max(r => r.Hz) : 0;
+        var hz = last <= 0 ? 1000 : Math.Min(20000, Math.Round(last * 2));
+        if (hz <= last) { Status = "The curve already ends at 20 kHz; edit a point instead."; return; }
+        CurvePoints.Add(new CurvePointRow(new CurvePoint(hz, 0), CurveChanged));
+        CurveChanged();
+    }
+
+    private void RemoveCurvePoint(CurvePointRow row)
+    {
+        CurvePoints.Remove(row);
+        CurveChanged();
+    }
+
+    private void CurveChanged()
+    {
+        if (_loading || _project is null || !CurveEditable) return;
+        _project.SetCurvePoints(CurvePoints.Select(r => r.ToPoint()));
+        UpdateCurveStatus();
+        Edited();
+    }
+
+    private void ClearCurve()
+    {
+        if (_project is null) return;
+        _project.SetCurvePoints(Array.Empty<CurvePoint>(), "");
+        Rebuild();
+        Edited();
+    }
+
+    /// <summary>Replace the curve with a 'Hz dB' file, read by CurveGen (layers --curve), then reload.</summary>
+    private async Task ImportCurveAsync()
+    {
+        if (_project is null) return;
+        var file = await _host.Dialogs.PickFileAsync("Curve ('Hz dB' lines, REW format)", "*.txt", "*.frd", "*.csv");
+        if (file is null) return;
+        await RenderAsync(curveFile: file);
+        try { _project = EqProject.Load(ProjectPath); }
+        catch (Exception ex) when (ex is IOException or System.Text.Json.JsonException) { Status = ex.Message; }
+        Rebuild();
+    }
+
+    private void UpdateCurveStatus()
+    {
+        if (_project is null) { CurveStatus = ""; return; }
+        var pts = _project.CurvePoints;
+        var name = _project.CurveName;
+        CurveStatus = pts.Count == 0
+            ? "No curve (flat). Add points, or import a 'Hz dB' file."
+            : $"{pts.Count} point(s){(name.Length > 0 ? $" ({name})" : "")}, " +
+              $"{EqProject.FormatHz(pts[0].Hz)}-{EqProject.FormatHz(pts[^1].Hz)} Hz" +
+              (CurveEditable ? "" : $"; too many to edit here (over {MaxEditableCurvePoints}): import again or Clear.");
+    }
+
     // ── Preamp ──────────────────────────────────────────────────────────────
 
     private bool _preampAuto = true;
@@ -362,14 +455,15 @@ public sealed class EqLayersViewModel : ReactiveObject
     public string? RenderedConfig { get; private set; }
 
     /// <summary>Save, then <c>eq-curvegen layers</c> into the preview folder and redraw.</summary>
-    public async Task RenderAsync(int? bands = null)
+    public async Task RenderAsync(int? bands = null, string? curveFile = null)
     {
         if (_project is null) return;
         await _renderGate.WaitAsync();
         try
         {
             SaveProject();
-            var run = await _host.Service.RenderLayersAsync(ProjectPath, PreviewDir, bands, null, CancellationToken.None);
+            var run = await _host.Service.RenderLayersAsync(ProjectPath, PreviewDir, bands, null, CancellationToken.None,
+                                                            curveFile: curveFile);
             Show(run);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
@@ -409,9 +503,11 @@ public sealed class EqLayersViewModel : ReactiveObject
         Show(run);
         if (run.Report.IsError || run.Report.FilePath("config") is not { } cfg) return;
         int filters = File.ReadLines(cfg).Count(l => l.StartsWith("Filter: ON", StringComparison.Ordinal));
+        bool curve = File.ReadLines(cfg).Any(l => l.StartsWith("GraphicEQ:", StringComparison.Ordinal));
         var preamp = run.Report.DataNumber("preamp_db") is { } p ? $"{p:+0.00;-0.00} dB" : "?";
         if (!await _host.Dialogs.ConfirmAsync("Apply EQ layers",
-                $"Write the combined EQ to live_test.txt?\n\n  preamp {preamp}, {filters} active filter(s)\n  {cfg}\n\n" +
+                $"Write the combined EQ to live_test.txt?\n\n  preamp {preamp}, {filters} active filter(s)" +
+                (curve ? " and the curve (GraphicEQ)" : "") + $"\n  {cfg}\n\n" +
                 "Equalizer APO applies it to everything this device plays. Nothing is played now.", "Apply"))
         {
             Status = "Not applied.";
@@ -430,9 +526,12 @@ public sealed class EqLayersViewModel : ReactiveObject
     /// <summary>
     /// Send the same chain to this project's own engine: render it into a new
     /// run folder as a version-2 filter preset (<c>layers --preset</c>), confirm,
-    /// then set_preamp + set_filters and read get_state back to check the daemon
-    /// holds that list. Equalizer APO's files are not touched. Windows has no
-    /// transport to the daemon yet, so there it only says so.
+    /// then set_preamp + set_filters + set_fir (the curve layer) or clear_fir,
+    /// and read get_state back to check the daemon holds that chain. A FIR is
+    /// only right at the rate it was designed for, so with one the daemon's
+    /// rate is checked first and nothing is sent on a mismatch. Equalizer
+    /// APO's files are not touched. Windows has no transport to the daemon
+    /// yet, so there it only says so.
     /// </summary>
     public Task ApplyToDaemonAsync() => _host.RunBusy("Apply to eq-daemon", async ct =>
     {
@@ -458,6 +557,11 @@ public sealed class EqLayersViewModel : ReactiveObject
             Status = $"{preset.Filters.Count} filters: eq-daemon takes at most {IpcClient.MaxFilters}.";
             return;
         }
+        if (preset.Fir is { } f0 && f0.SampleRate != _project.SampleRate)
+        {
+            Status = $"The preset's FIR is for {f0.SampleRate} Hz but the project runs at {_project.SampleRate} Hz.";
+            return;
+        }
         if (!await _host.Dialogs.ConfirmAsync("Apply to eq-daemon",
                 $"Send the combined EQ to eq-daemon?\n\n  {preset.Describe()}\n  {path}\n\n" +
                 "The daemon applies it to everything routed through it. Nothing is played now.", "Apply"))
@@ -470,6 +574,19 @@ public sealed class EqLayersViewModel : ReactiveObject
             Status = "Cannot connect to eq-daemon (/tmp/eq-daemon.sock). Is it running?";
             return;
         }
+        if (preset.Fir is { } fir)
+        {
+            var before = await daemon.GetStateAsync(ct);
+            if (before is null || (int)Math.Round(before.SampleRate) != fir.SampleRate)
+            {
+                Status = before is null
+                    ? "eq-daemon did not answer get_state; nothing sent."
+                    : $"eq-daemon runs at {before.SampleRate:0} Hz; the curve's FIR is designed for {fir.SampleRate} Hz. " +
+                      "Nothing sent. Make the EQ project's sample rate match the daemon's (Auto-EQ on a measurement " +
+                      "at that rate sets it).";
+                return;
+            }
+        }
         if (!await daemon.SetPreampAsync(preset.PreampDb, ct))
         {
             Status = "eq-daemon refused the preamp; nothing changed.";
@@ -480,11 +597,20 @@ public sealed class EqLayersViewModel : ReactiveObject
             Status = $"eq-daemon refused the filter list (its curve is unchanged, its preamp is now {preset.PreampDb:+0.00;-0.00} dB).";
             return;
         }
+        bool firOk = preset.Fir is { } t ? await daemon.SetFirAsync(t.Taps, ct) : await daemon.ClearFirAsync(ct);
+        if (!firOk)
+        {
+            Status = $"eq-daemon refused {(preset.Fir is null ? "clear_fir" : "the curve's FIR")}; " +
+                     "its preamp and filters are the new ones, its FIR stage is unchanged.";
+            return;
+        }
         var state = await daemon.GetStateAsync(ct);
-        Status = state is { Curve: "filters" } && state.Filters.Length == preset.Filters.Count
+        int taps = preset.Fir?.Taps.Count ?? 0;
+        Status = state is { Curve: "filters" } && state.Filters.Length == preset.Filters.Count && state.FirLength == taps
             ? $"eq-daemon now runs {preset.Describe()} ({Path.GetFileName(Path.GetDirectoryName(path))})."
-            : "Sent, but eq-daemon's get_state does not show that filter list" +
-              (state is null ? " (no reply)." : $" (curve '{state.Curve}', {state.Filters.Length} filters).");
+            : "Sent, but eq-daemon's get_state does not show that chain" +
+              (state is null ? " (no reply)."
+                             : $" (curve '{state.Curve}', {state.Filters.Length} filters, FIR {state.FirLength} taps).");
     });
 
     // ── Plumbing ────────────────────────────────────────────────────────────
@@ -499,6 +625,10 @@ public sealed class EqLayersViewModel : ReactiveObject
     public ReactiveCommand<Unit, Unit> AddUserFilterCommand { get; }
     public ReactiveCommand<UserFilterRow, Unit> RemoveUserFilterCommand { get; }
     public ReactiveCommand<Unit, Unit> ResetGraphicCommand { get; }
+    public ReactiveCommand<Unit, Unit> AddCurvePointCommand { get; }
+    public ReactiveCommand<CurvePointRow, Unit> RemoveCurvePointCommand { get; }
+    public ReactiveCommand<Unit, Unit> ImportCurveCommand { get; }
+    public ReactiveCommand<Unit, Unit> ClearCurveCommand { get; }
 
     public MeasureViewModel Host => _host;
 
@@ -535,6 +665,14 @@ public sealed class EqLayersViewModel : ReactiveObject
             UserFilters.Clear();
             foreach (var f in _project.Filters("user")) UserFilters.Add(new UserFilterRow(f, UserChanged));
             UserEnabled = _project.IsLayerEnabled("user");
+
+            CurvePoints.Clear();
+            var pts = _project.CurvePoints;
+            CurveEditable = pts.Count <= MaxEditableCurvePoints;
+            if (CurveEditable)
+                foreach (var p in pts) CurvePoints.Add(new CurvePointRow(p, CurveChanged));
+            CurveEnabled = _project.IsLayerEnabled("curve");
+            UpdateCurveStatus();
 
             PreampAuto = _project.PreampDb is null;
             PreampFixedDb = _project.PreampDb ?? 0;

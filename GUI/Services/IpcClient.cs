@@ -124,6 +124,16 @@ public sealed class IpcClient : IDaemonClient
     /// <summary>The daemon's filter limit (eq::kMaxFilters, DSP::FilterBank::kMaxFilters).</summary>
     public const int MaxFilters = 128;
 
+    /// <summary>Install FIR taps (set_fir; at most EnginePreset.MaxFirTaps). Runs before the filters.</summary>
+    public Task<bool> SetFirAsync(IReadOnlyList<double> taps, CancellationToken ct = default)
+    {
+        var cmd = new { cmd = "set_fir", taps = taps.ToArray() };
+        return SendCommandAsync(cmd, ct);
+    }
+
+    /// <summary>Switch the FIR stage off (clear_fir).</summary>
+    public Task<bool> ClearFirAsync(CancellationToken ct = default) => SendCommandAsync(new { cmd = "clear_fir" }, ct);
+
     /// <summary>Set global preamp.</summary>
     public Task<bool> SetPreampAsync(double gainDb, CancellationToken ct = default)
     {
@@ -235,5 +245,7 @@ public interface IDaemonClient : IDisposable
     Task<bool> ConnectAsync(CancellationToken ct = default);
     Task<bool> SetPreampAsync(double gainDb, CancellationToken ct = default);
     Task<bool> SetFiltersAsync(IEnumerable<Models.EqFilter> filters, CancellationToken ct = default);
+    Task<bool> SetFirAsync(IReadOnlyList<double> taps, CancellationToken ct = default);
+    Task<bool> ClearFirAsync(CancellationToken ct = default);
     Task<DaemonState?> GetStateAsync(CancellationToken ct = default);
 }

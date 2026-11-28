@@ -17,6 +17,9 @@ public sealed record EqFilter(string Type, double Fc, double Q, double GainDb, b
     public string Display => $"{Type,-3} {Fc,8:0.0} Hz  Q {Q,5:0.00}  {GainDb,6:+0.00;-0.00} dB";
 }
 
+/// <summary>One point of the curve layer (CurveGen/curvegen/fir.py): a gain at a frequency.</summary>
+public sealed record CurvePoint(double Hz, double Db);
+
 /// <summary>
 /// An EQ project file (<c>"format": "curvegen-eq-project"</c>, version 1), as
 /// CurveGen's layers.py reads and writes it.
@@ -36,6 +39,9 @@ public sealed class EqProject
     public const int Version = 1;
     public const double GraphicLimitDb = 12.0;
     public const double FilterLimitDb = 30.0;
+    /// <summary>fir.CURVE_LIMIT_DB and fir.MAX_CURVE_POINTS.</summary>
+    public const double CurveLimitDb = 30.0;
+    public const int MaxCurvePoints = 2000;
     public static readonly int[] BandSets = { 10, 15, 31 };
 
     /// <summary>ISO 266 nominal centres, as layers.ISO_BANDS (for labels only).</summary>
@@ -64,6 +70,7 @@ public sealed class EqProject
                 ["gains_db"] = new JsonArray(Enumerable.Repeat(0.0, bands).Select(v => (JsonNode?)v).ToArray()),
             },
             ["user"] = new JsonObject { ["enabled"] = true, ["filters"] = new JsonArray() },
+            ["curve"] = new JsonObject { ["enabled"] = true, ["name"] = "", ["points"] = new JsonArray() },
         };
         return new EqProject(root);
     }
@@ -107,6 +114,10 @@ public sealed class EqProject
         g["bands"] = n;
         if (g["gains_db"] is not JsonArray arr || arr.Count != n)
             g["gains_db"] = new JsonArray(Enumerable.Repeat(0.0, n).Select(v => (JsonNode?)v).ToArray());
+        var c = Layer("curve");
+        c["enabled"] ??= true;
+        c["name"] ??= "";
+        if (c["points"] is not JsonArray) c["points"] = new JsonArray();
     }
 
     private JsonObject Layer(string name)
@@ -223,6 +234,37 @@ public sealed class EqProject
     public void ResetGraphic()
     {
         for (int i = 0; i < Bands; i++) SetGraphicGain(i, 0);
+    }
+
+    // ── Layer 4: curve ──────────────────────────────────────────────────────
+
+    public string CurveName => Layer("curve")["name"] is JsonValue v && v.TryGetValue(out string? s) ? s ?? "" : "";
+
+    /// <summary>The curve's [hz, db] points as stored (layers.py has already checked them).</summary>
+    public List<CurvePoint> CurvePoints =>
+        (Layer("curve")["points"] as JsonArray)?.OfType<JsonArray>().Where(p => p.Count == 2)
+            .Select(p => new CurvePoint(Num(p[0]), Num(p[1]))).ToList() ?? new List<CurvePoint>();
+
+    /// <summary>
+    /// Replace the curve's points: clamped to what layers.py accepts (Hz &gt; 0,
+    /// +/-30 dB), sorted, a repeated frequency dropped, at most MaxCurvePoints.
+    /// </summary>
+    public void SetCurvePoints(IEnumerable<CurvePoint> points, string? name = null)
+    {
+        var arr = new JsonArray();
+        double last = 0;
+        foreach (var p in points.Select(p => new CurvePoint(Math.Round(Math.Clamp(Finite(p.Hz, 1000), 1, 100000), 2),
+                                                            Math.Round(Math.Clamp(Finite(p.Db, 0), -CurveLimitDb, CurveLimitDb), 2)))
+                                .OrderBy(p => p.Hz))
+        {
+            if (p.Hz <= last) continue;
+            if (arr.Count == MaxCurvePoints) break;
+            arr.Add(new JsonArray(p.Hz, p.Db));
+            last = p.Hz;
+        }
+        var c = Layer("curve");
+        c["points"] = arr;
+        if (name is not null) c["name"] = name;
     }
 
     public static string FormatHz(double hz) =>
