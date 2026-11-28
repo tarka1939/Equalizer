@@ -177,6 +177,10 @@ liczone tak, jak liczył je przebieg 1 (wartości pasm 1/3 oktawy, odniesione
 do 1 kHz, RMS pasm powyżej 100 Hz). `--smoothing` zmienia tylko wykresy.
 `--mic-cal` przyjmuje zwykły plik kalibracji `Hz dB [faza]` i go odejmuje
 (`eq-curvegen measure/eqapo --mic-cal` robi to samo przed rozwiązywaniem).
+`predict` i `compare` przyjmują `--target PLIK` (ten sam format `Hz dB`,
+krzywa docelowa): każda wartość RMS i najgorszego pasma jest wtedy
+odchyleniem od tej krzywej zamiast od płaskiej, a „flatter” oznacza „bliżej
+krzywej docelowej”. Sprawdzenie modelu (L3.3) od niej nie zależy.
 Kody wyjścia: 0 zaliczone/informacyjne, 1 niezaliczone, 2 błąd, a raport
 mówi dlaczego. Testowane bez urządzenia w `tests/test_livetest.py`
 (syntetyczne IR, atrapa `sounddevice`, syntetyczne nagrania loopbacku).

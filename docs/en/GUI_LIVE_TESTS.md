@@ -69,7 +69,7 @@ The GUI enforces these, and `GUI.Tests` pins them:
 | 4 | Session | **Start test session** | The status shows `live_test.txt: bypass`. |
 | 5 | L3.1 Before | Channel *L then R*, takes 3, **Measure BEFORE** | Repeatability PASS: spread ≤ 0.1 dB above 100 Hz. Reposition the mic when asked. |
 | 6 | (optional) Methods | **Compare methods**: sweep / MLS / noise | Overlay, difference from the sweep, and coherence for noise. Information only: no pass mark. |
-| 7 | Curve | Mode **Auto-EQ** (the default), **Generate curve + predicted response** | Predicted plot and RMS. For L3.2 and L3.4, also run it once in **Graphic** mode. |
+| 7 | Curve | Mode **Auto-EQ** (the default), **Generate curve + predicted response** | Predicted plot and RMS. For L3.2 and L3.4, also run it once in **Graphic** mode. Optional: a **Target / house curve file** (`Hz dB` lines) instead of flat; the prediction, the EQ tab's auto-EQ and the AFTER comparison then measure the deviation from it, and Harman is ignored. |
 | 8 | Apply | **Apply curve** | `live_test.txt: curve ...`. |
 | 9 | L2.2 check (optional) | **Generated curve** (loopback row) | Max error ≤ 0.25 dB: the curve really is in the audio path. |
 | 10 | L3.2–L3.5 After | **Measure AFTER + compare** | The criteria table. L3.4 compares against the last graphic result, so run step 7–10 in graphic mode first. |

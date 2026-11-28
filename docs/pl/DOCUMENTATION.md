@@ -233,8 +233,9 @@ każdej od sweepu.
 
 ### 7.2 Korekcja
 
-Cel jest płaski (opcjonalnie przechylony w stronę krzywej Harman 2018), a
-wszystko jest odniesione do 1 kHz, bo mikrofon nie jest skalibrowany co do
+Cel jest płaski, opcjonalnie przechylony w stronę krzywej Harman 2018, albo
+jest to własna krzywa docelowa (house curve) z pliku `Hz dB` w stylu REW
+(`--target`; `curvegen/target.py`). Wszystko jest odniesione do 1 kHz, bo mikrofon nie jest skalibrowany co do
 bezwzględnego poziomu. Istnieją dwa solvery:
 
 - **Graficzny** (`flatten.py`): wzmocnienia dla 10 stałych pasm. Pasma się
@@ -519,6 +520,7 @@ Pełna lista jest w głównym `CLAUDE.md`. Te, które kosztowały najwięcej:
 | dBFS | decybele względem cyfrowej pełnej skali |
 | Korektor graficzny / parametryczny | stałe pasma z regulowanym wzmocnieniem / filtry z dowolną częstotliwością, Q i wzmocnieniem |
 | Krzywa Harman | krzywa preferencji słuchaczy z łagodnym podbiciem basu i opadającymi wysokimi |
+| Krzywa docelowa (house curve) | odpowiedź, jaką chcesz mieć po korekcji: płaska, Harman albo z własnego pliku |
 
 ---
 

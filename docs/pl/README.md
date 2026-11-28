@@ -114,6 +114,15 @@ zamiast własnego formatu presetu JSON tego projektu:
 eq-curvegen eqapo --input my_room.wav --output my_curve.txt --harman
 ```
 
+Zamiast płaskiej krzywej albo Harman możesz celować we własną krzywą docelową
+(house curve): plik tekstowy z liniami `Hz dB` w formacie, którego używa REW
+(przyjmują go `measure`, `eqapo`, `autoeq` i `visualize`; GUI ma wybór pliku
+w zakładce Measure & Test):
+
+```bash
+eq-curvegen eqapo --input my_room.wav --ir --target house_curve.txt --output my_curve.txt
+```
+
 Domyślnie jest to **dopasowany auto-EQ**: solver wybiera częstotliwość
 środkową, Q i wzmocnienie każdego filtra (`--mode parametric`, `--filters`
 ogranicza ich liczbę). `--mode graphic` zapisuje zamiast tego dziesięć

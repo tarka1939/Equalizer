@@ -73,7 +73,7 @@ GUI ich pilnuje, a `GUI.Tests` je utrwala:
 | 4 | Sesja | **Start test session** | Status pokazuje `live_test.txt: bypass`. |
 | 5 | L3.1 Przed | Kanał *L then R*, nagrania 3, **Measure BEFORE** | Powtarzalność PASS: rozrzut ≤ 0,1 dB powyżej 100 Hz. Przestaw mikrofon, gdy GUI o to poprosi. |
 | 6 | (opcjonalnie) Metody | **Compare methods**: sweep / MLS / szum | Nałożenie, różnica od sweepu i koherencja dla szumu. Tylko informacyjnie: bez progu zaliczenia. |
-| 7 | Krzywa | Tryb **Auto-EQ** (domyślny), **Generate curve + predicted response** | Wykres przewidywany i RMS. Dla L3.2 i L3.4 uruchom to też raz w trybie **Graphic**. |
+| 7 | Krzywa | Tryb **Auto-EQ** (domyślny), **Generate curve + predicted response** | Wykres przewidywany i RMS. Dla L3.2 i L3.4 uruchom to też raz w trybie **Graphic**. Opcjonalnie: **Target / house curve file** (linie `Hz dB`) zamiast płaskiej; przewidywanie, auto-EQ w zakładce EQ i porównanie AFTER mierzą wtedy odchylenie od niej, a Harman jest pomijany. |
 | 8 | Zastosowanie | **Apply curve** | `live_test.txt: curve ...`. |
 | 9 | Kontrola L2.2 (opcjonalnie) | **Generated curve** (wiersz loopbacku) | Maks. błąd ≤ 0,25 dB: krzywa naprawdę jest w torze audio. |
 | 10 | L3.2–L3.5 Po | **Measure AFTER + compare** | Tabela kryteriów. L3.4 porównuje z ostatnim wynikiem graficznym, więc najpierw wykonaj kroki 7–10 w trybie graficznym. |

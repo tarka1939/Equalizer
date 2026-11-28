@@ -166,6 +166,10 @@ are computed as Run 1 computed them (1/3-octave band values, referenced to
 1 kHz, RMS of the bands above 100 Hz). `--smoothing` changes only the plots.
 `--mic-cal` takes the usual `Hz dB [phase]` calibration file and subtracts it
 (`eq-curvegen measure/eqapo --mic-cal` does the same before solving).
+`predict` and `compare` take `--target FILE` (the same `Hz dB` format, a
+target / house curve): every RMS and worst-band figure is then the deviation
+from that target instead of from flat, and "flatter" reads "closer to the
+target". The model check (L3.3) does not depend on it.
 Exit codes: 0 pass/informational, 1 fail, 2 error, and the report says why.
 Tested without a device in `tests/test_livetest.py` (synthetic IRs, a fake
 `sounddevice`, synthetic loopback takes).

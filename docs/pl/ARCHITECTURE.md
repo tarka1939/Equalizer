@@ -596,7 +596,15 @@ smooth_octave               optional Harman)       joint refine of
   **rozwiązuje** wzmocnienia pasm, które ją dają.
 
   Cel to `target(f) = level(1kHz) − level(f) + blend·harman(f)`
-  (`_target_curve`). Odniesienie do 1 kHz istnieje, bo wyjście
+  (`_target_curve`), a z własną krzywą docelową (house curve) `T` zamiast
+  płaskiej (`curvegen/target.py`, `--target PLIK`, tekstowy format `Hz dB` z
+  REW) `level(1kHz) − level(f) + T(f) − T(1kHz)`. `T` jest interpolowana
+  liniowo w skali logarytmicznej częstotliwości i poza zakresem pliku
+  trzymana na wartościach końcowych; jej poziom nie ma znaczenia. Krzywa
+  docelowa i mieszanie z Harman wykluczają się (podanie obu to błąd).
+  Projekty EQ zapisują punkty krzywej w `auto.settings.target`, a
+  `livetest predict/compare --target` oceniają odchylenie od niej zamiast od
+  płaskiej. Odniesienie do 1 kHz istnieje, bo wyjście
   `measurement.py` jest w *dowolnej, nieskalibrowanej* skali (jednostki PSD
   Welcha albo surowy moduł FFT — nie dBFS ani SPL), więc bez przyjęcia
   konwencji nie ma sensownego bezwzględnego „0 dB”. 1 kHz to standardowy

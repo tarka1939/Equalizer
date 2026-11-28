@@ -228,8 +228,9 @@ difference from the sweep.
 
 ### 7.2 Correction
 
-The target is flat (optionally tilted toward the Harman 2018 curve), and
-everything is referenced to 1 kHz because the microphone is not calibrated in
+The target is flat, optionally tilted toward the Harman 2018 curve, or your
+own target / house curve from a REW-style `Hz dB` file (`--target`;
+`curvegen/target.py`). Everything is referenced to 1 kHz because the microphone is not calibrated in
 absolute level. Two solvers exist:
 
 - **Graphic** (`flatten.py`): gains for the 10 fixed bands. The bands overlap
@@ -500,6 +501,7 @@ The full list is in the root `CLAUDE.md`. The ones that have cost the most:
 | dBFS | decibels relative to digital full scale |
 | Graphic / parametric EQ | fixed bands with adjustable gains / filters with free frequency, Q and gain |
 | Harman target | a listener-preference curve with a gentle bass rise and treble tilt |
+| Target / house curve | the response you want after correction; flat, Harman, or your own file |
 
 ---
 

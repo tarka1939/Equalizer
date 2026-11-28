@@ -568,7 +568,14 @@ smooth_octave               optional Harman)       joint refine of
   **solves** for the band gains that produce it.
 
   The target is `target(f) = level(1kHz) − level(f) + blend·harman(f)`
-  (`_target_curve`). The 1 kHz reference exists because `measurement.py`'s
+  (`_target_curve`), or, with your own target / house curve `T` in place of
+  flat (`curvegen/target.py`, `--target FILE`, REW's `Hz dB` text format),
+  `level(1kHz) − level(f) + T(f) − T(1kHz)`. `T` is interpolated linearly in
+  log-frequency and held at its end values outside the file; its level does
+  not matter. A target and the Harman blend are alternatives (asking for both
+  is an error). EQ projects store the target's points in
+  `auto.settings.target`, and `livetest predict/compare --target` judge the
+  deviation from it instead of from flat. The 1 kHz reference exists because `measurement.py`'s
   output is on an *arbitrary, uncalibrated* scale (Welch PSD units, or raw
   FFT magnitude — not dBFS or SPL), so there's no meaningful absolute "0 dB"
   without picking a convention. 1 kHz is the standard audio-engineering

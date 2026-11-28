@@ -110,6 +110,14 @@ project's own JSON preset format:
 eq-curvegen eqapo --input my_room.wav --output my_curve.txt --harman
 ```
 
+Instead of flat or Harman you can aim for your own target (house) curve, a
+text file of `Hz dB` lines in the format REW uses (`measure`, `eqapo`,
+`autoeq` and `visualize` all take it; the GUI has a picker in Measure & Test):
+
+```bash
+eq-curvegen eqapo --input my_room.wav --ir --target house_curve.txt --output my_curve.txt
+```
+
 By default this is a **best-fit auto-EQ**: the solver chooses each filter's
 centre frequency, Q and gain (`--mode parametric`, `--filters` caps the count).
 `--mode graphic` writes ten filters on the fixed ISO band centres at a shared

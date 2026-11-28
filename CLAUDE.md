@@ -51,6 +51,7 @@ Equalizer/
 │       ├── excitation.py   # MLS + two-channel pink/white noise (H1) -> IR; method comparison
 │       ├── flatten.py      # Graphic solver: gains on a fixed 10-band grid
 │       ├── layers.py       # EQ project: auto-EQ + ISO graphic (10/15/31) + user PK/LSC/HSC -> one APO config
+│       ├── target.py       # Target / house curve ('Hz dB' file, REW format) the auto-EQ aims for instead of flat
 │       ├── parametric.py   # Parametric solver: chooses Fc, Q and gain per filter
 │       ├── channels.py     # Channel layouts + per-channel curve containers
 │       ├── response.py     # Biquad cascade response model (mirrors DSP/Biquad.cpp)
