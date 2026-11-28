@@ -135,6 +135,7 @@
                     <TextBlock Text="Mode " VerticalAlignment="Center"/>
                     <ComboBox Grid.Column="1" ItemsSource="{Binding Modes}" SelectedIndex="{Binding ModeIndex}" HorizontalAlignment="Stretch"/>
                 </Grid>
+                <TextBlock Classes="Note" Text="Auto-EQ picks each filter's frequency, Q and gain (Equalizer APO only). L3.4 compares it with a graphic run: generate, apply and measure a graphic curve once first if you want that criterion judged."/>
                 <Grid ColumnDefinitions="Auto,*" Margin="0,2">
                     <TextBlock Text="Max boost (dB) " VerticalAlignment="Center"/>
                     <NumericUpDown Grid.Column="1" Value="{Binding MaxGainDb}" Minimum="1" Maximum="20" Increment="1"/>

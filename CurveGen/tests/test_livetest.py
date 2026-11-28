@@ -117,6 +117,8 @@ def test_mic_calibration_is_removed_from_the_response(tmp_path):
 
 def make_curve(tmp_path, ir, *extra):
     out = tmp_path / ("curve%d.txt" % len(list(tmp_path.glob("curve*.txt"))))
+    if "--mode" not in extra:                 # pinned: eqapo's default may change
+        extra = ("--mode", "graphic", *extra)
     livetest.run_curvegen(["eqapo", "--input", ir, "--ir", "--output", str(out), *extra])
     return str(out)
 
@@ -144,7 +146,7 @@ def test_compare_a_correction_that_landed_exactly_passes_l32_l33(tmp_path):
     before = write_ir(tmp_path / "before.wav", ROOM)
     cfg = make_curve(tmp_path, before)
     after = apply_config_to_ir(tmp_path, "after.wav", ROOM, cfg)
-    r = livetest.compare_report(cfg, [("L", before)], [("L", after)])
+    r = livetest.compare_report(cfg, [("L", before)], [("L", after)], mode="graphic")
     by_id = {c["id"]: c for c in r["criteria"]}
     assert set(by_id) == {"L3.2", "L3.2 worst", "L3.3", "flatter"}
     assert by_id["L3.3"]["value"] < 0.1                       # measured == model
@@ -155,7 +157,7 @@ def test_compare_an_after_identical_to_before_fails(tmp_path):
     # The curve never reached the audio path: after == before.
     before = write_ir(tmp_path / "before.wav", ROOM)
     cfg = make_curve(tmp_path, before)
-    r = livetest.compare_report(cfg, [("L", before)], [("L", before)])
+    r = livetest.compare_report(cfg, [("L", before)], [("L", before)], mode="graphic")
     by_id = {c["id"]: c for c in r["criteria"]}
     assert r["verdict"] == "fail"
     assert by_id["flatter"]["pass"] is False
@@ -180,17 +182,32 @@ def test_compare_per_channel_judges_each_speaker_against_its_own_before(tmp_path
     bl, br = write_ir(tmp_path / "bL.wav", ROOM), write_ir(tmp_path / "bR.wav", room_r)
     cfg = str(tmp_path / "perch.txt")
     livetest.run_curvegen(["eqapo", "--channel-input", f"L={bl}", "--channel-input", f"R={br}",
-                           "--ir", "--output", cfg])
+                           "--ir", "--mode", "graphic", "--output", cfg])
     chans = loopback.parse_eqapo(cfg)
     al = write_ir(tmp_path / "aL.wav", ROOM + [(f, q, g) for f, g, q in chans[0]["filters"]])
     # R measured with L's curve: the swap the per-channel config exists to prevent.
     ar = write_ir(tmp_path / "aR.wav", room_r + [(f, q, g) for f, g, q in chans[0]["filters"]])
-    r = livetest.compare_report(cfg, [("L", bl), ("R", br)], [("L", al), ("R", ar)])
+    r = livetest.compare_report(cfg, [("L", bl), ("R", br)], [("L", al), ("R", ar)],
+                                mode="graphic")
     l35 = {c["text"].split(":")[0]: c for c in r["criteria"] if c["id"] == "L3.5"}
     assert l35["L"]["pass"] is True
     assert r["verdict"] == "fail"
     model = {c["text"].split(":")[0]: c for c in r["criteria"] if c["id"] == "L3.3"}
     assert model["L"]["pass"] is True and model["R"]["pass"] is False
+
+
+def test_compare_defaults_to_parametric_auto_eq(tmp_path):
+    before = write_ir(tmp_path / "before.wav", ROOM)
+    cfg = make_curve(tmp_path, before, "--mode", "parametric")
+    after = apply_config_to_ir(tmp_path, "after.wav", ROOM, cfg)
+    out = tmp_path / "r.json"
+    rc = livetest.main(["compare", "--config", cfg, "--before-ir", f"L={before}",
+                        "--after-ir", f"L={after}", "--json", str(out)])
+    r = read_report(out)
+    assert r["data"]["mode"] == "parametric"
+    ids = {c["id"] for c in r["criteria"]}
+    assert "L3.4" in ids and "L3.2" not in ids
+    assert rc == 0, r["summary"]          # L3.4 unjudged without a graphic reference
 
 
 def test_rms_definition_reproduces_run_1_pass_1():

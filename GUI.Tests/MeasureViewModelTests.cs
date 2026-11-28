@@ -217,6 +217,18 @@ public class MeasureViewModelTests : IDisposable
         Assert.Empty(_dialogs.Asked);
     }
 
+    [Fact]
+    public async Task GenerateCurve_DefaultsToParametricAutoEq()
+    {
+        var vm = Vm();
+        Assert.Equal("parametric", vm.Mode);
+        vm.BeforeIrs["L"] = "before_L_take1.wav";
+        await vm.GenerateCurveAsync();
+        Assert.Equal("parametric", FakeRunner.Arg(_runner.Calls[0], "--mode"));
+        vm.ModeIndex = 1;
+        Assert.Equal("graphic", vm.Mode);
+    }
+
     private string WriteConfig(string name)
     {
         var p = Path.Combine(_t.Path, name);

@@ -24,7 +24,7 @@ Everything else is offline and tested on synthetic WAVs (tests/test_livetest.py)
   python livetest.py analyze   --ir a.wav b.wav c.wav [--mic-cal umik.txt] --json a.json
   python livetest.py predict   --config curve.txt --channel-ir L=before_L.wav --json p.json
   python livetest.py compare   --config curve.txt --before-ir L=b.wav --after-ir L=a.wav \
-                               [--mode graphic|parametric] [--reference-rms L=1.4] --json r.json
+                               [--mode parametric|graphic] [--reference-rms L=1.4] --json r.json
   python livetest.py l2configs --out-dir run --json g.json
 
 Pass criteria are LIVE_TEST_PLAN.md's L3 table. They are computed the way
@@ -292,12 +292,15 @@ def predict_report(config, channel_irs, calibration=None, smoothing=6):
                        [], plots, files={"config": config}, data=data)
 
 
-def compare_report(config, before, after, calibration=None, smoothing=6, mode="graphic",
+def compare_report(config, before, after, calibration=None, smoothing=6, mode="parametric",
                    reference_rms=None):
     """LIVE_TEST_PLAN.md L3.2-L3.5 for one corrected measurement.
 
     `before` / `after` are [(label, path)]; `reference_rms` {label: dB} is
-    L3.2's graphic result for L3.4 to beat.
+    L3.2's graphic result for L3.4 to beat. `mode` is the solver that made
+    `config`: parametric (auto-EQ, the default) is judged by L3.3, L3.4 and
+    "flatter"; graphic by L3.2 instead of L3.4. Without a graphic reference
+    L3.4 is shown but not judged.
     """
     chans = load_config(config)
     after_by = dict(after)
@@ -402,7 +405,8 @@ def l2configs_report(out_dir):
     p = lambda name: os.path.join(out_dir, name)  # noqa: E731
     for name, room in ROOMS.items():
         write_room(p(f"{name}.wav"), room)
-    run_curvegen(["eqapo", "--input", p("synthetic_ir.wav"), "--ir",
+    # L2.2 is the 10-band test: pinned to graphic, whatever eqapo's default.
+    run_curvegen(["eqapo", "--input", p("synthetic_ir.wav"), "--ir", "--mode", "graphic",
                   "--output", p("synthetic_config.txt")])
     run_curvegen(["eqapo", "--input", p("room_L.wav"), "--ir", "--mode", "parametric",
                   "--output", p("param.txt")])
@@ -789,7 +793,8 @@ def build_parser():
     sp.add_argument("--config", required=True)
     sp.add_argument("--before-ir", action="append", required=True, metavar="LABEL=PATH")
     sp.add_argument("--after-ir", action="append", required=True, metavar="LABEL=PATH")
-    sp.add_argument("--mode", choices=("graphic", "parametric"), default="graphic")
+    sp.add_argument("--mode", choices=("graphic", "parametric"), default="parametric",
+                    help="Solver that made --config (default parametric, the auto-EQ)")
     sp.add_argument("--reference-rms", action="append", default=None, metavar="LABEL=DB",
                     help="L3.2's graphic RMS per channel, for L3.4")
     common(sp)

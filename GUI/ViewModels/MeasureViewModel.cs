@@ -253,10 +253,13 @@ public sealed class MeasureViewModel : ReactiveObject
 
     // ── Correction ───────────────────────────────────────────────────────────
 
-    public IReadOnlyList<string> Modes { get; } = new[] { "graphic", "parametric" };
+    // Auto-EQ (best-fit parametric: Fc, Q and gain per filter) is the default;
+    // the 10-band graphic solver stays as an option, and is what L3.2 judges.
+    public IReadOnlyList<string> Modes { get; } = new[] { "Auto-EQ (best-fit parametric)", "Graphic (10-band)" };
+    private static readonly string[] ModeIds = { "parametric", "graphic" };
     private int _modeIndex;
     public int ModeIndex { get => _modeIndex; set => this.RaiseAndSetIfChanged(ref _modeIndex, value); }
-    public string Mode => Modes[Math.Clamp(ModeIndex, 0, Modes.Count - 1)];
+    public string Mode => ModeIds[Math.Clamp(ModeIndex, 0, ModeIds.Length - 1)];
     private bool _harman;
     /// <summary>Off by default: in a chamber the target for a speaker is flat, and L3's RMS criteria assume flat.</summary>
     public bool Harman { get => _harman; set => this.RaiseAndSetIfChanged(ref _harman, value); }
@@ -266,12 +269,12 @@ public sealed class MeasureViewModel : ReactiveObject
     public bool MatchChannels { get => _matchChannels; set => this.RaiseAndSetIfChanged(ref _matchChannels, value); }
 
     private string? _curveConfig;
-    private string _curveMode = "graphic";
+    private string _curveMode = "parametric";
     public string? CurveConfig { get => _curveConfig; private set { this.RaiseAndSetIfChanged(ref _curveConfig, value); this.RaisePropertyChanged(nameof(CurveStatus)); } }
     public string CurveStatus => CurveConfig is null ? "No curve generated yet." : $"Curve ({_curveMode}): {CurveConfig}";
 
     private string? _appliedConfig;
-    private string _appliedMode = "graphic";
+    private string _appliedMode = "parametric";
     /// <summary>L3.2's graphic RMS per channel, which L3.4's parametric run must beat.</summary>
     public Dictionary<string, double> GraphicRms { get; } = new();
 
