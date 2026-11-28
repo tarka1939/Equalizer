@@ -45,10 +45,13 @@
   Written to <repo>\Equalizer\tests\live\results\host-l4-<time>\ (git-ignored):
   transcript.txt (everything the window showed), summary.txt, one log per
   measurement, the FxProperties backup and state.clixml.
+    Three checks against competing expectations; exactly one can match.
     02-once   exit 0  -> our APO runs and applies its built-in curve exactly
                          once: the L4 pass.
-    03-flat   exit 0  -> it did not load, or loaded and did not process.
-    04-twice  exit 0  -> it ran twice (not expected with only ,5 set).
+    03-flat   control: exit 1 on a passing run. exit 0 = it did not load, or
+                         loaded and did not process.
+    04-twice  control: exit 1 on a passing run. exit 0 = it ran twice.
+  The window ends with one VERDICT line (green = pass) that reads all three.
   01-before and 05-after-restore must both be flat (exit 0).
 #>
 
@@ -282,6 +285,7 @@ $curve = @('Filter: ON PK Fc 31.25 Hz Gain 5 dB Q 1', 'Filter: ON PK Fc 62.5 Hz 
 (@('Preamp: 0 dB') + $curve) | Set-Content -Encoding ascii "$out\inrepo_default.txt"
 (@('Preamp: 0 dB') + $curve + $curve) | Set-Content -Encoding ascii "$out\inrepo_twice.txt"
 
+$verdict = $null   # set after the measurements; printed last
 try {
     # ---------------------------------------------------- 1. baseline -----
     # Before any change the DC04U must measure flat; Equalizer APO is on it
@@ -325,10 +329,27 @@ try {
 
     # Compare the output with all three expectations; the one that passes
     # says what happened (see .RESULT in the header).
-    [void](Loopback '02-once'  "$out\inrepo_default.txt")
-    "Equalizer.dll loaded in audiodg: $(Audiodg-Has-Dll)" | Log "$out\summary.txt"
-    [void](Loopback '03-flat'  '')
-    [void](Loopback '04-twice' "$out\inrepo_twice.txt")
+    # Exactly one of these three can match. 03 and 04 are controls: on a
+    # passing run they FAIL (loopback.py exit 1). That proves the measurement
+    # can tell "curve once" from "not processed" and from "applied twice".
+    Write-Host '--- 02: is the curve applied once? (the L4 test)'
+    $rcOnce  = Loopback '02-once'  "$out\inrepo_default.txt"
+    $loaded  = Audiodg-Has-Dll
+    "Equalizer.dll loaded in audiodg: $loaded" | Log "$out\summary.txt"
+    Write-Host '--- 03: control, is the audio unprocessed? (should FAIL)'
+    $rcFlat  = Loopback '03-flat'  ''
+    Write-Host '--- 04: control, is the curve applied twice? (should FAIL)'
+    $rcTwice = Loopback '04-twice' "$out\inrepo_twice.txt"
+
+    # One verdict from the three exit codes (0 = matches, 1 = does not,
+    # 2 = no clean recording, so that expectation was not tested).
+    $verdict =
+        if ($rcOnce -eq 0 -and $rcFlat -eq 1 -and $rcTwice -eq 1) { 'L4 PASS: our APO runs in audiodg and applies its curve exactly once (03/04 failing is correct)' }
+        elseif ($rcFlat -eq 0) { 'L4 FAIL: output is unprocessed - the APO did not load, or loaded and did nothing' }
+        elseif ($rcTwice -eq 0) { 'L4 FAIL: the curve is applied twice - two instances of the APO are running' }
+        elseif (2 -in @($rcOnce, $rcFlat, $rcTwice)) { 'L4 INCONCLUSIVE: a measurement had no clean recording; run again' }
+        else { 'L4 FAIL: the output matches none of the three expectations' }
+    "VERDICT $verdict" | Log "$out\summary.txt" | Out-Null
 } catch {
     # A failure after a change: record it. The finally block below undoes
     # everything anyway.
@@ -350,6 +371,11 @@ try {
     }
     Stop-Transcript | Out-Null
     Write-Host "`n=== summary"; Get-Content "$out\summary.txt" | Write-Host
+    # The verdict last and in colour, so it is the one line to read.
+    if ($verdict) {
+        $colour = if ($verdict -like 'L4 PASS*') { 'Green' } elseif ($verdict -like '*INCONCLUSIVE*') { 'Yellow' } else { 'Red' }
+        Write-Host "`n$verdict" -ForegroundColor $colour
+    }
     Write-Host "`nResults: $out"
     Read-Host 'Press Enter to close'
 }
