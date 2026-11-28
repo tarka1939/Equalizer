@@ -356,3 +356,5 @@ Optional manual cleanup using the INF section:
 
 ```cmd
 rundll32.exe setupapi.dll,InstallHinfSection DefaultUninstall 132 C:\driver\eqext\EqualizerRealtekExtension.inf
+
+```
