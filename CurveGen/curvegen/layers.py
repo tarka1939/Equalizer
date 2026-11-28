@@ -140,6 +140,24 @@ def make_filter(ftype: str, fc: float, q: float = filters.BUTTERWORTH_Q, gain_db
     return f
 
 
+#: Channels a filter's "channels" list can name (0-based; the engine's mask is 32 bits).
+MAX_CHANNEL_INDEX = 31
+
+
+def validate_channels(f: Dict) -> None:
+    """An engine filter's optional "channels": the 0-based channels it is
+    limited to (Equalizer APO's Channel: scoping), a non-empty list of whole
+    numbers 0..MAX_CHANNEL_INDEX. Absent means every channel."""
+    if "channels" not in f:
+        return
+    ch = f["channels"]
+    if (not isinstance(ch, (list, tuple)) or not ch
+            or not all(isinstance(c, int) and not isinstance(c, bool)
+                       and 0 <= c <= MAX_CHANNEL_INDEX for c in ch)):
+        raise ValueError(f"filter channels must be a non-empty list of channel indices "
+                         f"0..{MAX_CHANNEL_INDEX}, got {ch!r}")
+
+
 def validate_engine_filter(f: Dict, sr: float = DEFAULT_SAMPLE_RATE) -> None:
     """validate_filter for a single biquad (a preset, set_filters): engine types only."""
     if f.get("type") not in ENGINE_TYPES:
@@ -147,6 +165,7 @@ def validate_engine_filter(f: Dict, sr: float = DEFAULT_SAMPLE_RATE) -> None:
                          f" (LS / HS and steep LP / HP are expanded first: layers.engine_filters)")
     if "slope_db" in f:
         raise ValueError("an engine filter has no slope_db (expand it first: layers.engine_filters)")
+    validate_channels(f)
     validate_filter(f, sr)
 
 

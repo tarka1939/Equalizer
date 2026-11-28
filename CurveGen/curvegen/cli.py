@@ -321,6 +321,12 @@ def cmd_eqapo(args: argparse.Namespace) -> int:
                if args.match_channels else "")
         )
         eqapo_export.write_multichannel_eqapo_config(args.output, multi, comment=comment)
+        if args.preset:
+            filters, gains = channels.engine_filters(multi)
+            export.write_filter_preset(args.preset, Path(args.output).stem, filters,
+                                       multi.preamp_db, description=f"Per-channel correction "
+                                       f"({', '.join(multi.labels)}) from {source}",
+                                       channel_gains_db=gains)
         return 0
 
     if args.mode == "parametric":
@@ -341,6 +347,9 @@ def cmd_eqapo(args: argparse.Namespace) -> int:
             args.output, list(curve.gains_db), band_hz=list(curve.fc_hz),
             preamp_db=curve.preamp_db, q=list(curve.q), comment=comment,
         )
+        if args.preset:
+            _write_peaking_preset(args, curve.fc_hz, curve.gains_db, curve.q,
+                                  curve.preamp_db, source)
         return 0
 
     band_hz, gains_db, preamp_db = _analyse(args)
@@ -348,7 +357,18 @@ def cmd_eqapo(args: argparse.Namespace) -> int:
         args.output, gains_db, band_hz=band_hz, preamp_db=preamp_db,
         q=args.q, comment=header,
     )
+    if args.preset:
+        _write_peaking_preset(args, band_hz, gains_db, [args.q] * len(band_hz),
+                              preamp_db, source)
     return 0
+
+
+def _write_peaking_preset(args, band_hz, gains_db, q, preamp_db, source) -> None:
+    """eqapo --preset: the same peaking filters as a version-2 preset."""
+    filters = [{"type": "PK", "fc": float(f), "q": float(qq), "gain_db": float(g)}
+               for f, g, qq in zip(band_hz, gains_db, q)]
+    export.write_filter_preset(args.preset, Path(args.output).stem, filters, preamp_db,
+                               description=f"Correction from {source}")
 
 
 # ── Subcommand: visualize ─────────────────────────────────────────────────────
@@ -460,6 +480,9 @@ def cmd_send(args: argparse.Namespace) -> int:
     if export.is_filter_preset(preset):
         filters, preamp = export.preset_to_filters(preset)
         curve_cmd = {"cmd": "set_filters", "filters": filters}
+        channel_gains = export.preset_to_channel_gains(preset)
+        if channel_gains:
+            curve_cmd["channel_gains_db"] = channel_gains
         fir = export.preset_to_fir(preset)
         fir_cmd = {"cmd": "set_fir", "taps": fir[0]} if fir else {"cmd": "clear_fir"}
     else:
@@ -660,6 +683,11 @@ def main(argv: "list[str] | None" = None) -> None:
                                "--channel-input L=left.wav --channel-input R=right.wav. "
                                "This is the usual shape for real measurements, since a "
                                "speaker is measured by playing the sweep through it alone.")
+    p_eqapo.add_argument("--preset", default=None,
+                          help="Also write the same correction as a filter preset (version 2) "
+                               "for this project's own engine (eq-curvegen send). With "
+                               "--channels / --channel-input each filter is limited to its "
+                               "channel and --match-channels trims become channel gains.")
     p_eqapo.add_argument("--match-channels", action="store_true",
                           help="Also correct level imbalance between channels, by "
                                "trimming louder channels down to the quietest. Off by "

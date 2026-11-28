@@ -13,6 +13,11 @@ Two versions, both read everywhere:
   ``fir``: ``{"sample_rate": Hz, "taps": [...]}``, at most
   fir.MAX_FIR_TAPS taps -- an EQ project's curve layer as a minimum-phase
   FIR, applied with ``set_fir`` and only valid at that sample rate.
+  A filter may carry ``channels`` (the 0-based channels it is limited to,
+  Equalizer APO's ``Channel:`` scoping) and the preset ``channel_gains_db``
+  (a gain per channel, Equalizer APO's ``Preamp`` under ``Channel:``, at
+  most MAX_CHANNEL_GAINS) -- what ``eqapo --channels ... --preset`` writes
+  for a per-speaker correction. Both go with ``set_filters``.
 """
 from __future__ import annotations
 
@@ -28,6 +33,11 @@ FILTER_SCHEMA_VERSION = 2
 #: Longest filter list a version-2 preset may carry: the engine's own limit
 #: (DSP::FilterBank::kMaxFilters, eq::kMaxFilters in the daemon).
 MAX_FILTERS = 128
+
+#: Per-channel gains a version-2 preset may carry, and their bound in dB:
+#: DSP::FilterBank::kMaxChannelGains / kMaxChannelGainDb (eq_state.h too).
+MAX_CHANNEL_GAINS = 8
+MAX_CHANNEL_GAIN_DB = 60.0
 
 
 def write_preset(
@@ -88,6 +98,7 @@ def write_filter_preset(
     description: str = "",
     fir_taps: Optional[Sequence[float]] = None,
     fir_sample_rate: Optional[int] = None,
+    channel_gains_db: Optional[Sequence[float]] = None,
 ) -> None:
     """Write a version-2 preset: a list of engine biquads (PK LSC HSC LP HP BP NO AP).
 
@@ -96,7 +107,8 @@ def write_filter_preset(
     project's LS / HS and steep LP / HP already expanded); each is validated
     with ``layers.validate_engine_filter`` and there may be at most MAX_FILTERS.
     ``fir_taps`` (with the ``fir_sample_rate`` they were designed for) adds
-    the optional FIR stage.
+    the optional FIR stage. A filter's ``channels`` and the
+    ``channel_gains_db`` scope the curve per channel (module docstring).
     """
     from .layers import validate_engine_filter as validate_filter
 
@@ -113,12 +125,19 @@ def write_filter_preset(
             "gain_db": round(float(f["gain_db"]), 2),
             "enabled": bool(f.get("enabled", True)),
         })
+        if f.get("channels") is not None:
+            out[-1]["channels"] = sorted(set(int(c) for c in f["channels"]))
     preset: dict = {
         "version":   FILTER_SCHEMA_VERSION,
         "name":      name,
         "preamp_db": round(float(preamp_db), 2),
         "filters":   out,
     }
+    if channel_gains_db is not None:
+        gains = [float(g) for g in channel_gains_db]
+        _validate_channel_gains(gains)
+        if any(abs(g) >= 0.005 for g in gains):   # all 0 dB: no gain stage
+            preset["channel_gains_db"] = [round(g, 2) for g in gains]
     if description:
         preset["description"] = description
     if fir_taps is not None:
@@ -136,6 +155,16 @@ def write_filter_preset(
     extra = f", FIR {len(preset['fir']['taps'])} taps at {preset['fir']['sample_rate']} Hz" \
         if "fir" in preset else ""
     print(f"[export] Preset saved to {path} ({len(out)} filters{extra})")
+
+
+def _validate_channel_gains(gains) -> None:
+    from math import isfinite
+
+    if (not isinstance(gains, list) or len(gains) > MAX_CHANNEL_GAINS
+            or not all(isinstance(g, (int, float)) and not isinstance(g, bool)
+                       and isfinite(g) and abs(g) <= MAX_CHANNEL_GAIN_DB for g in gains)):
+        raise ValueError(f"preset channel_gains_db must be a list of at most {MAX_CHANNEL_GAINS} "
+                         f"gains within +/-{MAX_CHANNEL_GAIN_DB:g} dB, got {gains!r}")
 
 
 def _validate_fir(fir_obj) -> None:
@@ -176,6 +205,8 @@ def read_preset(path: str) -> dict:
             validate_filter(f)
         if "fir" in data:
             _validate_fir(data["fir"])
+        if "channel_gains_db" in data:
+            _validate_channel_gains(data["channel_gains_db"])
         return data
 
     required = {"version", "name", "preamp_db", "bands"}
@@ -199,12 +230,20 @@ def preset_to_filters(preset: dict) -> tuple[list[dict], float]:
     """Extract (filters, preamp_db) from a loaded version-2 preset."""
     if not is_filter_preset(preset):
         raise ValueError("not a filter preset (version 2)")
-    filters = [
-        {"type": f["type"], "fc": float(f["fc"]), "q": float(f["q"]),
-         "gain_db": float(f["gain_db"]), "enabled": bool(f.get("enabled", True))}
-        for f in preset["filters"]
-    ]
+    filters = []
+    for f in preset["filters"]:
+        filters.append({"type": f["type"], "fc": float(f["fc"]), "q": float(f["q"]),
+                        "gain_db": float(f["gain_db"]), "enabled": bool(f.get("enabled", True))})
+        if "channels" in f:
+            filters[-1]["channels"] = [int(c) for c in f["channels"]]
     return filters, float(preset["preamp_db"])
+
+
+def preset_to_channel_gains(preset: dict) -> list[float]:
+    """A version-2 preset's per-channel gains in dB ([] if it has none)."""
+    if not is_filter_preset(preset):
+        return []
+    return [float(g) for g in preset.get("channel_gains_db", [])]
 
 
 def preset_to_fir(preset: dict) -> Optional[tuple[list[float], int]]:
