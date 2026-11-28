@@ -54,11 +54,11 @@ has a third, *offline* output path (`eq-curvegen eqapo`) that bypasses both
 the APO and the daemon entirely — see §6.
 
 For a step-by-step view of what actually executes, in order, see the two
-diagrams in [`docs/diagrams/`](docs/diagrams/):
-[`dsp_execution_pipeline.svg`](docs/diagrams/dsp_execution_pipeline.svg)
+diagrams in [`docs/diagrams/`](../diagrams):
+[`dsp_execution_pipeline.svg`](../diagrams/dsp_execution_pipeline.svg)
 (the RT audio path plus the Windows APO/WavEqTest/OverlapAdd side paths, §2
 and §7.1) and
-[`curvegen_data_flow_pipeline.svg`](docs/diagrams/curvegen_data_flow_pipeline.svg)
+[`curvegen_data_flow_pipeline.svg`](../diagrams/curvegen_data_flow_pipeline.svg)
 (measurement → correction → preset, §6, including the two feature-branch
 extensions that aren't merged into `main` yet).
 
@@ -321,7 +321,7 @@ handler, `get_state` will silently report stale values.
 
 ### 4.2 `IpcServer` — the JSON-line protocol
 
-Full protocol reference: [`shared/ipc_protocol.md`](shared/ipc_protocol.md).
+Full protocol reference: [`ipc_protocol.md`](ipc_protocol.md).
 Implementation notes not obvious from the protocol doc:
 
 - **Transport**: Unix domain socket at `/tmp/eq-daemon.sock` on Linux/macOS.
@@ -387,7 +387,7 @@ compile time via `BACKEND_PIPEWIRE` / `BACKEND_WASAPI` / `BACKEND_COREAUDIO`
   `libpipewire-0.3-dev`, so this file was only ever reviewed against the API
   (which fixed both callback signatures and a `pw_filter_get_dsp_buffer()` /
   `pw_filter_dequeue_buffer()` mix-up). Its first real compile, in the
-  `eq-linux` VM (`vm/README.md`), still failed on three more things a reading
+  `eq-linux` VM (`vm.md`), still failed on three more things a reading
   missed: a `struct spa_pod` forward declaration inside `namespace eq`,
   out-of-order designated initializers, and a const-ness difference in
   PipeWire 1.0's `spa_format_audio_raw_build()`. Its first *run* then found
@@ -440,7 +440,7 @@ link `DSP/` itself.
 - **Preset I/O** is direct JSON file read/write via `System.Text.Json`
   against `GUI/Models/EqPreset.cs` — it does not go through
   `CurveGen/curvegen/export.py`'s Python schema logic, but both are meant to
-  conform to the same [`shared/preset_schema.json`](shared/preset_schema.json).
+  conform to the same [`shared/preset_schema.json`](../../shared/preset_schema.json).
   Nothing enforces that the two independent (de)serializers stay compatible
   beyond manual convention.
 - **"Room Correction" button** (`RunCurveGenAsync`) shells out to the
@@ -655,7 +655,7 @@ smooth_octave               optional Harman)       joint refine of
   between speakers is exactly such a constant.
 
 - **`export.py`**: reads/writes the JSON preset format defined by
-  [`shared/preset_schema.json`](shared/preset_schema.json) — `write_preset`
+  [`shared/preset_schema.json`](../../shared/preset_schema.json) — `write_preset`
   doesn't itself validate against the JSON Schema (no `jsonschema.validate`
   call despite the dependency being present in `pyproject.toml`), it just
   hand-checks that `len(gains_db) == len(band_hz)`.
