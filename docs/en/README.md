@@ -169,6 +169,19 @@ Re-running `autoeq` on an existing project replaces only the auto layer; your
 graphic and parametric settings stay. `--json` writes a plot report (each
 layer, their sum, measured and predicted response) that the GUI draws.
 
+An EQ you already have comes in with `import`: an Equalizer APO config, or a
+Room EQ Wizard filter-settings text file (first line `Filter Settings file`). Its
+filters join the user layer and its `GraphicEQ` the curve layer, read by
+Equalizer APO's own rules. A file with a different EQ per speaker needs
+`--channel L` or `R`, since a project is one curve. Anything a project
+cannot hold (`Delay`, `Convolution`, ...) refuses the whole file and the
+project is left alone.
+
+```bash
+eq-curvegen import --input rew_filters.txt --project eq.json --eqapo eq.txt --preset engine.json
+eq-curvegen import --input "C:/Program Files/EqualizerAPO/config/config.txt" --channel L --project eq.json
+```
+
 ### Measurement methods
 
 Every method produces an impulse response, so all of the above works with any

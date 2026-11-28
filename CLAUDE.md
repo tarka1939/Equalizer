@@ -51,6 +51,7 @@ Equalizer/
 │       ├── excitation.py   # MLS + two-channel pink/white noise (H1) -> IR; method comparison
 │       ├── flatten.py      # Graphic solver: gains on a fixed 10-band grid
 │       ├── layers.py       # EQ project: auto-EQ + ISO graphic (10/15/31) + user filters + curve points -> one APO config
+│       ├── eqapo_import.py # Equalizer APO config / REW filter export -> an EQ project's user + curve layers
 │       ├── filters.py      # Filter types: the engine's 8 biquads, corner shelves LS/HS, Butterworth LP/HP; Equalizer APO's Filter syntax both ways
 │       ├── fir.py          # The curve layer: log-f interpolation (= GraphicEQ) and its minimum-phase FIR for set_fir
 │       ├── target.py       # Target / house curve ('Hz dB' file, REW format) the auto-EQ aims for instead of flat
@@ -58,7 +59,7 @@ Equalizer/
 │       ├── channels.py     # Channel layouts + per-channel curve containers
 │       ├── response.py     # Biquad cascade response model (mirrors DSP/Biquad.cpp)
 │       ├── export.py       # JSON preset write/read
-│       └── cli.py          # measure / eqapo / autoeq / layers / visualize / plot / send
+│       └── cli.py          # measure / eqapo / autoeq / layers / import / visualize / plot / send
 │   └── tools/              # Sweep capture + Farina deconvolution (needs sounddevice);
 │                            # (MLS / noise H1 deconvolution: curvegen/excitation.py);
 │                            # loopback.py: digital check of the live audio engine (needs soundcard)
@@ -300,7 +301,13 @@ English paths below; every file has a Polish twin under `docs/pl/`.
   corners, `BW Oct`); filters come back as `EqFilter` 3-tuples whose `.type`
   and `.bw_oct` `expected_db` honours. Add a filter type to
   `curvegen/filters.py`'s writer and reader together, or L2 can no longer
-  check that config.
+  check that config. `curvegen/eqapo_import.py` (`eq-curvegen import`, the
+  EQ tab's **Import Equalizer APO / REW file...**) reads the same syntax into
+  a project through the same `parse_eqapo_filter`, so a new type reaches it
+  too; `test_eqapo_import.py` holds an import to what `parse_eqapo` models.
+  It refuses a whole file on anything a project cannot hold (`Delay:`,
+  `Convolution:`, `Device:`, a gain past 30 dB, a channel-dependent chain
+  without `--channel`) rather than import part of it.
 - **Project filter types are not engine types.** A project may hold `LS` /
   `HS` (corner shelves with `slope_db`) and LP / HP with `slope_db` 24-48;
   the engine, the preset schema, `set_filters` and `EnginePreset` take only

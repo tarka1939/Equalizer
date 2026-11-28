@@ -978,6 +978,9 @@ konfiguracja Equalizer APO:
 | `user` | dowolny filtr Equalizer APO (`curvegen/filters.py`): `PK`, `LSC` / `HSC` (półka według środka i Q), `LS` / `HS` (półka według narożnika i nachylenia, do 12 dB/okt.), `LP` / `HP` (12 dB/okt. z Q albo 24 / 36 / 48 dB/okt. Butterwortha), `BP`, `NO`, `AP` | użytkownik |
 | `curve` | brak: punkty częstotliwość / wzmocnienie (`curvegen/fir.py`), odcinki proste w skali log-częstotliwości, końce trzymane | wpisane ręcznie albo plik `Hz dB` w stylu REW (`layers --curve PLIK`); +/-30 dB, najwyżej 2000 punktów |
 
+Warstwy `user` i `curve` można też wypełnić z konfiguracji Equalizer APO
+albo eksportu filtrów z REW (`eq-curvegen import`, niżej).
+
 Preamp to `"auto"` — minus największe podbicie *sumy* w zakresie
 10 Hz–20 kHz, więc połączony łańcuch nie może przesterować — albo stała
 wartość. Każdy filtr jest zapisywany w pisowni samego Equalizer APO, więc
@@ -1053,6 +1056,37 @@ tylko dla jednej częstotliwości próbkowania, więc oba odmawiają, gdy
 jest wychwytywana: backend po ponownym `Prepare()` odtwarza te same
 współczynniki, a częstotliwości krzywej skalują się wtedy o stosunek
 nowa/stara, dopóki preset nie zostanie zrobiony i wysłany od nowa (L5.4k).
+
+**Import konfiguracji (`curvegen/eqapo_import.py`, `eq-curvegen import`).**
+W drugą stronę: konfiguracja Equalizer APO albo eksport filtrów z Room EQ
+Wizard (Equalizer APO czyta go przez `Include:`) jest wczytywana do projektu.
+Linie `Filter` przechodzą przez ten sam `filters.parse_eqapo_filter`, więc
+każda pisownia z powyższego jest rozumiana, i trafiają do warstwy `user`
+(wyłączone zostają, jako wyłączone; półka narożnikowa przychodzi jako półka
+środkowa o tej samej odpowiedzi; `BW Oct` staje się Q przy częstotliwości
+projektu). Linie `GraphicEQ` trafiają do warstwy `curve`. Kilka linii się
+sumuje, jak w Equalizer APO. Każda jest odcinkowo liniowa w log-f, więc suma
+jest dokładnie taką krzywą na sumie zbiorów ich punktów, i import dodaje się
+w ten sam sposób do krzywej, która już jest. Linie `Preamp` są sumowane i
+zgłaszane; zastępują `"auto"` projektu tylko z `--use-preamp`. `Include:`
+jest śledzone względem pliku, który go zawiera, najwyżej 8 poziomów, a cykl
+jest odrzucany. Eksport z REW jest rozpoznawany po pierwszej linii
+(`Filter Settings file`); jego linie nagłówka i nieużywane miejsca `None`
+są pomijane, a plik w cp1252 (REW na Windows) jest tak czytany. Projekt to
+jedna krzywa dla wszystkich kanałów. Konfiguracja, której linie `Channel:`
+dają kanałom stereo różne łańcuchy, jest odrzucana, chyba że
+`--channel L` (albo `R`, albo numer od 1) wybierze jeden. Wszystko inne
+(`Delay:`, `Convolution:`, `Copy:`, `Device:`, `Stage:`, `If:`, wtyczka)
+jest czymś, czego projekt nie pomieści, więc cały plik jest odrzucany ze
+wskazaniem winnej linii; tak samo filtr, którego projekt nie przyjmuje
+(wzmocnienie ponad 30 dB, Fc ponad Nyquistem, jak `Fc 124.426 Hz`). Projekt
+jest zapisywany dopiero po wczytaniu całego pliku.
+`tests/test_eqapo_import.py` sprawdza zaimportowane projekty względem modelu
+`loopback.parse_eqapo` tego samego pliku: 1e-6 dB dla eksportu z REW i
+konfiguracji dwukanałowej, i tyle samo dla wyrenderowanego projektu ze
+wszystkimi warstwami i typami filtrów. Względem oryginalnego projektu ten
+render różni się o najwyżej 0,01 dB, czyli zaokrąglenie konfiguracji do
+dwóch miejsc po przecinku.
 
 ## 7. Znane problemy i rozbieżności
 
@@ -1341,6 +1375,7 @@ częścią celu `WavEqTest`.
 | Kanały i eksport wielokanałowy | `CurveGen/tests/test_channels.py`, `CurveGen/tests/test_eqapo_multichannel.py`, `CurveGen/tests/test_cli_channels.py` | Tabela układów względem udokumentowanych skrótów Equalizer APO (łącznie z `LFE` zamiast `SUB`, mono na `C`, numeryczny fallback), parsowanie specyfikacji kanałów (przecinek/spacja, `all`, numery od 1, kolejność, duplikaty i każda ścieżka odrzucenia), walidacja `ChannelCurve`/`MultiChannelCurve` i wspólny preamp najgorszego przypadku, matematyka przesunięć poziomu (tylko cięcia, nigdy podbicia). Testy eksportu utrwalają dwie własności kolejności — globalny preamp przed pierwszym `Channel:`, końcowe `Channel: all` — plus numerację filtrów w kanałach i przycięcie poziomu wewnątrz bloku. Testy CLI przepuszczają dwa *różne* syntetyczne pomieszczenia (mod 70 Hz po lewej, dołek 3 kHz po prawej) przez obie formy wejścia i oba tryby solvera, sprawdzając, że właściwy filtr ląduje na właściwym głośniku i że oba kanały nie dostają tej samej krzywej. |
 | Solver parametryczny (dowolne Fc/Q/gain) | `CurveGen/tests/test_parametric.py`, `CurveGen/tests/test_cli_parametric.py` | Przypadek akceptacyjny z issue #4 (+10 dB przy 90 Hz Q 6: sąsiedzi zaburzeni <1 dB, a stała siatka ma ten sam przypadek *oblać*), odzyskanie pomieszczenia z czterema defektami do <1 dB z filtrem o poprawnym znaku przy każdym defekcie, pokonanie stałej siatki w jej najlepszym przypadku i przy szerokim nachyleniu, zgodność z ograniczeniami wzmocnienia/Q/częstotliwości, budżet filtrów, kolejność, niedodatni preamp, zdegenerowane ścieżki zerowego budżetu i płaskiego pomieszczenia, Harman przechylający dostarczoną krzywą oraz scalanie pokrywających się filtrów. Testy CLI przechodzą przez prawdziwy argparse od początku do końca na odpowiedzi impulsowej w postaci zamkniętej i sprawdzają Fc/Q/gain każdego filtra w wyemitowanej konfiguracji Equalizer APO, plus to, że pominięcie `--mode` daje bajt w bajt to samo co `--mode parametric` (domyślne od 2026-11-28), a `--mode graphic` to dawne wyjście dziesięciopasmowe bez zmian. |
 | Typy filtrów i składnia Filter Equalizer APO | `CurveGen/tests/test_filters.py` | Kształty nowych biquadów przy 44,1–192 kHz, Q Butterwortha i LP/HP 12–48 dB/okt. względem analogowej charakterystyki Butterwortha, półki narożne (wzmocnienie po obu stronach, połowa wzmocnienia w przesuniętym środku, zamiana S/Q w obie strony, odrzucenie za Nyquistem), złe nachylenia, każda reguła `parse_eqapo_filter` (aliasy, domyślne Q, `Q 0`, pisownie półek, BW Oct przy danej częstotliwości, reguła tysięcy, odrzucenia), zapisywane pisownie APO, projekt ze wszystkimi typami odczytany z powrotem przez `loopback.parse_eqapo` do 0,01 dB, `engine_filters` rozwijające się tylko do typów silnika i sumujące się do odpowiedzi projektu |
+| Import konfiguracji | `CurveGen/tests/test_eqapo_import.py` | Wyrenderowany projekt ze wszystkimi warstwami i typami filtrów wczytany z powrotem (do 1e-6 dB względem modelu `loopback.parse_eqapo`, 0,01 dB względem źródła), eksport z REW w cp1252 (nagłówek, `None`, `Modal`, `LS 6dB`, `OFF`, `BW Oct`, `8.000` = 8 kHz), `Channel:` odrzucane bez `--channel` i łańcuch każdego kanału z nim, linie `GraphicEQ` sumowane dokładnie, `Include:` śledzone i cykl odrzucany, każde nieobsługiwane polecenie i zła wartość odrzucające cały plik z numerem linii i nietkniętym projektem, `BW Oct` przy częstotliwości projektu, dodawanie a `--replace` oraz CLI (podsumowanie raportu, wyjścia, kody wyjścia) |
 | Warstwowy projekt EQ | `CurveGen/tests/test_layers.py` | Zestawy pasm ISO i ich wartości stałego Q, PK identyczny z `response.py`, półki RBJ (pełne wzmocnienie z jednej strony, połowa przy Fc), walidacja filtrów i projektów, przejście tam i z powrotem z zachowaniem nieznanych kluczy, suma warstw i automatyczny preamp, wyłączone warstwy/filtry, przełączenie zestawu pasm z zachowaniem kształtu, pomijanie pasm przy Nyquiście i 0 dB, tekst dla APO (bez Fc z trzema miejscami po przecinku, postać `LSC`, Preamp na początku, `OFF`), odczytanie go z powrotem przez `loopback.parse_eqapo` z półkami zgodnymi z modelem do 0,01 dB, `autoeq` dopasowujący znane pomieszczenie (przewidywane RMS < 0,3× zmierzonego), ponowne dopasowanie zachowujące warstwy użytkownika, `layers --bands` oraz płaskie pomieszczenie zapisujące płaską konfigurację z kodem wyjścia 0 |
 | Matematyka krzywej korekcji | `CurveGen/tests/test_flatten.py` | Płaskie wejście/zerowa korekcja, odwrócenie podbicia, samoznoszenie przy 1 kHz zmierzone na *dostarczonej* odpowiedzi (§6), obcinanie, znak automatycznego preampu, mieszanie z Harmanem, dowolna liczba pasm. Plus `TestCascadeSolver`: pomieszczenie w postaci zamkniętej (dwa filtry szczytowe w środkach pasm) skorygowane do <0,5 dB w najgorszym przypadku, stosunek reszt kaskadowej i punktowej, już płaskie pasmo nieuszkodzone przez dużą korekcję sąsiada, zgodność z ograniczeniami, zgodność z punktowym, gdy pasma są zbyt daleko, by się nakładać, zachowanie przy szerokopasmowym nachyleniu i ograniczenie rzadkich pasm. Kilka testów celowo sprawdza *błędne* odpowiedzi starego solvera, żeby defekt pozostał utrwalony. |
 | Serializacja presetów | `CurveGen/tests/test_export.py` | Przejście tam i z powrotem, błędy niezgodności schematu, tworzenie katalogów |

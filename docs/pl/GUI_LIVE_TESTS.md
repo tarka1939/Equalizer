@@ -102,6 +102,12 @@ Niczego nie odtwarza.
     do 12 dB/okt.), LP / HP (12 dB/okt. z Q albo 24 / 36 / 48 dB/okt.
     Butterwortha), BP, NO, AP. Pole, którego typ nie używa, jest wyszarzone.
   - **Add filter** i **Remove** zmieniają listę.
+  - **Import Equalizer APO / REW file...** dodaje filtry konfiguracji albo
+    eksportu filtrów z REW do tej listy, a jej `GraphicEQ` do warstwy krzywej
+    (`eq-curvegen import`). Przy pliku z innym EQ dla każdego kanału pyta,
+    czy wziąć lewy (L), czy prawy (R). Nic nie jest stosowane ani
+    odtwarzane; plik, którego nie da się pomieścić, jest odrzucany w całości
+    z powodem w podsumowaniu, a projekt zostaje bez zmian.
 - **Warstwa 4: Krzywa.**
   - Punkty częstotliwość / wzmocnienie; między nimi odcinki proste na osi
     log-częstotliwości, poza końcami wartość trzymana. ±30 dB.

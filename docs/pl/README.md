@@ -177,6 +177,19 @@ warstwę auto; Twoje ustawienia graficzne i parametryczne zostają. `--json`
 zapisuje raport wykresów (każda warstwa, ich suma, odpowiedź zmierzona i
 przewidywana), który rysuje GUI.
 
+EQ, które już masz, wczytuje `import`: konfigurację Equalizer APO albo
+tekstowy plik ustawień filtrów z Room EQ Wizard (pierwsza linia `Filter Settings file`). Jego
+filtry dołączają do warstwy użytkownika, a `GraphicEQ` do warstwy krzywej,
+czytane według reguł samego Equalizer APO. Plik z innym EQ dla każdego
+głośnika wymaga `--channel L` albo `R`, bo projekt to jedna krzywa. Cokolwiek,
+czego projekt nie pomieści (`Delay`, `Convolution`, ...), odrzuca cały plik,
+a projekt zostaje nietknięty.
+
+```bash
+eq-curvegen import --input rew_filters.txt --project eq.json --eqapo eq.txt --preset engine.json
+eq-curvegen import --input "C:/Program Files/EqualizerAPO/config/config.txt" --channel L --project eq.json
+```
+
 ### Metody pomiaru
 
 Każda metoda daje odpowiedź impulsową, więc wszystko powyżej działa z każdą z

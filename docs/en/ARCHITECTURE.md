@@ -925,6 +925,9 @@ filters add in dB) and written as one Equalizer APO config:
 | `user` | any of Equalizer APO's filters (`curvegen/filters.py`): `PK`, `LSC` / `HSC` (shelf by centre and Q), `LS` / `HS` (shelf by corner and slope, up to 12 dB/oct), `LP` / `HP` (12 dB/oct with Q, or 24 / 36 / 48 dB/oct Butterworth), `BP`, `NO`, `AP` | the user |
 | `curve` | none: frequency / gain points (`curvegen/fir.py`), straight lines in log-frequency, ends held | typed in, or a REW-style `Hz dB` file (`layers --curve FILE`); +/-30 dB, at most 2000 points |
 
+The `user` and `curve` layers can also be filled from an Equalizer APO
+config or a REW filter export (`eq-curvegen import`, below).
+
 The preamp is `"auto"` -- minus the largest boost of the *sum* over
 10 Hz-20 kHz, so the combined chain cannot clip -- or a fixed value. Each
 filter is written in Equalizer APO's own spelling, so the file reads the way
@@ -993,6 +996,35 @@ so both refuse a daemon whose `get_state` reports another rate. A later
 graph rate change is not caught: the backend replays the same taps after
 its re-`Prepare()`, and the curve's frequencies then scale by new/old rate
 until the preset is made and sent again (L5.4k).
+
+**Importing a config (`curvegen/eqapo_import.py`, `eq-curvegen import`).**
+The other way round: an Equalizer APO config, or a Room EQ Wizard filter
+export (Equalizer APO reads one through `Include:`), is read into a project.
+`Filter` lines go through the same `filters.parse_eqapo_filter`, so every
+spelling above is understood, and land in the `user` layer (OFF ones stay,
+switched off; a corner shelf arrives as the centre shelf with the same
+response; `BW Oct` becomes a Q at the project's rate). `GraphicEQ` lines go
+to the `curve` layer. Several lines add up, as in Equalizer APO. Each one is
+piecewise linear in log-f, so the sum is exactly such a curve on the union
+of their points, and an import adds to a curve already there the same way.
+`Preamp` lines are summed and reported; they replace the project's `"auto"`
+only with `--use-preamp`. `Include:` is followed relative to the including
+file, at most 8 deep, and a cycle is refused. A REW export is recognised by
+its first line (`Filter Settings file`); its header lines and unused `None`
+slots are skipped, and a cp1252 file (REW on Windows) is read as such.
+A project is one curve for every channel. A config whose `Channel:` lines
+give the stereo channels different chains is refused unless `--channel L`
+(or `R`, or a 1-based number) picks one. Anything else (`Delay:`,
+`Convolution:`, `Copy:`, `Device:`, `Stage:`, `If:`, a plugin) is
+something a project cannot hold, so the whole file is refused with the
+offending line, and so is a filter the project refuses (a gain past 30 dB,
+an Fc past Nyquist such as `Fc 124.426 Hz`). The project is written only
+after the whole file has been read. `tests/test_eqapo_import.py` checks
+imported projects against `loopback.parse_eqapo`'s model of the same file:
+1e-6 dB for a REW export and a two-channel config, and the same for a
+render of a project with every layer and filter type. Against the original
+project that render differs by up to 0.01 dB, the config's two-decimal
+rounding.
 
 ## 7. Known issues and discrepancies
 
@@ -1273,6 +1305,7 @@ of the `WavEqTest` target.
 | Channels and multichannel export | `CurveGen/tests/test_channels.py`, `CurveGen/tests/test_eqapo_multichannel.py`, `CurveGen/tests/test_cli_channels.py` | Layout table against Equalizer APO's documented acronyms (incl. `LFE` not `SUB`, mono at `C`, numeric fallback), channel-spec parsing (comma/space, `all`, 1-based numbers, order, duplicates, and every rejection path), `ChannelCurve`/`MultiChannelCurve` validation and shared-worst-case preamp, level-offset maths (cuts only, never boosts). Export tests pin the two ordering properties — global preamp before the first `Channel:`, trailing `Channel: all` — plus per-channel filter numbering and the in-block level trim. CLI tests drive two *different* synthetic rooms (a 70 Hz mode on the left, a 3 kHz dip on the right) through both input forms and both solver modes, asserting the right filter lands on the right speaker and that the two channels do not get the same curve. |
 | Parametric solver (free Fc/Q/gain) | `CurveGen/tests/test_parametric.py`, `CurveGen/tests/test_cli_parametric.py` | The issue #4 acceptance case (+10 dB at 90 Hz Q 6: neighbours disturbed <1 dB, and the fixed grid asserted to *fail* the same case), recovery of a four-defect room to <1 dB with a correctly-signed filter near each defect, beating the fixed grid on its own best case and on a broad tilt, gain/Q/frequency bound compliance, filter budget, ordering, non-positive preamp, zero-budget and flat-room degenerate paths, Harman tilting the delivered curve, and the coincident-filter merge. CLI tests drive real argparse end to end against a closed-form impulse response and assert the emitted Equalizer APO config's Fc/Q/gain per filter, plus that omitting `--mode` is byte-identical to `--mode parametric` (the default since 2026-11-28) and that `--mode graphic` is the old ten-band output unchanged. |
 | Filter types and Equalizer APO's Filter syntax | `CurveGen/tests/test_filters.py` | The new biquads' shapes at 44.1-192 kHz, Butterworth Qs and 12-48 dB/oct LP/HP against the analog Butterworth magnitude, corner shelves (gain each side, half gain at the moved centre, S/Q conversion both ways, past-Nyquist refusal), bad slopes, every `parse_eqapo_filter` rule (aliases, default Qs, `Q 0`, shelf spellings, BW Oct at the rate, thousands rule, refusals), the APO spellings written, a project with every type parsed back by `loopback.parse_eqapo` to 0.01 dB, `engine_filters` expanding to engine types only and summing to the project's response |
+| Config import | `CurveGen/tests/test_eqapo_import.py` | A rendered project with every layer and filter type read back (within 1e-6 dB of `loopback.parse_eqapo`'s model, 0.01 dB of the source), a REW export in cp1252 (header, `None`, `Modal`, `LS 6dB`, `OFF`, `BW Oct`, `8.000` = 8 kHz), `Channel:` refused without `--channel` and each channel's chain with it, `GraphicEQ` lines summed exactly, `Include:` followed and a cycle refused, every unsupported command and bad value refusing the whole file with its line and the project untouched, `BW Oct` at the project's rate, add vs `--replace`, and the CLI (report summary, outputs, exit codes) |
 | Layered EQ project | `CurveGen/tests/test_layers.py` | ISO band sets and their constant-Q values, PK identical to `response.py`, RBJ shelves (full gain one side, half at Fc), validation of filters and projects, round trip keeping unknown keys, layer sum and auto preamp, disabled layers/filters, band-set switch keeping the shape, Nyquist and 0 dB band skipping, the APO text (no three-decimal Fc, `LSC` form, Preamp first, `OFF`), `loopback.parse_eqapo` reading it back with shelves modelled to 0.01 dB, `autoeq` fitting a known room (predicted RMS < 0.3x measured), re-fit keeping the user's layers, `layers --bands`, and a flat room writing a flat config with exit 0 |
 | Correction-curve math | `CurveGen/tests/test_flatten.py` | Flat-input/zero-correction, boost inversion, 1kHz self-cancellation measured on the *delivered* response (§6), clipping, auto-preamp sign, Harman blending, arbitrary band counts. Plus `TestCascadeSolver`: a closed-form room (two peaking filters at band centres) corrected to <0.5 dB worst-case, cascade-vs-pointwise residual ratio, an already-flat band left undamaged by a large neighbouring correction, bound compliance, agreement with pointwise when bands are too far apart to overlap, broadband-tilt behaviour, and the sparse-band limitation. Several tests deliberately assert the *old* solver's wrong answers so the defect stays pinned. |
 | Preset serialization | `CurveGen/tests/test_export.py` | Round-trip, schema-mismatch errors, directory creation |

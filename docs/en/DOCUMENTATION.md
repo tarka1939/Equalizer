@@ -273,6 +273,11 @@ written as one Equalizer APO config:
 The preamp defaults to `auto`: it is set to minus the largest boost of the
 combined curve, so the result cannot clip.
 
+`eq-curvegen import` (and the EQ tab's **Import Equalizer APO / REW file...**)
+reads an existing Equalizer APO config or a Room EQ Wizard filter export into
+the `user` and `curve` layers, by Equalizer APO's own rules, and refuses a
+whole file it cannot hold (`ARCHITECTURE.md` §6.3).
+
 ### 7.5 Commands
 
 | Command | What it does |
@@ -281,6 +286,7 @@ combined curve, so the result cannot clip.
 | `eq-curvegen eqapo` | measurement → Equalizer APO config (parametric by default; `--mode graphic`) |
 | `eq-curvegen autoeq` | IR → auto layer of an EQ project (`--project`) |
 | `eq-curvegen layers` | EQ project → Equalizer APO config, plot, band-set switch (`--bands`) |
+| `eq-curvegen import` | Equalizer APO config / REW filter export → an EQ project's user and curve layers |
 | `eq-curvegen visualize` | 4-stage report: measured, curve, predicted, measured after |
 | `eq-curvegen plot` | response and correction chart |
 | `eq-curvegen send` | push a JSON preset to the running daemon |

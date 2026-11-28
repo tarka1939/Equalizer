@@ -279,6 +279,11 @@ zapisane jako jedna konfiguracja Equalizer APO:
 Preamp domyślnie jest `auto`: ustawiany na minus największe podbicie
 połączonej krzywej, więc wynik nie może przesterować.
 
+`eq-curvegen import` (i **Import Equalizer APO / REW file...** na karcie EQ)
+wczytuje istniejącą konfigurację Equalizer APO albo eksport filtrów z Room
+EQ Wizard do warstw `user` i `curve`, według reguł samego Equalizer APO, i
+odrzuca w całości plik, którego nie da się pomieścić (`ARCHITECTURE.md` §6.3).
+
 ### 7.5 Polecenia
 
 | Polecenie | Co robi |
@@ -287,6 +292,7 @@ połączonej krzywej, więc wynik nie może przesterować.
 | `eq-curvegen eqapo` | pomiar → konfiguracja Equalizer APO (domyślnie parametryczna; `--mode graphic`) |
 | `eq-curvegen autoeq` | IR → warstwa auto projektu EQ (`--project`) |
 | `eq-curvegen layers` | projekt EQ → konfiguracja Equalizer APO, wykres, zmiana zestawu pasm (`--bands`) |
+| `eq-curvegen import` | konfiguracja Equalizer APO / eksport filtrów z REW → warstwy user i curve projektu EQ |
 | `eq-curvegen visualize` | 4-etapowy raport: zmierzone, krzywa, przewidywane, zmierzone po |
 | `eq-curvegen plot` | wykres odpowiedzi i korekcji |
 | `eq-curvegen send` | wysyła preset JSON do działającego demona |

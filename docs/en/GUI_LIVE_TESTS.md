@@ -100,6 +100,12 @@ plays nothing.
     LP / HP (12 dB/oct with Q, or 24 / 36 / 48 dB/oct Butterworth), BP, NO,
     AP. A field the type does not use is greyed out.
   - **Add filter** and **Remove** change the list.
+  - **Import Equalizer APO / REW file...** adds a config's or a REW filter
+    export's filters to this list and its `GraphicEQ` to the curve layer
+    (`eq-curvegen import`). For a file with a different EQ per channel it
+    asks whether to take the left (L) or the right (R) one. Nothing is
+    applied or played; a file it cannot hold is refused whole, with the
+    reason in the summary, and the project stays as it was.
 - **Layer 4: Curve.**
   - Frequency / gain points; straight lines between them on a log-frequency
     axis, held flat beyond the ends. ±30 dB.
