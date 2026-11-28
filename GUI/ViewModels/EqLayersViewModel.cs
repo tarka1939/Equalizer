@@ -76,29 +76,54 @@ public sealed class BandRow : ReactiveObject
     public string GainText => _gain.ToString("+0.0;-0.0;0.0", CultureInfo.InvariantCulture);
 }
 
-/// <summary>One user parametric filter (PK / LSC / HSC).</summary>
+/// <summary>One user filter: any of EqFilter.Types, with a slope for LS / HS / LP / HP.</summary>
 public sealed class UserFilterRow : ReactiveObject
 {
     private readonly Action _changed;
     private int _typeIndex;
-    private double _fc, _q, _gain;
+    private double _fc, _q, _gain, _slope;
     private bool _enabled;
 
     public UserFilterRow(EqFilter f, Action changed)
     {
         _typeIndex = Math.Max(0, Array.IndexOf(EqFilter.Types, f.Type));
         _fc = f.Fc; _q = f.Q; _gain = f.GainDb; _enabled = f.Enabled;
+        _slope = f.SlopeDb ?? 12;
         _changed = changed;
     }
 
-    public IReadOnlyList<string> TypeNames { get; } = new[] { "PK (peak)", "LSC (low shelf)", "HSC (high shelf)" };
-    public int TypeIndex { get => _typeIndex; set => Set(ref _typeIndex, Math.Clamp(value, 0, 2)); }
+    /// <summary>Same order as EqFilter.Types.</summary>
+    public IReadOnlyList<string> TypeNames { get; } = new[]
+    {
+        "PK (peak)", "LSC (low shelf, centre, Q)", "HSC (high shelf, centre, Q)",
+        "LS (low shelf, corner, slope)", "HS (high shelf, corner, slope)",
+        "LP (low-pass)", "HP (high-pass)", "BP (band-pass)", "NO (notch)", "AP (all-pass)",
+    };
+    public int TypeIndex
+    {
+        get => _typeIndex;
+        set
+        {
+            Set(ref _typeIndex, Math.Clamp(value, 0, EqFilter.Types.Length - 1));
+            this.RaisePropertyChanged(nameof(HasSlope));
+            this.RaisePropertyChanged(nameof(UsesGain));
+            this.RaisePropertyChanged(nameof(UsesQ));
+        }
+    }
+    public string Type => EqFilter.Types[_typeIndex];
     public double Fc { get => _fc; set => Set(ref _fc, value); }
     public double Q { get => _q; set => Set(ref _q, value); }
     public double GainDb { get => _gain; set => Set(ref _gain, value); }
+    /// <summary>dB/oct: LS / HS up to 12; LP / HP 12, 24, 36 or 48 (others snap to the nearest on save).</summary>
+    public double SlopeDb { get => _slope; set { Set(ref _slope, value); this.RaisePropertyChanged(nameof(UsesQ)); } }
     public bool Enabled { get => _enabled; set => Set(ref _enabled, value); }
 
-    public EqFilter ToFilter() => new(EqFilter.Types[_typeIndex], _fc, _q, _gain, _enabled);
+    public bool HasSlope => EqFilter.HasSlope(Type);
+    public bool UsesGain => EqFilter.UsesGain(Type);
+    /// <summary>A corner shelf takes its shape from the slope; a steep LP / HP is Butterworth.</summary>
+    public bool UsesQ => Type is not ("LS" or "HS") && !(Type is "LP" or "HP" && _slope > 12);
+
+    public EqFilter ToFilter() => new(Type, _fc, _q, _gain, _enabled, HasSlope ? _slope : null);
 
     private void Set<T>(ref T field, T value, [System.Runtime.CompilerServices.CallerMemberName] string? name = null)
     {

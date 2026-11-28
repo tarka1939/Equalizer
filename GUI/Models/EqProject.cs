@@ -9,12 +9,32 @@ using System.Text.Json.Nodes;
 
 namespace EqualizerGUI.Models;
 
-/// <summary>One filter of an EQ project layer (CurveGen/curvegen/layers.py FILTER).</summary>
-public sealed record EqFilter(string Type, double Fc, double Q, double GainDb, bool Enabled = true)
+/// <summary>
+/// One filter of an EQ project layer (CurveGen/curvegen/layers.py FILTER;
+/// the types are curvegen/filters.py's).
+///
+/// <see cref="EngineTypes"/> are single biquads, Equalizer APO's: what a
+/// version-2 preset and the daemon's set_filters carry. A project filter may
+/// also be a corner shelf, LS / HS, with a slope in dB/oct (Equalizer APO's
+/// "LS 12dB"), and an LP / HP may be 24, 36 or 48 dB/oct (Butterworth);
+/// CurveGen expands those into engine biquads. <see cref="SlopeDb"/> is null
+/// for every other type.
+/// </summary>
+public sealed record EqFilter(string Type, double Fc, double Q, double GainDb, bool Enabled = true, double? SlopeDb = null)
 {
-    public static readonly string[] Types = { "PK", "LSC", "HSC" };
+    /// <summary>Project types; the first three keep their old indices (the GUI's combo box).</summary>
+    public static readonly string[] Types = { "PK", "LSC", "HSC", "LS", "HS", "LP", "HP", "BP", "NO", "AP" };
+    /// <summary>DSP::FilterType / the daemon's FilterKind, in that order.</summary>
+    public static readonly string[] EngineTypes = { "PK", "LSC", "HSC", "LP", "HP", "BP", "NO", "AP" };
+    /// <summary>filters.PASS_SLOPES: an LP / HP's slopes.</summary>
+    public static readonly double[] PassSlopes = { 12, 24, 36, 48 };
+    public const double MaxShelfSlopeDb = 12.0;
 
-    public string Display => $"{Type,-3} {Fc,8:0.0} Hz  Q {Q,5:0.00}  {GainDb,6:+0.00;-0.00} dB";
+    public static bool HasSlope(string type) => type is "LS" or "HS" or "LP" or "HP";
+    public static bool UsesGain(string type) => type is "PK" or "LSC" or "HSC" or "LS" or "HS";
+
+    public string Display => $"{Type,-3} {Fc,8:0.0} Hz  Q {Q,5:0.00}  {GainDb,6:+0.00;-0.00} dB" +
+                             (SlopeDb is { } s ? $"  {s:0.#} dB/oct" : "");
 }
 
 /// <summary>One point of the curve layer (CurveGen/curvegen/fir.py): a gain at a frequency.</summary>
@@ -180,7 +200,8 @@ public sealed class EqProject
         if (Layer(layer)["filters"] is not JsonArray arr) return list;
         foreach (var f in arr.OfType<JsonObject>())
             list.Add(new EqFilter(((string?)f["type"] ?? "PK").ToUpperInvariant(), Num(f["fc"], 1000),
-                                  Num(f["q"], 1), Num(f["gain_db"]), Flag(f["enabled"])));
+                                  Num(f["q"], 1), Num(f["gain_db"]), Flag(f["enabled"]),
+                                  f["slope_db"] is JsonValue ? Num(f["slope_db"], 12) : null));
         return list;
     }
 
@@ -196,10 +217,14 @@ public sealed class EqProject
     {
         var arr = new JsonArray();
         foreach (var f in filters.Select(Clamp))
-            arr.Add(new JsonObject
+        {
+            var o = new JsonObject
             {
                 ["type"] = f.Type, ["fc"] = f.Fc, ["q"] = f.Q, ["gain_db"] = f.GainDb, ["enabled"] = f.Enabled,
-            });
+            };
+            if (f.SlopeDb is { } s) o["slope_db"] = s;
+            arr.Add(o);
+        }
         Layer("user")["filters"] = arr;
     }
 
@@ -213,7 +238,18 @@ public sealed class EqProject
             Fc = Math.Round(Math.Clamp(Finite(f.Fc, 1000), 10, nyq * 0.95), 2),
             Q = Math.Round(Math.Clamp(Finite(f.Q, 1), 0.1, 30), 3),
             GainDb = Math.Round(Math.Clamp(Finite(f.GainDb, 0), -FilterLimitDb, FilterLimitDb), 2),
+            SlopeDb = ClampSlope(type, f.SlopeDb),
         };
+    }
+
+    /// <summary>A slope layers.py accepts: LP / HP to the nearest of 12/24/36/48, LS / HS within 1..12; none for the rest.</summary>
+    public static double? ClampSlope(string type, double? slope)
+    {
+        if (!EqFilter.HasSlope(type)) return null;
+        double s = Finite(slope ?? 12, 12);
+        if (type is "LP" or "HP")
+            return EqFilter.PassSlopes.OrderBy(p => Math.Abs(p - s)).First();
+        return Math.Round(Math.Clamp(s, 1, EqFilter.MaxShelfSlopeDb), 1);
     }
 
     private static double Finite(double v, double fallback) => double.IsFinite(v) ? v : fallback;

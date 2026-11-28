@@ -134,6 +134,37 @@ public class EqLayersTests : IDisposable
     }
 
     [Fact]
+    public void Project_FilterTypesAndSlopes_AreKeptAndClamped()
+    {
+        var path = Path.Combine(_t.Path, "p.json");
+        var p = EqProject.New();
+        p.SetUserFilters(new[]
+        {
+            new EqFilter("LS", 100, 1, 4, SlopeDb: 9),
+            new EqFilter("HS", 8000, 1, -2, SlopeDb: 40),        // a shelf is at most 12 dB/oct
+            new EqFilter("HP", 30, 0.7071, 0, SlopeDb: 30),      // snaps to 24
+            new EqFilter("LP", 18000, 0.7071, 0),                // no slope given: 12
+            new EqFilter("PK", 1000, 2, 1, SlopeDb: 24),         // PK has none
+            new EqFilter("NO", 50, 30, 0), new EqFilter("BP", 2000, 0.5, 0), new EqFilter("AP", 500, 0.7, 0),
+        });
+        p.Save(path);
+
+        var u = EqProject.Load(path).Filters("user");
+        Assert.Equal(new[] { "LS", "HS", "HP", "LP", "PK", "NO", "BP", "AP" }, u.Select(f => f.Type));
+        Assert.Equal(new double?[] { 9, 12, 24, 12, null, null, null, null }, u.Select(f => f.SlopeDb));
+        var json = File.ReadAllText(path);
+        Assert.Equal(4, json.Split("slope_db").Length - 1);
+
+        var rows = u.Select(f => new UserFilterRow(f, () => { })).ToList();
+        Assert.Equal(new[] { false, false, false, true, true, true, true, true }, rows.Select(r => r.UsesQ));
+        Assert.Equal(new[] { true, true, false, false, true, false, false, false }, rows.Select(r => r.UsesGain));
+        Assert.Equal(u, rows.Select(r => r.ToFilter()));
+        rows[4].TypeIndex = Array.IndexOf(EqFilter.Types, "LP");
+        Assert.True(rows[4].HasSlope);
+        Assert.Equal(new EqFilter("LP", 1000, 2, 1, true, 12), rows[4].ToFilter());
+    }
+
+    [Fact]
     public void Project_RejectsOtherJson()
     {
         Assert.Throws<InvalidDataException>(() => EqProject.Parse("{\"format\": \"something-else\"}"));
@@ -483,7 +514,10 @@ public class EqLayersTests : IDisposable
         Assert.Equal(3, p.Filters.Count);
         Assert.True(p.Filters[2].Enabled);               // "enabled" defaults to true
         Assert.Throws<InvalidDataException>(() => EnginePreset.Parse("{\"version\": 1, \"name\": \"x\", \"preamp_db\": 0, \"bands\": []}"));
-        Assert.Throws<InvalidDataException>(() => EnginePreset.Parse("{\"version\": 2, \"preamp_db\": 0, \"filters\": [{\"type\": \"BP\", \"fc\": 1, \"q\": 1, \"gain_db\": 0}]}"));
+        Assert.Throws<InvalidDataException>(() => EnginePreset.Parse("{\"version\": 2, \"preamp_db\": 0, \"filters\": [{\"type\": \"LS\", \"fc\": 1, \"q\": 1, \"gain_db\": 0}]}"));   // a project type
+        var all = EnginePreset.Parse("{\"version\": 2, \"preamp_db\": 0, \"filters\": [" +
+            string.Join(", ", EqFilter.EngineTypes.Select(t => $"{{\"type\": \"{t}\", \"fc\": 100, \"q\": 1, \"gain_db\": 0}}")) + "]}");
+        Assert.Equal(EqFilter.EngineTypes, all.Filters.Select(f => f.Type));
         Assert.Throws<InvalidDataException>(() => EnginePreset.Parse("{\"version\": 2, \"filters\": []}"));
         Assert.Throws<InvalidDataException>(() => EnginePreset.Parse("not json"));
         Assert.Null(p.Fir);
@@ -517,6 +551,10 @@ public class EqLayersTests : IDisposable
         vm.Eq.UserFilters[0].TypeIndex = 1;                  // LSC
         vm.Eq.UserFilters[0].Fc = 80;
         vm.Eq.UserFilters[0].GainDb = 3;
+        vm.Eq.AddUserFilterCommand.Execute().Subscribe();
+        vm.Eq.UserFilters[1].TypeIndex = Array.IndexOf(EqFilter.Types, "HP");
+        vm.Eq.UserFilters[1].Fc = 25;
+        vm.Eq.UserFilters[1].SlopeDb = 24;                   // Butterworth, two biquads
         vm.Eq.AutoFilters.ToList().ForEach(r => r.Enabled = false);
         vm.Eq.AddCurvePointCommand.Execute().Subscribe();    // 1 kHz
         vm.Eq.AddCurvePointCommand.Execute().Subscribe();    // 2 kHz
@@ -526,6 +564,8 @@ public class EqLayersTests : IDisposable
         Assert.True(vm.Eq.ConfigText.Contains("Filter: ON LSC Fc 80 Hz Gain 3.00 dB Q 1.00"), vm.Eq.ConfigText + vm.Eq.Status);
         Assert.Contains("Filter: ON PK Fc 100 Hz Gain 4.00 dB Q 4.32", vm.Eq.ConfigText);
         Assert.Contains("GraphicEQ: 1000 0.00; 2000 -2.50", vm.Eq.ConfigText);
+        Assert.Contains("Filter: ON HPQ Fc 25 Hz Q 0.5412", vm.Eq.ConfigText);
+        Assert.Contains("Filter: ON HPQ Fc 25 Hz Q 1.3066", vm.Eq.ConfigText);
         Assert.Contains(vm.Eq.Plots, p => p.Title == "EQ layers");
 
         var daemon = new FakeDaemon();                       // the real preset, a fake daemon
@@ -535,6 +575,7 @@ public class EqLayersTests : IDisposable
         Assert.True(daemon.Filters is not null, vm.Eq.Status + "\n" + vm.Eq.Summary);
         Assert.Contains(new EqFilter("LSC", 80, 1.0, 3.0), daemon.Filters!);
         Assert.Contains(daemon.Filters!, f => f.Type == "PK" && f.Fc == 100 && f.GainDb == 4.0);
+        Assert.Equal(new[] { 0.5412, 1.3066 }, daemon.Filters!.Where(f => f.Type == "HP").Select(f => f.Q));
         Assert.Equal(vm.Eq.AutoFilters.Count, daemon.Filters!.Count(f => !f.Enabled));   // switched-off auto filters ride along, off
         Assert.Equal(EnginePreset.MaxFirTaps, daemon.Fir!.Count);                        // the curve, as a FIR at 48 kHz
 

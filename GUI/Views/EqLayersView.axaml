@@ -87,22 +87,24 @@
                         <CheckBox IsChecked="{Binding UserEnabled}"/>
                         <TextBlock Classes="Head" Text="Layer 3: User parametric EQ"/>
                     </StackPanel>
-                    <Grid ColumnDefinitions="28,120,80,64,64,Auto">
+                    <Grid ColumnDefinitions="28,200,80,64,64,56,Auto">
                         <TextBlock Grid.Column="1" Classes="Note" Text="Type"/>
                         <TextBlock Grid.Column="2" Classes="Note" Text="Fc (Hz)"/>
                         <TextBlock Grid.Column="3" Classes="Note" Text="Q"/>
                         <TextBlock Grid.Column="4" Classes="Note" Text="Gain (dB)"/>
+                        <TextBlock Grid.Column="5" Classes="Note" Text="dB/oct"/>
                     </Grid>
                     <ItemsControl ItemsSource="{Binding UserFilters}">
                         <ItemsControl.ItemTemplate>
                             <DataTemplate x:DataType="vm:UserFilterRow">
-                                <Grid ColumnDefinitions="28,120,80,64,64,Auto" Margin="0,1">
+                                <Grid ColumnDefinitions="28,200,80,64,64,56,Auto" Margin="0,1">
                                     <CheckBox IsChecked="{Binding Enabled}" MinWidth="0"/>
                                     <ComboBox Grid.Column="1" ItemsSource="{Binding TypeNames}" SelectedIndex="{Binding TypeIndex}" FontSize="11"/>
                                     <NumericUpDown Grid.Column="2" Value="{Binding Fc}" Minimum="10" Maximum="22000" Increment="10" FormatString="0.#" ShowButtonSpinner="False"/>
-                                    <NumericUpDown Grid.Column="3" Value="{Binding Q}" Minimum="0.1" Maximum="30" Increment="0.1" FormatString="0.00" ShowButtonSpinner="False"/>
-                                    <NumericUpDown Grid.Column="4" Value="{Binding GainDb}" Minimum="-30" Maximum="30" Increment="0.5" FormatString="+0.0;-0.0;0.0" ShowButtonSpinner="False"/>
-                                    <Button Grid.Column="5" Content="Remove" Margin="4,0,0,0"
+                                    <NumericUpDown Grid.Column="3" Value="{Binding Q}" IsEnabled="{Binding UsesQ}" Minimum="0.1" Maximum="30" Increment="0.1" FormatString="0.00" ShowButtonSpinner="False"/>
+                                    <NumericUpDown Grid.Column="4" Value="{Binding GainDb}" IsEnabled="{Binding UsesGain}" Minimum="-30" Maximum="30" Increment="0.5" FormatString="+0.0;-0.0;0.0" ShowButtonSpinner="False"/>
+                                    <NumericUpDown Grid.Column="5" Value="{Binding SlopeDb}" IsEnabled="{Binding HasSlope}" Minimum="1" Maximum="48" Increment="6" FormatString="0.#" ShowButtonSpinner="False"/>
+                                    <Button Grid.Column="6" Content="Remove" Margin="4,0,0,0"
                                             Command="{Binding $parent[ItemsControl].((vm:EqLayersViewModel)DataContext).RemoveUserFilterCommand}"
                                             CommandParameter="{Binding}"/>
                                 </Grid>
@@ -110,7 +112,7 @@
                         </ItemsControl.ItemTemplate>
                     </ItemsControl>
                     <Button Content="Add filter" Command="{Binding AddUserFilterCommand}"/>
-                    <TextBlock Classes="Note" Text="PK = peaking; LSC / HSC = low / high shelf (RBJ cookbook, with Q), as Equalizer APO writes them. Gain within +/-30 dB."/>
+                    <TextBlock Classes="Note" TextWrapping="Wrap" Text="Equalizer APO's filters. PK = peaking; LSC / HSC = shelf by centre frequency and Q; LS / HS = shelf by corner frequency and slope (up to 12 dB/oct, Equalizer APO's 'LS 12dB'); LP / HP = low / high-pass, 12 dB/oct with your Q, or 24 / 36 / 48 dB/oct Butterworth; BP = band-pass, NO = notch, AP = all-pass (phase only). Gain is used by PK and the shelves only, within +/-30 dB."/>
 
                     <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,8,0,0">
                         <CheckBox IsChecked="{Binding CurveEnabled}"/>

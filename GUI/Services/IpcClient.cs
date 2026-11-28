@@ -107,7 +107,7 @@ public sealed class IpcClient : IDaemonClient
 
     /// <summary>
     /// Replace the daemon's curve with a list of up to <see cref="MaxFilters"/>
-    /// PK / LSC / HSC filters (set_filters; DSP::FilterBank). Each has its own
+    /// engine biquads, PK LSC HSC LP HP BP NO AP (set_filters; DSP::FilterBank). Each has its own
     /// Fc, Q and gain; a disabled one is kept but not applied. The daemon
     /// rejects the whole list if any filter is out of range.
     /// </summary>

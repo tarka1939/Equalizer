@@ -7,8 +7,9 @@ namespace EqualizerGUI.Models;
 public sealed record FirStage(int SampleRate, IReadOnlyList<double> Taps);
 
 /// <summary>
-/// A version-2 preset (shared/preset_schema.json): a list of PK / LSC / HSC
-/// filters and a preamp, and optionally a FIR (an EQ project's curve layer),
+/// A version-2 preset (shared/preset_schema.json): a list of engine biquads
+/// (PK LSC HSC LP HP BP NO AP; a project's corner shelves and steep LP / HP
+/// already expanded by CurveGen) and a preamp, and optionally a FIR (an EQ project's curve layer),
 /// as <c>eq-curvegen layers --preset</c> writes it and eq-daemon applies it
 /// (set_preamp + set_filters + set_fir / clear_fir). Read-only here: CurveGen
 /// writes it from the EQ project, so the daemon gets exactly the chain the
@@ -37,7 +38,7 @@ public sealed record EnginePreset(string Name, double PreampDb, IReadOnlyList<Eq
             foreach (var f in root.GetProperty("filters").EnumerateArray())
             {
                 var type = f.GetProperty("type").GetString() ?? "";
-                if (Array.IndexOf(EqFilter.Types, type) < 0) throw new InvalidDataException($"unknown filter type {type}");
+                if (Array.IndexOf(EqFilter.EngineTypes, type) < 0) throw new InvalidDataException($"unknown filter type {type}");
                 bool on = !f.TryGetProperty("enabled", out var e) || e.GetBoolean();
                 list.Add(new EqFilter(type, f.GetProperty("fc").GetDouble(), f.GetProperty("q").GetDouble(),
                                       f.GetProperty("gain_db").GetDouble(), on));
