@@ -885,6 +885,48 @@ własnym minimalnofazowym FIR z 16384 współczynnikami.
 
 ---
 
+## Przebieg 9 — 2026-11-28, wszystkie typy filtrów Equalizer APO: testy kompilacji i L5 w `eq-linux`
+
+**Co się zmieniło:** silnik (`DSP::FilterBank`) wykonuje wszystkie osiem
+biquadów Equalizer APO (PK, LSC, HSC, LP, HP, BP, NO, AP) w double, a
+`set_filters` przyjmuje każdy z nich. Warstwa użytkownika w projekcie EQ
+przyjmuje też półki narożnikowe zadane nachyleniem (`LS` / `HS`) oraz filtry
+LP / HP Butterwortha do 48 dB/okt. `layers` rozwija je na te biquady, które
+zbudowałby sam Equalizer APO. `parse_eqapo` czyta całą składnię `Filter`
+Equalizer APO (`ARCHITECTURE.md` §2.4, §6.3).
+**Commity:** od `44d1c3d` do `56318d3`. **Przebieg w VM:**
+`D:\VMs\results\linux-20261128-221751`. Była to pierwsza kompilacja GCC
+poszerzonego `FilterBank` i testów IPC dla ośmiu typów.
+**Wynik:** wszystko zielone. Projekt z dziesięcioma filtrami wszystkich
+typów, rozwinięty do 14 biquadów, dociera do demona z dokładnością
+0,00002 dB względem presetu i 0,0003 dB względem krzywej rysowanej na karcie
+EQ.
+
+| Zestaw | Gdzie | Wynik |
+|---|---|---|
+| `ctest` | `eq-linux` (GCC) | ✅ 9/9 |
+| CurveGen `pytest` | `eq-linux` | ✅ 401 zaliczonych |
+| CurveGen `pytest` | host | ✅ 396 zaliczonych, 5 pominiętych (przypadki z gniazdem uniksowym) |
+| `GUI.Tests` | host | ✅ 60 zaliczonych, łącznie z testem z prawdziwym CurveGen |
+| `ctest` | host (MSVC) | ✅ 8/8 |
+| `gui_build` | `eq-linux` | ✅ |
+| L5 w żywym grafie | `eq-linux` | ✅ 16/16 scenariuszy, 0 xrunów |
+
+| Scenariusz | | Wynik |
+|---|---|---|
+| **L5.4l** wszystkie typy filtrów → `layers --preset` → `send` | ✅ | HP 24 dB/okt, LS 12 dB/okt, PK, NO, BP, AP, HS 6 dB/okt, LP 48 dB/okt, LSC i jeden wyłączony HSC: 14 biquadów, z czego 13 aktywnych, a `get_state` wymienia 14. Maks. \|błąd\| 0,00002 dB względem presetu i 0,0003 dB względem rysowanej krzywej, w obu kanałach |
+| L5.4i, L5.4j, L5.4k | ✅ | Bez zmian względem Przebiegu 8 (≤ 0,00003 dB). L5.4k znów daje 0,2096 dB względem rysowanej krzywej, czyli błąd projektu FIR |
+
+### Nie uruchomiono
+
+- Pętli zwrotnej L2 w `eq-win` z konfiguracją, która używa nowych typów.
+  Strona Equalizer APO jest sprawdzona względem jego kodu źródłowego
+  (`BiQuad.cpp`, `BiQuadFilterFactory`), jeszcze nie pomiarem.
+- APO dla Windows z którymkolwiek z nowych typów: nadal wykonuje tylko
+  wkompilowaną krzywą 10-pasmową.
+
+---
+
 ## Załącznik — narzędzia przechwytywania
 
 Napisane na potrzeby tego przebiegu i **teraz część repozytorium**, w

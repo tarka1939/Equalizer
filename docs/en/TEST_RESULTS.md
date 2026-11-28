@@ -838,6 +838,46 @@ in dB over log-frequency and holds the end values, which is what
 
 ---
 
+## Run 9 — 2026-11-28, every Equalizer APO filter type: build tests and L5 in `eq-linux`
+
+**What changed:** the engine (`DSP::FilterBank`) runs all eight of Equalizer
+APO's biquads (PK, LSC, HSC, LP, HP, BP, NO, AP) in double, and `set_filters`
+takes all of them. An EQ project's user layer also takes corner shelves by
+slope (`LS` / `HS`) and Butterworth LP / HP up to 48 dB/oct; `layers` expands
+those into the biquads Equalizer APO itself would build. `parse_eqapo` reads
+all of Equalizer APO's `Filter` syntax (`ARCHITECTURE.md` §2.4, §6.3).
+**Commits:** `44d1c3d` to `56318d3`. **VM run:**
+`D:\VMs\results\linux-20261128-221751`. This was the first GCC build of the
+widened `FilterBank` and of the IPC tests for the eight types.
+**Outcome:** all green. A ten-filter project of every type, which expands to
+14 biquads, reaches the daemon within 0.00002 dB of the preset and 0.0003 dB
+of what the EQ tab draws.
+
+| Suite | Where | Result |
+|---|---|---|
+| `ctest` | `eq-linux` (GCC) | ✅ 9/9 |
+| CurveGen `pytest` | `eq-linux` | ✅ 401 passed |
+| CurveGen `pytest` | host | ✅ 396 passed, 5 skipped (Unix-socket cases) |
+| `GUI.Tests` | host | ✅ 60 passed, the real-CurveGen test included |
+| `ctest` | host (MSVC) | ✅ 8/8 |
+| `gui_build` | `eq-linux` | ✅ |
+| L5 live graph | `eq-linux` | ✅ 16/16 scenarios, 0 xruns |
+
+| Scenario | | Result |
+|---|---|---|
+| **L5.4l** every filter type → `layers --preset` → `send` | ✅ | HP 24 dB/oct, LS 12 dB/oct, PK, NO, BP, AP, HS 6 dB/oct, LP 48 dB/oct, LSC, and one HSC that is switched off: 14 biquads, 13 of them active, and `get_state` lists 14. Max \|error\| 0.00002 dB against the preset and 0.0003 dB against the drawn curve, both channels |
+| L5.4i, L5.4j, L5.4k | ✅ | Unchanged from Run 8 (≤ 0.00003 dB). L5.4k is again 0.2096 dB against the drawn curve, which is the FIR's design error |
+
+### Not run
+
+- An L2 loopback in `eq-win` of a config that uses the new types.
+  Equalizer APO's side is checked against its source (`BiQuad.cpp`,
+  `BiQuadFilterFactory`), not yet by measurement.
+- The Windows APO with any of the new types: it still runs only its
+  compiled-in 10-band curve.
+
+---
+
 ## Appendix — capture tooling
 
 Written for this run and **now part of the repo**, at
