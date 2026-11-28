@@ -231,7 +231,7 @@ def test_l2configs_writes_every_config_loopback_can_model(tmp_path):
     assert not any(ln.strip().lower() == "channel: all" for ln in leak)
     chans = loopback.parse_eqapo(r["files"]["leak"])
     assert (1000.0, 6.0, 1.0) in chans[1]["filters"] and (1000.0, 6.0, 1.0) not in chans[0]["filters"]
-    assert loopback.parse_eqapo(r["files"]["bypass"])[0] == {"preamp": 0.0, "filters": []}
+    assert loopback.parse_eqapo(r["files"]["bypass"])[0] == {"preamp": 0.0, "filters": [], "graphiceq": []}
 
 
 # ---------------------------------------------------------------- level check
@@ -363,7 +363,7 @@ def test_main_exit_codes_follow_the_verdict(tmp_path):
 def loopback_take(config, sr=44100, amp=0.05, latency=300):
     x = make_sweep(20.0, 20000.0, 2.0, sr)
     mono = np.concatenate([np.zeros(int(0.5 * sr)), x * amp, np.zeros(int(0.5 * sr))])
-    chans = loopback.parse_eqapo(config) if config else [{"preamp": 0.0, "filters": []}] * 2
+    chans = loopback.parse_eqapo(config) if config else [{"preamp": 0.0, "filters": [], "graphiceq": []}] * 2
     rec = np.zeros((len(mono) + latency + sr // 2, 2))
     for c in range(2):
         y = filt(mono, [(fc, q, g) for fc, g, q in chans[c]["filters"]], sr)

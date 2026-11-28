@@ -16,6 +16,10 @@ magnitude -- cascaded filters add in dB -- but it is the order shown):
   3. ``user``    -- free parametric filters: PK (peaking), LSC / HSC (low /
                     high shelf, RBJ cookbook, with Q -- the form Equalizer APO
                     takes as ``LSC Fc .. Gain .. Q ..``).
+  4. ``curve``   -- an arbitrary curve as frequency / gain points (curvegen/
+                    fir.py): log-frequency interpolation, ends held. Written
+                    to Equalizer APO as one ``GraphicEQ:`` line; in this
+                    project's engine it is a minimum-phase FIR (``engine_fir``).
 
 The preamp is ``"auto"`` (the default: minus the largest boost of the *sum*
 of all enabled layers, so the combined chain never clips) or a fixed dB
@@ -28,6 +32,8 @@ Where it can be applied
   128 filters, through a version-2 JSON preset (``engine_filters`` +
   ``export.write_filter_preset``; ``eq-curvegen layers --preset``) sent with
   ``eq-curvegen send``, which uses the daemon's ``set_filters`` command.
+  The curve layer rides in the same preset as FIR taps (``"fir"``), sent
+  with ``set_fir``; they are designed for the project's sample rate.
   The Windows APO in this repo still carries a compiled-in curve.
 
 Project file (JSON, ``"format": "curvegen-eq-project"``, ``"version": 1``)
@@ -50,7 +56,8 @@ Project file (JSON, ``"format": "curvegen-eq-project"``, ``"version": 1``)
                                "target": null},   # or {"name", "hz": [...], "db": [...]}
                   "filters": [FILTER, ...]},
       "graphic": {"enabled": true, "bands": 31, "gains_db": [0.0, ...]},  # len == bands
-      "user":    {"enabled": true, "filters": [FILTER, ...]}
+      "user":    {"enabled": true, "filters": [FILTER, ...]},
+      "curve":   {"enabled": true, "name": "", "points": [[hz, db], ...]}
     }
 
     FILTER = {"type": "PK" | "LSC" | "HSC", "fc": Hz, "q": Q, "gain_db": dB,
@@ -68,7 +75,7 @@ from typing import Dict, List, Optional, Sequence
 
 import numpy as np
 
-from . import measurement, parametric
+from . import fir, measurement, parametric
 from .target import TargetCurve, deviation_db
 from .eqapo_export import _comment_lines, _format_hz
 
@@ -175,6 +182,7 @@ def new_project(sample_rate: int = DEFAULT_SAMPLE_RATE, bands: int = DEFAULT_ISO
         "auto": {"enabled": True, "settings": {}, "filters": []},
         "graphic": {"enabled": True, "bands": bands, "gains_db": [0.0] * bands},
         "user": {"enabled": True, "filters": []},
+        "curve": {"enabled": True, "name": "", "points": []},
     }
 
 
@@ -213,6 +221,13 @@ def validate(project: Dict) -> Dict:
         raise ValueError(f"graphic gains_db has {len(gains)} values for {n} bands")
     if any(abs(float(v)) > GRAPHIC_LIMIT_DB for v in gains):
         raise ValueError(f"graphic band gains must be within +/-{GRAPHIC_LIMIT_DB:g} dB")
+    c = project.setdefault("curve", {})
+    c.setdefault("enabled", True)
+    c.setdefault("name", "")
+    try:
+        c["points"] = fir.validate_points(c.setdefault("points", []))
+    except (TypeError, ValueError) as e:
+        raise ValueError(f"curve: {e}") from None
     return project
 
 
@@ -265,20 +280,46 @@ def graphic_filters(project: Dict, include_zero: bool = False) -> List[Dict]:
 
 
 def layer_filters(project: Dict, layer: str) -> List[Dict]:
-    """Enabled filters of one layer ("auto", "graphic", "user")."""
-    if not project[layer].get("enabled", True):
+    """Enabled filters of one layer ("auto", "graphic", "user"; "curve" has none)."""
+    if layer == "curve" or not project[layer].get("enabled", True):
         return []
     if layer == "graphic":
         return graphic_filters(project)
     return [f for f in project[layer]["filters"] if f.get("enabled", True)]
 
 
-LAYERS = ("auto", "graphic", "user")
+LAYERS = ("auto", "graphic", "user", "curve")
+
+
+def curve_points(project: Dict) -> List[List[float]]:
+    """The curve layer's points, or [] when it is disabled or empty."""
+    c = project.get("curve") or {}
+    return list(c.get("points") or []) if c.get("enabled", True) else []
+
+
+def set_curve_from_file(project: Dict, path: str, name: Optional[str] = None) -> Dict:
+    """Fill the curve layer from a 'Hz dB' text file (REW format; target.read_freq_db).
+
+    Measurement-sized files are thinned to fir.MAX_CURVE_POINTS on a log
+    grid. The curve's name defaults to the file name without its extension.
+    """
+    import os
+    from .target import read_freq_db
+
+    hz, db = read_freq_db(path, "curve points")
+    pts = fir.thin_points(list(zip(hz, db)))
+    project["curve"]["points"] = fir.validate_points(pts)
+    project["curve"]["name"] = name if name is not None else os.path.splitext(os.path.basename(path))[0]
+    project["curve"].setdefault("enabled", True)
+    return project
 
 
 def layer_response_db(project: Dict, layer: str, freqs: Sequence[float]) -> np.ndarray:
+    """The modelled response of one layer: the ideal curve, for the curve layer."""
     sr = float(project["sample_rate"])
     freqs = np.asarray(freqs, dtype=float)
+    if layer == "curve":
+        return fir.curve_db(curve_points(project), freqs)
     total = np.zeros_like(freqs)
     for f in layer_filters(project, layer):
         total += filter_response_db(freqs, f, sr)
@@ -380,6 +421,11 @@ def _filter_line(f: Dict) -> str:
             f"Gain {float(f['gain_db']):.2f} dB Q {float(f['q']):.2f}")
 
 
+def _graphiceq_line(points: Sequence[Sequence[float]]) -> str:
+    """``GraphicEQ: f g; f g; ...`` -- frequencies via _format_hz, never three decimals."""
+    return "GraphicEQ: " + "; ".join(f"{_format_hz(h)} {float(d):.2f}" for h, d in points)
+
+
 def render_eqapo(project: Dict, comment: str = "") -> str:
     """The combined Equalizer APO config: one Preamp, then each layer's filters.
 
@@ -396,6 +442,13 @@ def render_eqapo(project: Dict, comment: str = "") -> str:
     for name in LAYERS:
         layer = project[name]
         if not layer.get("enabled", True):
+            continue
+        if name == "curve":
+            if layer["points"]:
+                lines.append("")
+                lines.append(f"# Curve{': ' + layer['name'] if layer.get('name') else ''} "
+                             f"({len(layer['points'])} points)")
+                lines.append(_graphiceq_line(layer["points"]))
             continue
         fl = graphic_filters(project) if name == "graphic" else layer["filters"]
         if not fl:
@@ -422,7 +475,7 @@ def engine_filters(project: Dict) -> List[Dict]:
     out: List[Dict] = []
     for name in LAYERS:
         layer = project[name]
-        if not layer.get("enabled", True):
+        if name == "curve" or not layer.get("enabled", True):
             continue
         fl = graphic_filters(project) if name == "graphic" else layer["filters"]
         out.extend({"type": f["type"], "fc": float(f["fc"]), "q": float(f["q"]),
@@ -433,6 +486,15 @@ def engine_filters(project: Dict) -> List[Dict]:
                          f"{MAX_ENGINE_FILTERS} (fewer auto-EQ filters or a smaller graphic "
                          f"band set will fit)")
     return out
+
+
+def engine_fir(project: Dict) -> Optional[List[float]]:
+    """The curve layer as minimum-phase FIR taps at the project's rate, or None if empty/off."""
+    validate(project)
+    pts = curve_points(project)
+    if not pts:
+        return None
+    return [float(x) for x in fir.minimum_phase_fir(pts, float(project["sample_rate"]))]
 
 
 def write_eqapo(project: Dict, path: str, comment: str = "") -> None:
@@ -451,7 +513,7 @@ def plot_report(project: Dict) -> Dict:
     m = project.get("measurement")
     grid = np.asarray(m["freqs"]) if m else display_grid(sr)
     series = []
-    names = {"auto": "Auto-EQ", "graphic": "Graphic EQ", "user": "User EQ"}
+    names = {"auto": "Auto-EQ", "graphic": "Graphic EQ", "user": "User EQ", "curve": "Curve"}
     for name in LAYERS:
         series.append({"name": names[name], "x": grid, "y": layer_response_db(project, name, grid),
                        "style": "dotted"})
@@ -463,7 +525,8 @@ def plot_report(project: Dict) -> Dict:
     summary = [f"Preamp {pre:+.2f} dB ({'auto' if project.get('preamp_db', 'auto') == 'auto' else 'fixed'})",
                f"Filters: auto {len(layer_filters(project, 'auto'))}, "
                f"graphic {len(layer_filters(project, 'graphic'))}, "
-               f"user {len(layer_filters(project, 'user'))}"]
+               f"user {len(layer_filters(project, 'user'))}, "
+               f"curve points {len(curve_points(project))}"]
     data = {"preamp_db": pre, "bands": project["graphic"]["bands"],
             "band_hz": ISO_BANDS[project["graphic"]["bands"]]}
     target = project_target(project)

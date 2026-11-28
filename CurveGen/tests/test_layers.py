@@ -89,6 +89,7 @@ def test_layers_add_and_preamp_covers_the_sum(tmp_path):
     p["auto"]["filters"] = [layers.make_filter("PK", 100, 4, 4.0)]
     p["graphic"]["gains_db"][layers.ISO_BANDS[31].index(100)] = 3.0
     p["user"]["filters"] = [layers.make_filter("LSC", 200, 0.7, 2.0)]
+    p["curve"]["points"] = [[50.0, 1.0], [200.0, 1.0]]
     hz = np.array([100.0])
     parts = [layers.layer_response_db(p, l, hz)[0] for l in layers.LAYERS]
     assert layers.total_response_db(p, hz)[0] == pytest.approx(sum(parts))
@@ -100,7 +101,7 @@ def test_layers_add_and_preamp_covers_the_sum(tmp_path):
     # A disabled layer drops out of the sum and the file.
     p["preamp_db"] = "auto"
     p["user"]["enabled"] = False
-    assert layers.total_response_db(p, hz)[0] == pytest.approx(parts[0] + parts[1])
+    assert layers.total_response_db(p, hz)[0] == pytest.approx(parts[0] + parts[1] + parts[3])
     assert "User parametric" not in layers.render_eqapo(p)
 
 
@@ -187,7 +188,7 @@ def test_autoeq_fits_the_room_and_writes_all_outputs(tmp_path):
     d = report["data"]
     assert d["rms_predicted_db"] < 0.3 * d["rms_measured_db"]
     names = [s["name"] for s in report["plots"][0]["series"]]
-    assert names == ["Auto-EQ", "Graphic EQ", "User EQ", "Sum of layers"]
+    assert names == ["Auto-EQ", "Graphic EQ", "User EQ", "Curve", "Sum of layers"]
     assert "# Auto-EQ" in cfg.read_text(encoding="ascii")
 
 
@@ -222,7 +223,7 @@ def test_eqapo_on_a_flat_room_writes_a_flat_config(tmp_path):
     out = tmp_path / "c.txt"
     assert run(["eqapo", "--input", ir, "--ir", "--output", str(out)]) == 0
     parsed = loopback.parse_eqapo(str(out))[0]
-    assert parsed == {"preamp": 0.0, "filters": []}
+    assert parsed == {"preamp": 0.0, "filters": [], "graphiceq": []}
 
 
 def test_loopback_parser_models_shelves_and_skips_off(tmp_path):

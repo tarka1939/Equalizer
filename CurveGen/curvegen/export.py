@@ -9,7 +9,10 @@ Two versions, both read everywhere:
 * version 2 -- any list of up to MAX_FILTERS filters (``filters``: the
   FILTER dicts of curvegen/layers.py, PK / LSC / HSC with their own Fc, Q
   and gain), what ``eq-curvegen layers --preset`` / ``autoeq --preset``
-  write. The daemon applies it with ``set_filters``.
+  write. The daemon applies it with ``set_filters``. It may also carry
+  ``fir``: ``{"sample_rate": Hz, "taps": [...]}``, at most
+  fir.MAX_FIR_TAPS taps -- an EQ project's curve layer as a minimum-phase
+  FIR, applied with ``set_fir`` and only valid at that sample rate.
 """
 from __future__ import annotations
 
@@ -83,12 +86,16 @@ def write_filter_preset(
     filters: Sequence[dict],
     preamp_db: float = 0.0,
     description: str = "",
+    fir_taps: Optional[Sequence[float]] = None,
+    fir_sample_rate: Optional[int] = None,
 ) -> None:
     """Write a version-2 preset: a list of PK / LSC / HSC filters.
 
     ``filters`` are FILTER dicts as in curvegen/layers.py (``type``, ``fc``,
     ``q``, ``gain_db``, optional ``enabled``); each is validated with
     ``layers.validate_filter`` and there may be at most MAX_FILTERS.
+    ``fir_taps`` (with the ``fir_sample_rate`` they were designed for) adds
+    the optional FIR stage.
     """
     from .layers import validate_filter
 
@@ -113,13 +120,37 @@ def write_filter_preset(
     }
     if description:
         preset["description"] = description
+    if fir_taps is not None:
+        if not fir_sample_rate:
+            raise ValueError("FIR taps need the sample rate they were designed for")
+        preset["fir"] = {"sample_rate": int(fir_sample_rate),
+                         "taps": [float(f"{float(x):.9g}") for x in fir_taps]}
+        _validate_fir(preset["fir"])
 
     os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
     with open(path, "w", encoding="utf-8") as fh:
         json.dump(preset, fh, indent=2)
         fh.write("\n")
 
-    print(f"[export] Preset saved to {path} ({len(out)} filters)")
+    extra = f", FIR {len(preset['fir']['taps'])} taps at {preset['fir']['sample_rate']} Hz" \
+        if "fir" in preset else ""
+    print(f"[export] Preset saved to {path} ({len(out)} filters{extra})")
+
+
+def _validate_fir(fir_obj) -> None:
+    from math import isfinite
+    from .fir import MAX_FIR_TAPS
+
+    if not isinstance(fir_obj, dict) or {"sample_rate", "taps"} - fir_obj.keys():
+        raise ValueError("preset fir must be {\"sample_rate\": Hz, \"taps\": [...]}")
+    sr = fir_obj["sample_rate"]
+    if not isinstance(sr, int) or isinstance(sr, bool) or not 8000 <= sr <= 768000:
+        raise ValueError(f"preset fir sample_rate must be an integer rate in Hz, got {sr!r}")
+    taps = fir_obj["taps"]
+    if not isinstance(taps, list) or not 1 <= len(taps) <= MAX_FIR_TAPS:
+        raise ValueError(f"preset fir needs 1 to {MAX_FIR_TAPS} taps")
+    if not all(isinstance(x, (int, float)) and not isinstance(x, bool) and isfinite(x) for x in taps):
+        raise ValueError("preset fir taps must all be finite numbers")
 
 
 def read_preset(path: str) -> dict:
@@ -142,6 +173,8 @@ def read_preset(path: str) -> dict:
             raise ValueError(f"Expected at most {MAX_FILTERS} filters, got {len(data['filters'])}")
         for f in data["filters"]:
             validate_filter(f)
+        if "fir" in data:
+            _validate_fir(data["fir"])
         return data
 
     required = {"version", "name", "preamp_db", "bands"}
@@ -171,6 +204,12 @@ def preset_to_filters(preset: dict) -> tuple[list[dict], float]:
         for f in preset["filters"]
     ]
     return filters, float(preset["preamp_db"])
+
+
+def preset_to_fir(preset: dict) -> Optional[tuple[list[float], int]]:
+    """(taps, sample_rate) of a version-2 preset's FIR stage, or None if it has none."""
+    f = preset.get("fir") if is_filter_preset(preset) else None
+    return ([float(x) for x in f["taps"]], int(f["sample_rate"])) if f else None
 
 
 def preset_to_gains(preset: dict) -> tuple[list[float], float]:

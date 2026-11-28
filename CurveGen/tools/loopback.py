@@ -295,21 +295,45 @@ class EqFilter(tuple):
         self.type = ftype
         return self
 _CHANNEL = re.compile(r"^\s*Channel:\s*(.+?)\s*$", re.I)
+_GRAPHICEQ = re.compile(r"^\s*GraphicEQ:\s*(.*?)\s*$", re.I)
+
+
+def parse_graphiceq(spec, where=""):
+    """The [hz, db] points of a ``GraphicEQ:`` line's body (``f g; f g; ...``), sorted."""
+    pts = []
+    for item in spec.split(";"):
+        item = item.strip()
+        if not item:
+            continue
+        parts = item.split()
+        try:
+            hz, db = float(parts[0]), float(parts[1])
+            if len(parts) != 2 or hz <= 0 or not (np.isfinite(hz) and np.isfinite(db)):
+                raise ValueError
+        except (ValueError, IndexError):
+            raise SystemExit(f"{where}: GraphicEQ point {item!r} is not 'Hz dB'") from None
+        pts.append([hz, db])
+    if not pts:
+        raise SystemExit(f"{where}: GraphicEQ line with no points")
+    return sorted(pts)
 _CH_INDEX = {"L": 0, "R": 1}
 
 
 def parse_eqapo(path, n_channels=2):
-    """Per-channel (preamp_db, [(fc, gain, q), ...]) from a config file.
+    """Per-channel {"preamp", "filters": [(fc, gain, q), ...], "graphiceq": [points, ...]}.
 
     Covers what CurveGen emits: Preamp, PK / LSC / HSC filters (each with
-    Fc, Gain and Q), ON and OFF, and Channel scoping. OFF filters are skipped,
-    as Equalizer APO skips them. Both
+    Fc, Gain and Q), ON and OFF, GraphicEQ lines (an EQ project's curve
+    layer; log-frequency interpolation between the points, ends held, the
+    same model as curvegen/fir.py), and Channel scoping. OFF filters are
+    skipped, as Equalizer APO skips them. Preamp, Filter and GraphicEQ are
+    all scoped by the current Channel selection. Both
     Preamp and Filter are scoped by the current Channel selection, exactly as
     Equalizer APO scopes them -- the property test_eqapo_multichannel.py pins
     textually and this tool checks in the live engine. Any other command is
     reported, not silently ignored, since it would make the expectation wrong.
     """
-    chans = [{"preamp": 0.0, "filters": []} for _ in range(n_channels)]
+    chans = [{"preamp": 0.0, "filters": [], "graphiceq": []} for _ in range(n_channels)]
     selected = list(range(n_channels))
     with open(path, encoding="utf-8") as f:
         for raw in f:
@@ -326,6 +350,10 @@ def parse_eqapo(path, n_channels=2):
             elif m := _PREAMP.match(line):
                 for c in selected:
                     chans[c]["preamp"] += float(m.group(1))
+            elif m := _GRAPHICEQ.match(line):
+                pts = parse_graphiceq(m.group(1), path)
+                for c in selected:
+                    chans[c]["graphiceq"].append(pts)
             elif m := _FILTER.match(line):
                 state, ftype, fc, gain, q = m.groups()
                 if re.fullmatch(r"\d+\.\d{3}", fc):
@@ -342,18 +370,24 @@ def parse_eqapo(path, n_channels=2):
 
 
 def expected_db(chan, freqs, sr):
+    freqs = np.asarray(freqs, dtype=float)
+    curves = np.zeros_like(freqs)
+    if chan.get("graphiceq"):
+        from curvegen.fir import curve_db
+        for pts in chan["graphiceq"]:
+            curves += curve_db(pts, freqs)
     if not chan["filters"]:
-        return np.full_like(freqs, chan["preamp"])
+        return chan["preamp"] + curves
     if any(getattr(f, "type", "PK") != "PK" for f in chan["filters"]):
         from curvegen.layers import filter_response_db
-        total = np.zeros_like(np.asarray(freqs, dtype=float))
+        total = np.zeros_like(freqs)
         for f in chan["filters"]:
             fc, gain, q = f
             total += filter_response_db(freqs, {"type": getattr(f, "type", "PK"), "fc": fc,
                                                 "q": q, "gain_db": gain}, sr)
-        return chan["preamp"] + total
+        return chan["preamp"] + total + curves
     fc, gain, q = zip(*chan["filters"])
-    return chan["preamp"] + evaluate_eq_response_db(freqs, fc, gain, list(q), sample_rate=sr)
+    return chan["preamp"] + curves + evaluate_eq_response_db(freqs, fc, gain, list(q), sample_rate=sr)
 
 
 # --------------------------------------------------------------------------
@@ -388,7 +422,8 @@ def main(argv=None):
     sr = args.rate or mix_rate(spk.name)
     if not sr:
         raise SystemExit(f"could not read the mix rate of {spk.name!r}; pass --rate")
-    chans = parse_eqapo(args.expect) if args.expect else [{"preamp": 0.0, "filters": []}] * 2
+    chans = (parse_eqapo(args.expect) if args.expect
+             else [{"preamp": 0.0, "filters": [], "graphiceq": []}] * 2)
 
     x = make_sweep(F1, F2, DUR, sr)
     pre, post = int(0.5 * sr), int(1.0 * sr)

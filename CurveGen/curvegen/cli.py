@@ -446,32 +446,61 @@ def cmd_plot(args: argparse.Namespace) -> int:
 # ── Subcommand: send ──────────────────────────────────────────────────────────
 
 def cmd_send(args: argparse.Namespace) -> int:
+    """Apply a preset to a running eq-daemon over its Unix socket.
+
+    Version 1: set_preamp + set_bands (the FIR stage is left alone, as
+    before). Version 2: set_preamp + set_filters, then set_fir with the
+    preset's FIR or clear_fir when it has none -- so a version-2 preset
+    defines the whole chain. A FIR is only valid at the rate it was designed
+    for, so it is checked against the daemon's get_state first, and nothing
+    is sent on a mismatch.
+    """
     preset = export.read_preset(args.preset)
+    fir = None
     if export.is_filter_preset(preset):
         filters, preamp = export.preset_to_filters(preset)
         curve_cmd = {"cmd": "set_filters", "filters": filters}
+        fir = export.preset_to_fir(preset)
+        fir_cmd = {"cmd": "set_fir", "taps": fir[0]} if fir else {"cmd": "clear_fir"}
     else:
         gains, preamp = export.preset_to_gains(preset)
         curve_cmd = {"cmd": "set_bands", "gains_db": gains}
+        fir_cmd = None
 
     sock_path = args.socket
     try:
         with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
             s.connect(sock_path)
+            reader = s.makefile("rb")
+
+            def ask(cmd: dict) -> str:
+                s.sendall((json.dumps(cmd) + "\n").encode())
+                return reader.readline().decode(errors="replace").strip()
+
+            if fir:
+                state = ask({"cmd": "get_state"})
+                try:
+                    rate = json.loads(state).get("sample_rate")
+                except ValueError:
+                    rate = None
+                if rate != fir[1]:
+                    print(f"[ERROR] The preset's FIR was designed for {fir[1]} Hz; the daemon "
+                          f"runs at {rate} Hz. Set the EQ project's sample rate to {rate} and "
+                          f"write the preset again. Nothing was sent.")
+                    return 1
 
             # Set preamp
-            msg = json.dumps({"cmd": "set_preamp", "gain_db": preamp}) + "\n"
-            s.sendall(msg.encode())
-            resp = s.recv(256).decode().strip()
+            resp = ask({"cmd": "set_preamp", "gain_db": preamp})
             print(f"[IPC] set_preamp -> {resp}")
 
-            # Set the curve: 10 bands or a filter list
-            msg = json.dumps(curve_cmd) + "\n"
-            s.sendall(msg.encode())
-            resp = s.recv(1024).decode().strip()
-            print(f"[IPC] {curve_cmd['cmd']} -> {resp}")
-            if '"ok":true' not in resp:
-                return 1
+            # Set the curve: 10 bands or a filter list, then the FIR stage
+            for cmd in (curve_cmd, fir_cmd):
+                if cmd is None:
+                    continue
+                resp = ask(cmd)
+                print(f"[IPC] {cmd['cmd']} -> {resp}")
+                if '"ok":true' not in resp:
+                    return 1
 
     except FileNotFoundError:
         print(f"[ERROR] Daemon socket not found at {sock_path}. Is eq-daemon running?")
@@ -499,7 +528,9 @@ def _project_outputs(args, project) -> None:
         export.write_filter_preset(args.preset, Path(args.project).stem,
                                    layers.engine_filters(project),
                                    layers.preamp_db(project),
-                                   description=f"EQ project {args.project}")
+                                   description=f"EQ project {args.project}",
+                                   fir_taps=layers.engine_fir(project),
+                                   fir_sample_rate=int(project["sample_rate"]))
 
 
 def cmd_autoeq(args: argparse.Namespace) -> int:
@@ -536,7 +567,16 @@ def cmd_layers(args: argparse.Namespace) -> int:
         layers.set_graphic_bands(project, args.bands)
         layers.save_project(project, args.project)
         print(f"[curvegen] Graphic layer switched to {args.bands} bands: {args.project}")
-    if not (args.eqapo or args.json or args.bands or args.preset):
+    if args.curve or args.clear_curve:
+        if args.curve:
+            layers.set_curve_from_file(project, args.curve)
+            print(f"[curvegen] Curve layer: {len(project['curve']['points'])} points from "
+                  f"{args.curve}")
+        else:
+            project["curve"]["points"] = []
+            print("[curvegen] Curve layer cleared")
+        layers.save_project(project, args.project)
+    if not (args.eqapo or args.json or args.bands or args.preset or args.curve or args.clear_curve):
         print(layers.render_eqapo(project), end="")
     _project_outputs(args, project)
     return 0
@@ -730,6 +770,12 @@ def main(argv: "list[str] | None" = None) -> None:
     p_lay.add_argument("--preset", default=None,
                        help="Write the combined chain as a filter preset (version 2) for "
                             "this project's own engine (eq-curvegen send)")
+    g_curve = p_lay.add_mutually_exclusive_group()
+    g_curve.add_argument("--curve", default=None, metavar="FILE",
+                         help="Set the curve layer from a 'Hz dB' file (REW format; gains "
+                              "within +/-30 dB) and save the project")
+    g_curve.add_argument("--clear-curve", action="store_true",
+                         help="Empty the curve layer and save the project")
 
     args = parser.parse_args(argv)
 
