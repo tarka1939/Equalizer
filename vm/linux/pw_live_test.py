@@ -272,13 +272,22 @@ def filters_db(freqs, fs, filters, preamp=0.0):
     return preamp + sum((filter_response_db(freqs, f, fs) for f in filters), np.zeros(len(freqs)))
 
 
-def compare(rec, sig, fs, expected_fn, tolerance):
-    """Per channel: max |measured - expected| over 30 Hz-16 kHz, and band table."""
+def scoped_db(freqs, fs, filters, preamp=0.0, channel_gains=(), c=0):
+    """filters_db for channel `c` of a per-channel list: the filters whose
+    "channels" include it (or that have none), then its channel gain."""
+    mine = [f for f in filters if c in f.get("channels", [c])]
+    return filters_db(freqs, fs, mine, preamp) + (channel_gains[c] if c < len(channel_gains) else 0.0)
+
+
+def compare(rec, sig, fs, expected_fn, tolerance, by_channel=False):
+    """Per channel: max |measured - expected| over 30 Hz-16 kHz, and band table.
+    With `by_channel`, expected_fn(freqs, c) gives each channel its own curve."""
     grid = grid_for(fs)
     out = []
     for c in range(2):
+        want = (lambda f: expected_fn(f, c)) if by_channel else expected_fn
         meas = transfer_db(rec[:, c].astype(float), sig[:, c].astype(float), fs, grid)
-        err = meas - expected_fn(grid)
+        err = meas - want(grid)
         band = np.array([f for f in REPORT_HZ if f < 0.45 * fs], float)
         out.append({
             "channel": "LR"[c],
@@ -287,7 +296,7 @@ def compare(rec, sig, fs, expected_fn, tolerance):
             "pass": bool(np.max(np.abs(err)) <= tolerance),
             "bands_hz": band.tolist(),
             "measured_db": transfer_db(rec[:, c].astype(float), sig[:, c].astype(float), fs, band).round(3).tolist(),
-            "expected_db": np.round(expected_fn(band), 3).tolist(),
+            "expected_db": np.round(want(band), 3).tolist(),
         })
     return out
 
@@ -415,6 +424,10 @@ def run(args):
                           lambda: curve_layer_e2e(rig, fs, tol, out, record)),
                          ("L5.4l every filter type via layers --preset + send",
                           lambda: filter_types_e2e(rig, fs, tol, out, record)),
+                         ("L5.4m set_filters per channel: channels + channel_gains_db",
+                          lambda: per_channel_scenario(rig, fs, tol, record)),
+                         ("L5.4n per-speaker correction via eqapo --preset + send",
+                          lambda: per_speaker_e2e(rig, fs, tol, out, record)),
                          ("L5.4h graph rate change to 44.1 kHz",
                           lambda: rate_change(rig, record, tol))):
             try:
@@ -511,6 +524,89 @@ def set_filters_scenario(rig, fs, tol, record):
     record(name, ok, filters=TEST_FILTERS, state_curve=state.get("curve"),
            state_filters=len(state.get("filters", [])), after_set_bands=back.get("curve"),
            peak_dbfs=round(peak_dbfs(rec), 2), channels=ch)
+
+
+CHANNEL_FILTERS = [
+    {"type": "PK", "fc": 1000.0, "q": 2.0, "gain_db": 6.0, "channels": [0]},
+    {"type": "LP", "fc": 4000.0, "q": 0.7071, "gain_db": 0.0, "channels": [1]},
+    {"type": "LSC", "fc": 100.0, "q": 0.7, "gain_db": 3.0},
+]
+CHANNEL_GAINS = [0.0, -4.0]
+
+
+def per_channel_scenario(rig, fs, tol, record):
+    """Equalizer APO's Channel: scoping in the engine: a filter on L only, a
+    low-pass on R only, a shelf on both, and R trimmed 4 dB."""
+    name = "L5.4m set_filters per channel: channels + channel_gains_db"
+    configure()
+    ipc_ok({"cmd": "set_filters", "filters": CHANNEL_FILTERS, "channel_gains_db": CHANNEL_GAINS})
+    time.sleep(0.4)
+    state = ipc({"cmd": "get_state"})
+    sig = sweep_signal(fs)
+    rec = rig.measure(sig)
+    ch = compare(rec, sig, fs, lambda f, c: scoped_db(f, fs, CHANNEL_FILTERS, 0.0, CHANNEL_GAINS, c),
+                 tol, by_channel=True)
+    got = [f.get("channels") for f in state.get("filters", [])]
+    ok = (all(c["pass"] for c in ch) and state.get("curve") == "filters"
+          and got == [[0], [1], None] and state.get("channel_gains_db") == CHANNEL_GAINS)
+    record(name, ok, filters=CHANNEL_FILTERS, channel_gains_db=CHANNEL_GAINS,
+           state_channels=got, state_channel_gains_db=state.get("channel_gains_db"), channels=ch)
+
+
+def per_speaker_e2e(rig, fs, tol, out, record):
+    """A different room per speaker -> `eq-curvegen eqapo --channel-input
+    R=... --channel-input L=... --match-channels --preset` -> `send` -> the
+    daemon, measured per channel against the preset and against the
+    Equalizer APO config written with it (loopback.parse_eqapo)."""
+    import scipy.signal as sg
+    from scipy.io import wavfile
+    from curvegen import export
+    from loopback import expected_db, parse_eqapo
+    name = "L5.4n per-speaker correction via eqapo --preset + send"
+
+    def room(defects, level_db):
+        ir = np.zeros(16384)
+        ir[0] = 1.0
+        for fc, q, g in defects:
+            b0, b1, b2, a1, a2 = _peaking_biquad_coeffs(fc, q, g, fs)
+            ir = sg.lfilter([b0, b1, b2], [1.0, a1, a2], ir)
+        ir = np.concatenate([np.zeros(120), ir])[:16384]
+        return (ir / np.max(np.abs(ir)) * 10 ** (level_db / 20)).astype(np.float32)
+
+    left, right = out / "room_L.wav", out / "room_R.wav"
+    wavfile.write(str(left), fs, room([(70.0, 5.0, 9.0)], -2.0))
+    wavfile.write(str(right), fs, room([(3000.0, 2.0, -7.0)], 0.0))
+    cfg, preset = out / "per_speaker.txt", out / "per_speaker_engine.json"
+    configure()
+    cli = [sys.executable, "-m", "curvegen.cli"]
+    env = dict(os.environ, PYTHONPATH=str(REPO / "CurveGen"))
+    r = subprocess.run([*cli, "eqapo", "--channel-input", f"R={right}", "--channel-input", f"L={left}",
+                        "--ir", "--match-channels", "--output", str(cfg), "--preset", str(preset)],
+                       capture_output=True, text=True, env=env)
+    s = subprocess.run([*cli, "send", "--preset", str(preset)], capture_output=True, text=True, env=env)
+    if r.returncode or s.returncode:
+        record(name, False, stderr=(r.stderr + s.stderr)[-800:], stdout=s.stdout[-400:])
+        return
+    data = export.read_preset(str(preset))
+    filters, pre = export.preset_to_filters(data)
+    gains = export.preset_to_channel_gains(data)
+    time.sleep(0.4)
+    state = ipc({"cmd": "get_state"})
+    sig = sweep_signal(fs)
+    rec = rig.measure(sig)
+    ch = compare(rec, sig, fs, lambda f, c: scoped_db(f, fs, filters, pre, gains, c), tol, by_channel=True)
+    eqapo = parse_eqapo(str(cfg), 2)
+    grid = grid_for(fs)
+    vs_eqapo = [float(np.max(np.abs(transfer_db(rec[:, c].astype(float), sig[:, c].astype(float), fs, grid)
+                                    - expected_db(eqapo[c], grid, fs)))) for c in (0, 1)]
+    ok = (all(c["pass"] for c in ch) and max(vs_eqapo) <= tol
+          and len(state.get("filters", [])) == len(filters)
+          and state.get("channel_gains_db") == [round(g, 2) for g in gains])
+    record(name, ok, filters=len(filters),
+           per_channel=[sum(1 for f in filters if f.get("channels") == [c]) for c in (0, 1)],
+           channel_gains_db=gains, preamp_db=pre,
+           max_err_vs_eqapo_config_db=[round(v, 4) for v in vs_eqapo],
+           send_output=s.stdout.strip().splitlines(), channels=ch)
 
 
 def layers_e2e(rig, fs, tol, out, record):
