@@ -21,6 +21,7 @@
     inrepo_register   [L4 section 1]  regsvr32, COM + APO catalog entries
     inrepo -Variant sfx|sfx_mfx|csfx   [L4]  see set_fx.ps1; append _dpadg0 or
                       _dpadg1 to force DisableProtectedAudioDG for that run
+    inrepo_preset     [L4.5]  the APO's preset file, loaded live (sfx layout)
 #>
 param(
     [Parameter(Mandatory)] [string] $Step,
@@ -137,7 +138,12 @@ switch ($Step) {
         Native $curvegen @('eqapo', '--input', 'synthetic_ir.wav', '--ir', '--output', 'synthetic_config.txt')
         Native $curvegen @('eqapo', '--input', 'room_L.wav', '--ir', '--mode', 'parametric', '--output', 'param.txt')
         Native $curvegen @('eqapo', '--channel-input', 'L=room_L.wav', '--channel-input', 'R=room_R.wav',
-            '--ir', '--mode', 'parametric', '--match-channels', '--output', 'perch.txt')
+            '--ir', '--mode', 'parametric', '--match-channels', '--output', 'perch.txt',
+            '--preset', 'perch_preset.json')
+        # L4.5: a curve layer, i.e. a FIR in the APO and GraphicEQ for Equalizer
+        # APO. The FIR is designed in inrepo_preset itself, at the endpoint's
+        # mix rate, which this step does not know.
+        'GraphicEQ: 20 0; 80 0; 300 4; 1000 -3; 4000 2; 12000 0; 20000 0' | Set-Content curve_in.txt
         # L2.3 negative control: drop the trailing "Channel: all" and append a
         # filter; Equalizer APO should apply it to the last channel block only.
         $perch = Get-Content perch.txt
@@ -300,6 +306,88 @@ switch ($Step) {
         try {
             As-System "& '$here\set_fx.ps1' -Endpoint '$ep' -Variant restore"
             if ($null -ne $dpadg) { Set-Dpadg $dpadgBefore }
+            Restart-Audio
+        } catch {
+            "RESTORE FAILED: $_"
+            exit 3
+        }
+    }
+    exit $code
+}
+
+'inrepo_preset' {
+    # [L4.5] The in-repo APO's preset file, live: one layout (sfx), then
+    #   default   no file: the compiled-in curve, as 'inrepo' measures it
+    #   perch     perch_preset.json (per-speaker parametric + channel gains,
+    #             eqapo --preset) copied in while audio runs: no restart,
+    #             the watcher has to pick it up
+    #   fir       curve_preset.json (an EQ project's curve layer: a 4096-tap
+    #             FIR designed at the endpoint's mix rate, layers --preset),
+    #             likewise
+    #   wrongrate the same curve's FIR designed at another rate, then audio
+    #             restarted so the APO locks again: it must refuse the file
+    #             and play the compiled-in curve (taps carry no rate; at the
+    #             wrong one the curve lands on the wrong frequencies)
+    #   removed   the file deleted: the compiled-in curve again
+    # each judged by loopback.py against the Equalizer APO config CurveGen
+    # wrote for the same correction. Exit 0 only if all five match.
+    #
+    # The APO reads the file again whenever the engine locks it, which it may
+    # do for any new stream, so a refused file is judged after a fresh lock:
+    # between locks the curve playing stays, and at a lock the default does.
+    $ep = Endpoint
+    $dir = Join-Path $env:ProgramData 'SystemEqualizer'
+    $preset = Join-Path $dir 'apo_preset.json'
+    $hadDir = Test-Path $dir
+    if (Test-Path $preset) { throw "$preset already exists; this step will not overwrite it" }
+    try {
+        As-System "& '$here\set_fx.ps1' -Endpoint '$ep' -Variant sfx"
+        Restart-Audio
+        $mods = AudiodgModules
+        "Equalizer.dll loaded in audiodg: $([bool]($mods -match 'Equalizer\.dll'))"
+        New-Item -ItemType Directory -Force $dir | Out-Null
+        # The FIR at the rate the APO will run at, and once at another one.
+        $spk = Speaker
+        $rate = [int](& $py -c "import sys; sys.path.insert(0, sys.argv[1]); import loopback; print(loopback.mix_rate(sys.argv[2]) or 0)" $tools $spk)
+        if (-not $rate) { throw "could not read the mix rate of '$spk'" }
+        $other = if ($rate -eq 48000) { 44100 } else { 48000 }
+        "Mix rate $rate Hz; wrong-rate FIR at $other Hz"
+        foreach ($r in @(@($rate, 'curve'), @($other, 'curve_wrong'))) {
+            Remove-Item "$work\$($r[1])_project.json" -ErrorAction SilentlyContinue
+            Native $curvegen @('import', '--input', "$work\curve_in.txt", '--project', "$work\$($r[1])_project.json",
+                '--sample-rate', "$($r[0])")
+            Native $curvegen @('layers', '--project', "$work\$($r[1])_project.json", '--eqapo', "$work\$($r[1]).txt",
+                '--preset', "$work\$($r[1])_preset.json")
+        }
+        $res = [ordered]@{}
+        "=== default (no preset file)"
+        $res['default'] = (Loopback "$work\inrepo_default.txt").rc
+        foreach ($e in @(@('perch', 'perch_preset.json', 'perch.txt'), @('fir', 'curve_preset.json', 'curve.txt'))) {
+            "=== $($e[0]): $($e[1]) copied in, expect $($e[2])"
+            # Through a sibling and a rename, as a careful writer does.
+            Copy-Item "$work\$($e[1])" "$preset.part" -Force
+            Move-Item "$preset.part" $preset -Force
+            Start-Sleep 2      # the watcher polls every 250 ms
+            $res[$e[0]] = (Loopback "$work\$($e[2])").rc
+        }
+        "=== wrongrate: curve_wrong_preset.json ($other Hz FIR) copied in, audio restarted, expect inrepo_default.txt"
+        Copy-Item "$work\curve_wrong_preset.json" "$preset.part" -Force
+        Move-Item "$preset.part" $preset -Force
+        Restart-Audio
+        $res['wrongrate'] = (Loopback "$work\inrepo_default.txt").rc
+        "=== removed (preset file deleted)"
+        Remove-Item $preset -Force
+        Start-Sleep 2
+        $res['removed'] = (Loopback "$work\inrepo_default.txt").rc
+        $failed = @($res.Keys | Where-Object { $res[$_] -ne 0 })
+        $untested = @($res.Keys | Where-Object { $res[$_] -eq 2 })
+        "RESULT " + (($res.Keys | ForEach-Object { "$_=$(if ($res[$_] -eq 0) { 'PASS' } elseif ($res[$_] -eq 2) { 'UNTESTED' } else { 'FAIL' })" }) -join ' ')
+        $code = if (-not $failed) { 0 } elseif ($untested.Count -eq $failed.Count) { 2 } else { 1 }
+    } finally {
+        try {
+            Remove-Item $preset, "$preset.part" -Force -ErrorAction SilentlyContinue
+            if (-not $hadDir) { Remove-Item $dir -Force -ErrorAction SilentlyContinue }
+            As-System "& '$here\set_fx.ps1' -Endpoint '$ep' -Variant restore"
             Restart-Audio
         } catch {
             "RESTORE FAILED: $_"

@@ -11,7 +11,8 @@ other's registry changes:
           reboot, then measure each config by WASAPI loopback.
   inrepo  This repo's Equalizer.dll in the live engine (L4), one FxProperties
           layout per variant, each measured against "bypass", "the curve
-          once" and "the curve twice".
+          once" and "the curve twice"; then its preset file, loaded while
+          audio runs (L4.5, step inrepo_preset).
 
 The source goes in as a `git archive` of one commit; Equalizer.dll is built on
 the host (MSVC, Release|x64) and copied in -- the guest has no compiler.
@@ -36,7 +37,7 @@ TESTS = r"C:\eq\src\vm\windows\guest_tests.ps1"
 # matter. Every other step's failure skips the rest, since later steps build
 # on it. guest_tests.ps1 exits 3 when a measurement could not undo its
 # changes; that one does skip the rest.
-MEASUREMENTS = {"eqapo", "inrepo"}
+MEASUREMENTS = {"eqapo", "inrepo", "inrepo_preset"}
 NOT_RESTORED = 3
 
 # (step, variant, informational) -- informational steps are logged, never FAIL.
@@ -56,6 +57,7 @@ SUITES = {
         # Whether an unsigned APO needs DisableProtectedAudioDG (F5): the same
         # layout with the value forced each way, whatever the snapshot holds.
         ("inrepo", "sfx_dpadg0", True), ("inrepo", "sfx_dpadg1", True),
+        ("inrepo_preset", "", False),
     ],
 }
 
