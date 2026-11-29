@@ -285,6 +285,16 @@ English paths below; every file has a Polish twin under `docs/pl/`.
   rate-independent. Its interpolation, read from Equalizer APO's
   `GainIterator::gainAt` (dB linear in log-f, ends held), is what
   `fir.curve_db` models, but it has not been measured in `eq-win` yet.
+- **Biquads vs FIR is a recorded decision, not an oversight — and not the
+  intended end state.** Every layer is minimum-phase, so a long biquad chain
+  has exactly the phase a minimum-phase FIR of the same magnitude would
+  (pinned by `test_a_long_biquad_chain_has_exactly_the_minimum_phase_of_its_curve`);
+  "too many biquads cause phase error" is not a reason to switch. The real
+  differences are bass resolution (FIR length), latency (linear/mixed
+  phase) and excess-phase correction. The user's intended default is a
+  precise FIR plus IIR for shelves and wide bells; today the auto-EQ is
+  biquads and the FIR holds only the curve layer. The plan, in order, is in
+  `ARCHITECTURE.md` §6.4 — keep it current when any step lands.
 - **`set_bands` and `set_filters` replace each other — last wins.** They are
   two ways of setting the one IIR curve, not two stacked stages;
   `get_state`'s `"curve"` says which is live. A filter list's channel gains

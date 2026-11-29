@@ -450,6 +450,12 @@ Defects found by these runs and fixed (numbered F1–F22 in
   filter for every channel, and an EQ project itself has no per-channel
   layer yet. The Windows APO runs the same engine yet only ever applies its
   built-in 10-band curve; nothing loads a filter list into it.
+- **No phase correction, and the precise part is IIR.** Every layer is
+  minimum-phase; the detailed auto-EQ is biquads and the FIR (4096 taps,
+  about 12 Hz resolution at 48 kHz) holds only the curve layer. The intended
+  default is a precise FIR plus IIR for shelves and wide bells; the steps
+  there (a longer partitioned FIR, auto-EQ as FIR, optional mixed-phase
+  correction with a latency budget) are in `ARCHITECTURE.md` §6.4.
 - **Windows:** the daemon's WASAPI backend and both ends of the named-pipe IPC
   are stubs, so the GUI's Equalizer tab controls nothing on Windows. The
   in-repo APO has a compiled-in curve and no IPC.

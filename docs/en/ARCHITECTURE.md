@@ -1026,6 +1026,68 @@ render of a project with every layer and filter type. Against the original
 project that render differs by up to 0.01 dB, the config's two-decimal
 rounding.
 
+### 6.4 Filter realization: biquads, FIR and phase
+
+**What the code does today.** Every layer is minimum-phase. The auto-EQ
+(parametric, up to 128 filters), the ISO graphic EQ, the user's filters and
+the shelves are biquads (`DSP::FilterBank`, Equalizer APO's eight types, in
+double). The curve layer's points become one minimum-phase FIR of at most
+4096 taps (`curvegen/fir.py`, real-cepstrum folding), run by `OverlapAdd`
+before the biquads. Nothing corrects phase: no linear-phase or mixed-phase
+FIR is designed anywhere, and an Equalizer APO config gets the same choice
+(`Filter:` lines and `GraphicEQ:`, both minimum-phase).
+
+**Why, and what it costs.**
+
+- *Same phase as an FIR.* A gain biquad (PK, LSC, HSC) has its zeros and
+  poles inside the unit circle, so it is minimum-phase, and so is any chain
+  of them. A minimum-phase system's phase is fixed by its magnitude. Fifty
+  random PK filters (25 Hz to 16 kHz, Q 0.7 to 10, +/-12 dB, 48 kHz) differ
+  from the minimum-phase response of their own magnitude by 9e-9 degrees
+  over 20 Hz to 20 kHz. A minimum-phase FIR of that magnitude would have the
+  same phase, so "fifty biquads" adds no phase error that an FIR would
+  avoid. `test_a_long_biquad_chain_has_exactly_the_minimum_phase_of_its_curve`
+  (`tests/test_filters.py`) pins this. Only a *linear-* or *mixed-phase* FIR
+  is different, and that is a separate decision (below).
+- *Bass resolution.* A biquad's Q is exact at any frequency. An FIR resolves
+  about its length's inverse: 4096 taps at 48 kHz is 85 ms, about 12 Hz. The
+  curve FIR stays within 0.2 dB from 30 Hz up at 48 kHz, 0.43 dB at 96 kHz,
+  but a narrow room mode at 40 Hz needs tens of thousands of taps.
+- *Latency.* The biquads and a minimum-phase FIR add none to speak of. A
+  linear-phase FIR delays by half its length (65536 taps: 0.68 s at
+  48 kHz) and rings before transients.
+- *Equalizer APO parity and CPU.* `Filter:` lines are what Equalizer APO
+  and REW exchange, and L2 checks them against a model of Equalizer APO's own
+  rules. 128 biquads cost far less than a long FIR's FFTs.
+- *Room modes are minimum-phase* below about 200-300 Hz, so a
+  minimum-phase correction is the right shape there anyway. What a
+  minimum-phase correction cannot fix is *excess* phase (the speaker's
+  crossover, reflections, the delay between drivers).
+
+**The intended default differs.** The user's stated design is *a precise
+FIR for the detailed correction, plus IIR for broad shapes* (low and high
+shelves, wide bell-shaped differences). Today it is the other way round:
+the detailed auto-EQ is parametric biquads and the FIR holds only the
+hand-drawn curve points. Moving towards the intended default, in order:
+
+1. **A longer FIR.** Partitioned (uniform or non-uniform) convolution in
+   `DSP/`, so the FIR stage can run 32k-65k taps without a block of that
+   size, and the four places that hold the 4096 limit (`CLAUDE.md`) move
+   together.
+2. **Auto-EQ as FIR.** An option for `autoeq` to put the precise residual in
+   the FIR, with the IIR layer keeping only shelves and wide bells (low Q):
+   fit the broad part with a few biquads, then design a minimum-phase FIR
+   for what is left. The default stays parametric until this is measured
+   (L2 on loopback, L3 in the room). Equalizer APO gets the FIR as a
+   `Convolution:` WAV (rate in the header) instead of `GraphicEQ:`.
+3. **Optional phase correction.** A mixed-phase FIR designed from the
+   measured impulse response (excess phase inverted only where it is
+   reliable, windowed in time), with an explicit latency budget the user
+   sets and the GUI shows. Off by default: it needs a measurement at the
+   listening position, it is right for one seat only, and its delay is
+   audible with video. Exported the same way: a longer daemon FIR and a
+   `Convolution:` WAV.
+
 ## 7. Known issues and discrepancies
 
 Things worth knowing before trusting a claim about what this system does,

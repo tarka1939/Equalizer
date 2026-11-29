@@ -291,3 +291,30 @@ def test_other_equalizer_apo_spellings_parse_in_a_config(tmp_path):
     path.write_text("Filter: ON PK Fc 124.426 Hz Gain 1 dB Q 1\n", encoding="utf-8")
     with pytest.raises(SystemExit, match="thousands"):
         loopback.parse_eqapo(str(path))
+
+
+def test_a_long_biquad_chain_has_exactly_the_minimum_phase_of_its_curve():
+    """The design decision in ARCHITECTURE.md §6.4: every gain biquad is
+    minimum-phase (zeros and poles inside the unit circle), so a chain of 50
+    of them has the phase the curve's magnitude implies, the same as a
+    minimum-phase FIR with that magnitude. More biquads add no phase error
+    over an FIR; only a linear- or mixed-phase FIR would differ."""
+    fs, n = 48000.0, 1 << 18
+    rng = np.random.default_rng(1)
+    w = np.fft.rfftfreq(n, 1 / fs)
+    z = np.exp(-2j * np.pi * w / fs)
+    h = np.ones(len(w), complex)
+    for i in range(50):
+        t = ("PK", "LSC", "HSC")[i % 3]
+        fc = 10 ** rng.uniform(math.log10(25), math.log10(16000))
+        b0, b1, b2, a1, a2 = filters.coeffs(t, fc, rng.uniform(0.7, 10 if t == "PK" else 1.5),
+                                            rng.uniform(-12, 12), fs)
+        assert np.all(np.abs(np.roots([b0, b1, b2])) < 1) and np.all(np.abs(np.roots([1, a1, a2])) < 1)
+        h *= (b0 + b1 * z + b2 * z * z) / (1 + a1 * z + a2 * z * z)
+    # The minimum-phase response of |h| alone (real cepstrum, folded).
+    cep = np.fft.irfft(np.log(np.abs(h)), n)
+    fold = np.zeros(n)
+    fold[0], fold[1:n // 2], fold[n // 2] = cep[0], 2 * cep[1:n // 2], cep[n // 2]
+    hmin = np.exp(np.fft.rfft(fold))
+    band = (w > 20) & (w < 20000)
+    assert np.degrees(np.max(np.abs(np.angle(h[band] / hmin[band])))) < 1e-6

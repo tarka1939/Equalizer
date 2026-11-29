@@ -1088,6 +1088,73 @@ wszystkimi warstwami i typami filtrów. Względem oryginalnego projektu ten
 render różni się o najwyżej 0,01 dB, czyli zaokrąglenie konfiguracji do
 dwóch miejsc po przecinku.
 
+### 6.4 Realizacja filtrów: biquady, FIR i faza
+
+**Co kod robi dziś.** Każda warstwa jest minimalnofazowa. Auto-EQ
+(parametryczny, do 128 filtrów), korektor graficzny ISO, filtry użytkownika
+i półki to biquady (`DSP::FilterBank`, osiem typów Equalizer APO, w double).
+Punkty warstwy krzywej stają się jednym minimalnofazowym FIR o najwyżej
+4096 współczynnikach (`curvegen/fir.py`, składanie rzeczywistego cepstrum),
+uruchamianym przez `OverlapAdd` przed biquadami. Nic nie koryguje fazy:
+nigdzie nie powstaje FIR liniowofazowy ani mieszanofazowy, a konfiguracja
+Equalizer APO dostaje ten sam wybór (linie `Filter:` i `GraphicEQ:`, obie
+minimalnofazowe).
+
+**Dlaczego i ile to kosztuje.**
+
+- *Ta sama faza co FIR.* Biquad ze wzmocnieniem (PK, LSC, HSC) ma zera i
+  bieguny wewnątrz okręgu jednostkowego, więc jest minimalnofazowy, i taki
+  jest każdy ich łańcuch. Faza układu minimalnofazowego wynika z jego
+  modułu. Pięćdziesiąt losowych filtrów PK (25 Hz do 16 kHz, Q 0,7 do 10,
+  +/-12 dB, 48 kHz) różni się od minimalnofazowej odpowiedzi własnego
+  modułu o 9e-9 stopnia w zakresie 20 Hz do 20 kHz. Minimalnofazowy FIR o
+  tym module miałby tę samą fazę, więc „pięćdziesiąt biquadów" nie dodaje
+  błędu fazy, którego FIR by uniknął. Pilnuje tego
+  `test_a_long_biquad_chain_has_exactly_the_minimum_phase_of_its_curve`
+  (`tests/test_filters.py`). Inny jest tylko FIR *liniowo-* albo
+  *mieszanofazowy*, a to osobna decyzja (niżej).
+- *Rozdzielczość basu.* Q biquada jest dokładne przy każdej częstotliwości.
+  FIR rozróżnia mniej więcej odwrotność swojej długości: 4096
+  współczynników przy 48 kHz to 85 ms, ok. 12 Hz. FIR krzywej mieści się w
+  0,2 dB od 30 Hz w górę przy 48 kHz, 0,43 dB przy 96 kHz, ale wąski mod
+  pomieszczenia przy 40 Hz wymaga dziesiątek tysięcy współczynników.
+- *Opóźnienie.* Biquady i minimalnofazowy FIR nie dodają go praktycznie
+  wcale. FIR liniowofazowy opóźnia o połowę swojej długości (65536
+  współczynników: 0,68 s przy 48 kHz) i dzwoni przed transjentami.
+- *Zgodność z Equalizer APO i CPU.* Linie `Filter:` to to, czym wymieniają
+  się Equalizer APO i REW, a L2 sprawdza je względem modelu reguł samego
+  Equalizer APO. 128 biquadów kosztuje dużo mniej niż FFT długiego FIR.
+- *Mody pomieszczenia są minimalnofazowe* poniżej ok. 200-300 Hz, więc
+  korekcja minimalnofazowa ma tam i tak właściwy kształt. Czego korekcja
+  minimalnofazowa nie naprawi, to faza *nadmiarowa* (zwrotnica głośnika,
+  odbicia, opóźnienie między przetwornikami).
+
+**Zamierzone ustawienie domyślne jest inne.** Projekt według użytkownika to
+*precyzyjny FIR dla szczegółowej korekcji plus IIR dla szerokich kształtów*
+(półki niskie i wysokie, szerokie różnice w kształcie dzwonu). Dziś jest
+odwrotnie: szczegółowy auto-EQ to parametryczne biquady, a FIR trzyma tylko
+ręcznie wpisane punkty krzywej. Kroki w stronę zamierzonego ustawienia, po
+kolei:
+
+1. **Dłuższy FIR.** Splot partycjonowany (jednolity albo niejednolity) w
+   `DSP/`, żeby etap FIR mógł mieć 32k-65k współczynników bez bloku tej
+   wielkości, a cztery miejsca z limitem 4096 (`CLAUDE.md`) zmieniały się
+   razem.
+2. **Auto-EQ jako FIR.** Opcja `autoeq`, która kładzie precyzyjną resztę w
+   FIR, a warstwa IIR zachowuje tylko półki i szerokie dzwony (niskie Q):
+   dopasować szeroką część kilkoma biquadami, a dla reszty zaprojektować
+   minimalnofazowy FIR. Domyślnie zostaje parametryczny, dopóki tego nie
+   zmierzymy (L2 na loopbacku, L3 w pomieszczeniu). Equalizer APO dostaje
+   FIR jako plik WAV dla `Convolution:` (częstotliwość w nagłówku) zamiast
+   `GraphicEQ:`.
+3. **Opcjonalna korekcja fazy.** FIR mieszanofazowy projektowany z
+   zmierzonej odpowiedzi impulsowej (faza nadmiarowa odwracana tylko tam,
+   gdzie jest wiarygodna, z oknem w czasie), z jawnym budżetem opóźnienia,
+   który ustawia użytkownik, a GUI pokazuje. Domyślnie wyłączona: wymaga
+   pomiaru w miejscu odsłuchu, jest właściwa tylko dla jednego miejsca, a
+   jej opóźnienie słychać przy wideo. Eksport tak samo: dłuższy FIR demona i
+   plik WAV dla `Convolution:`.
+
 ## 7. Znane problemy i rozbieżności
 
 Rzeczy warte poznania, zanim zaufa się twierdzeniu o tym, co ten system

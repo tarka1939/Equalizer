@@ -463,6 +463,13 @@ Defekty znalezione w tych przebiegach i naprawione (numerowane F1–F22 w
   a sam projekt EQ nie ma jeszcze warstwy osobnej dla kanałów. APO dla
   Windows używa tego samego silnika, lecz stosuje tylko wbudowaną krzywą
   10 pasm; nic nie wczytuje do niego listy filtrów.
+- **Brak korekcji fazy, a precyzyjna część to IIR.** Każda warstwa jest
+  minimalnofazowa; szczegółowy auto-EQ to biquady, a FIR (4096
+  współczynników, ok. 12 Hz rozdzielczości przy 48 kHz) trzyma tylko
+  warstwę krzywej. Zamierzone ustawienie domyślne to precyzyjny FIR plus IIR
+  dla półek i szerokich dzwonów; kroki w tę stronę (dłuższy FIR
+  partycjonowany, auto-EQ jako FIR, opcjonalna korekcja mieszanofazowa z
+  budżetem opóźnienia) są w `ARCHITECTURE.md` §6.4.
 - **Windows:** backend WASAPI demona i oba końce IPC przez nazwany potok to
   zaślepki, więc karta Equalizer w GUI niczym na Windows nie steruje.
   Repozytoryjne APO ma wkompilowaną krzywą i nie ma IPC.
