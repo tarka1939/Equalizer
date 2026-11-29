@@ -166,6 +166,9 @@
     <ClCompile Include="test_com_exports.cpp" />
     <ClCompile Include="..\..\DSP\Biquad.cpp" />
     <ClCompile Include="..\..\DSP\FilterBank.cpp" />
+    <ClCompile Include="..\..\DSP\EqPipeline.cpp" />
+    <ClCompile Include="..\..\DSP\OverlapAdd.cpp" />
+    <ClCompile Include="..\..\DSP\PresetFile.cpp" />
     <ClCompile Include="..\ApoDsp.cpp" />
     <ClCompile Include="..\BandEqualizer.cpp" />
     <ClCompile Include="..\ComExports.cpp" />
@@ -179,6 +182,9 @@
     <ClInclude Include="..\..\DSP\Equalizer10Band.h" />
     <ClInclude Include="..\..\DSP\Equalizer10Band.inline.h" />
     <ClInclude Include="..\..\DSP\FilterBank.h" />
+    <ClInclude Include="..\..\DSP\EqPipeline.h" />
+    <ClInclude Include="..\..\DSP\OverlapAdd.h" />
+    <ClInclude Include="..\..\DSP\PresetFile.h" />
     <ClInclude Include="..\ApoDsp.h" />
     <ClInclude Include="..\BandEqualizer.h" />
     <ClInclude Include="..\Diagnostics.h" />

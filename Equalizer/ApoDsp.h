@@ -7,6 +7,7 @@
  * COM plumbing. This header has no Windows dependencies, so it also builds
  * and runs under the cross-platform CMake build (see Equalizer/tests/).
  */
+#include "../DSP/EqPipeline.h"
 #include "../DSP/Equalizer10Band.h"
 #include "../DSP/FilterBank.h"
 #include <cstdint>
@@ -24,9 +25,12 @@ namespace ApoDsp
     //
     // RT-safe: no allocation, no locking, no blocking calls.
     //
-    // The APO runs a DSP::FilterBank (any list of PK, LSC, HSC, LP, HP, BP, NO and AP biquads,
-    // the same engine the daemon uses); the Equalizer10Band overload is the
-    // same pipeline for the fixed 10 bands.
+    // The APO runs a DSP::EqPipeline (an optional FIR, then a FilterBank:
+    // any list of PK, LSC, HSC, LP, HP, BP, NO and AP biquads -- the engine
+    // the daemon runs). The FilterBank and Equalizer10Band overloads are the
+    // same block for the bare IIR engines, which tests compare it with.
+    uint32_t ProcessBlock(const float* in, float* out, uint32_t frameCount,
+                           uint32_t channels, float gain, DSP::EqPipeline& eq) noexcept;
     uint32_t ProcessBlock(const float* in, float* out, uint32_t frameCount,
                            uint32_t channels, float gain, DSP::FilterBank& eq) noexcept;
     uint32_t ProcessBlock(const float* in, float* out, uint32_t frameCount,

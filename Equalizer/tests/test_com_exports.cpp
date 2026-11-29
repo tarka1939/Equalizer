@@ -36,8 +36,11 @@
 #include "../../DSP/Equalizer10Band.h"
 
 #include <array>
+#include <atomic>
 #include <cmath>
 #include <cstdio>
+#include <string>
+#include <thread>
 #include <vector>
 
 // Exported from ComExports.cpp; CLSID_Equalizer is defined in Equalizer.cpp.
@@ -471,6 +474,311 @@ void ApoProcess_OutputMatchesTheTenBandEngineItReplaced() {
     CHECK(out[2 * (frames - 1) + 1] != in[2 * (frames - 1) + 1]);   // and the curve is not flat
 }
 
+// --- The preset file (Equalizer.h, "The preset file") ----------------------
+//
+// Every test writes its preset into its own folder under %TEMP%; main()
+// points the default path at a folder that never exists, so no test (and
+// none of the ones above) can pick up a file on the machine running them.
+
+std::wstring g_tempRoot;
+
+std::wstring TempPresetPath(const wchar_t* name) {
+    if (g_tempRoot.empty()) {
+        wchar_t tmp[MAX_PATH]{};
+        GetTempPathW(MAX_PATH, tmp);
+        g_tempRoot = std::wstring(tmp) + L"eq_apo_preset_tests_" + std::to_wstring(GetCurrentProcessId());
+        CreateDirectoryW(g_tempRoot.c_str(), nullptr);
+    }
+    return g_tempRoot + L"\\" + name + L".json";
+}
+
+void WriteText(const std::wstring& path, const std::string& text) {
+    // Write a sibling and move it over the old one, as a careful writer does;
+    // the watcher must also cope with a plain overwrite (see the bad-file case).
+    const std::wstring tmp = path + L".part";
+    HANDLE h = CreateFileW(tmp.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    CHECK(h != INVALID_HANDLE_VALUE);
+    if (h == INVALID_HANDLE_VALUE) return;
+    DWORD wrote = 0;
+    WriteFile(h, text.data(), static_cast<DWORD>(text.size()), &wrote, nullptr);
+    CloseHandle(h);
+    CHECK(MoveFileExW(tmp.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING) != 0);
+}
+
+// Waits (up to 3 s) for `cond`; the watcher polls every 50 ms in these tests.
+template <class F>
+bool WaitFor(F cond) {
+    for (int i = 0; i < 300; ++i) {
+        if (cond()) return true;
+        Sleep(10);
+    }
+    return cond();
+}
+
+std::string PkPreset(const char* name, float fc, float gainDb, float preampDb, const char* extra = "") {
+    char buf[512];
+    std::snprintf(buf, sizeof buf,
+        "{\n  \"version\": 2,\n  \"name\": \"%s\",\n  \"preamp_db\": %.2f,\n  \"filters\": [\n"
+        "    {\"type\": \"PK\", \"fc\": %.2f, \"q\": 1.0, \"gain_db\": %.2f, \"enabled\": true}\n  ]%s\n}\n",
+        name, preampDb, fc, gainDb, extra);
+    return buf;
+}
+
+// One locked APO instance at 48 kHz with `channels` channels.
+struct LockedApo {
+    static constexpr DWORD kSr = 48000;
+    static constexpr UINT32 kFrames = 4096;
+    FakeMediaType media;
+    APO_CONNECTION_DESCRIPTOR inDesc{}, outDesc{};
+    APO_CONNECTION_DESCRIPTOR* inDescPtr = &inDesc;
+    APO_CONNECTION_DESCRIPTOR* outDescPtr = &outDesc;
+    Equalizer apo;
+    WORD channels;
+
+    LockedApo(WORD ch, const std::wstring& presetPath, DWORD sr = kSr) : media(ch, sr), channels(ch) {
+        inDesc.Type = APO_CONNECTION_BUFFER_TYPE_ALLOCATED;
+        inDesc.u32MaxFrameCount = kFrames;
+        inDesc.pFormat = &media;
+        outDesc = inDesc;
+        apo.SetPresetPath(presetPath);
+        apo.SetPollInterval(Equalizer::kMinPollInterval);
+    }
+    bool Lock() { return SUCCEEDED(apo.LockForProcess(1, &inDescPtr, 1, &outDescPtr)); }
+
+    std::vector<float> Run(const std::vector<float>& in) {
+        std::vector<float> out(in.size(), -9.0f);
+        APO_CONNECTION_PROPERTY inConn{};
+        inConn.pBuffer = reinterpret_cast<UINT_PTR>(in.data());
+        inConn.u32ValidFrameCount = static_cast<UINT32>(in.size() / channels);
+        inConn.u32BufferFlags = BUFFER_VALID;
+        APO_CONNECTION_PROPERTY outConn{};
+        outConn.pBuffer = reinterpret_cast<UINT_PTR>(out.data());
+        outConn.u32BufferFlags = BUFFER_VALID;
+        APO_CONNECTION_PROPERTY* inPtr = &inConn;
+        APO_CONNECTION_PROPERTY* outPtr = &outConn;
+        apo.APOProcess(1, &inPtr, 1, &outPtr);
+        CHECK(outConn.u32ValidFrameCount == inConn.u32ValidFrameCount);
+        return out;
+    }
+};
+
+std::vector<float> Chirp(WORD channels, UINT32 frames) {
+    std::vector<float> in(static_cast<size_t>(frames) * channels);
+    for (UINT32 i = 0; i < frames; ++i) {
+        const double t = static_cast<double>(i) / LockedApo::kSr;
+        for (WORD c = 0; c < channels; ++c)
+            in[static_cast<size_t>(i) * channels + c] =
+                0.2f * static_cast<float>(std::sin(2.0 * 3.14159265358979 * (40.0 + 4000.0 * t) * t + c));
+    }
+    return in;
+}
+
+// What the APO should output for `specs` / gains / preamp: the same block on
+// a fresh engine (ApoDsp::ProcessBlock, FilterBank).
+std::vector<float> Expected(const std::vector<float>& in, WORD channels, const std::vector<DSP::FilterSpec>& specs,
+                            const std::vector<float>& gainsDb, float preampDb) {
+    DSP::FilterBank bank;
+    bank.Prepare(static_cast<float>(LockedApo::kSr), channels);
+    bank.SetFilters(specs.data(), static_cast<uint32_t>(specs.size()),
+                    gainsDb.empty() ? nullptr : gainsDb.data(), static_cast<uint32_t>(gainsDb.size()));
+    std::vector<float> out(in.size());
+    ApoDsp::ProcessBlock(in.data(), out.data(), static_cast<uint32_t>(in.size() / channels), channels,
+                         std::pow(10.0f, preampDb / 20.0f), bank);
+    return out;
+}
+
+float WorstDiff(const std::vector<float>& a, const std::vector<float>& b) {
+    float worst = a.size() == b.size() ? 0.0f : 1e9f;
+    for (size_t i = 0; i < a.size() && i < b.size(); ++i) worst = std::fmax(worst, std::fabs(a[i] - b[i]));
+    return worst;
+}
+
+DSP::FilterSpec Pk(float fc, float gainDb, uint32_t mask = DSP::kAllChannels) {
+    DSP::FilterSpec s;
+    s.type = DSP::FilterType::Peaking; s.fc = fc; s.q = 1.0f; s.gainDb = gainDb; s.channelMask = mask;
+    return s;
+}
+
+void PresetFile_AtLock_ReplacesTheDefaultCurve() {
+    const std::wstring path = TempPresetPath(L"at_lock");
+    WriteText(path, PkPreset("at lock", 1000.0f, 6.0f, -6.0f));
+    LockedApo a(2, path);
+    CHECK(a.Lock());
+    CHECK(a.apo.GetCurveSource() == Equalizer::CurveSource::PresetFile);
+    CHECK(a.apo.GetPresetLoadCount() == 1);
+    const auto in = Chirp(2, LockedApo::kFrames);
+    CHECK(WorstDiff(a.Run(in), Expected(in, 2, { Pk(1000.0f, 6.0f) }, {}, -6.0f)) < 1e-6f);
+    HNSTIME latency = -1;
+    CHECK(SUCCEEDED(a.apo.GetLatency(&latency)) && latency == 0);   // no FIR, no latency
+    a.apo.UnlockForProcess();
+    DeleteFileW(path.c_str());
+}
+
+void PresetFile_Absent_KeepsTheDefaultCurve() {
+    LockedApo a(1, TempPresetPath(L"never_written"));
+    CHECK(a.Lock());
+    CHECK(a.apo.GetCurveSource() == Equalizer::CurveSource::Default);
+    CHECK(a.apo.GetPresetLoadCount() == 0);
+    CHECK(a.apo.GetPresetRejectCount() == 0);
+}
+
+void PresetFile_ChangesWhileLocked_AreAppliedWithoutAnotherLock() {
+    const std::wstring path = TempPresetPath(L"live");
+    DeleteFileW(path.c_str());
+    LockedApo a(2, path);
+    CHECK(a.Lock());
+    CHECK(a.apo.GetCurveSource() == Equalizer::CurveSource::Default);
+    const auto in = Chirp(2, LockedApo::kFrames);
+
+    WriteText(path, PkPreset("first", 250.0f, -8.0f, 0.0f));
+    CHECK(WaitFor([&] { return a.apo.GetPresetLoadCount() == 1; }));
+    CHECK(WorstDiff(a.Run(in), Expected(in, 2, { Pk(250.0f, -8.0f) }, {}, 0.0f)) < 1e-3f);
+
+    WriteText(path, PkPreset("second, louder name", 3000.0f, 4.0f, -4.0f));
+    CHECK(WaitFor([&] { return a.apo.GetPresetLoadCount() == 2; }));
+    // The filter history carries over from the first curve (FilterBank keeps
+    // slot 0's state), so judge the second half of a block.
+    const auto got = a.Run(in), want = Expected(in, 2, { Pk(3000.0f, 4.0f) }, {}, -4.0f);
+    CHECK(WorstDiff(std::vector<float>(got.begin() + got.size() / 2, got.end()),
+                    std::vector<float>(want.begin() + want.size() / 2, want.end())) < 1e-3f);
+
+    // A broken file is refused whole and the second curve keeps playing.
+    const uint32_t rejects = a.apo.GetPresetRejectCount();
+    WriteText(path, PkPreset("broken", 3000.0f, 45.0f, 0.0f));        // gain past 30 dB
+    CHECK(WaitFor([&] { return a.apo.GetPresetRejectCount() == rejects + 1; }));
+    CHECK(a.apo.GetLastPresetError().find("filters[0].gain_db") == 0);
+    CHECK(a.apo.GetPresetLoadCount() == 2);
+    CHECK(a.apo.GetCurveSource() == Equalizer::CurveSource::PresetFile);
+    const auto still = a.Run(in);
+    CHECK(WorstDiff(std::vector<float>(still.begin() + still.size() / 2, still.end()),
+                    std::vector<float>(want.begin() + want.size() / 2, want.end())) < 1e-3f);
+
+    // Deleting the file brings back the built-in default curve.
+    DeleteFileW(path.c_str());
+    CHECK(WaitFor([&] { return a.apo.GetCurveSource() == Equalizer::CurveSource::Default; }));
+
+    // Unlocked: the watcher is stopped, a new file is not read.
+    a.apo.UnlockForProcess();
+    WriteText(path, PkPreset("after unlock", 500.0f, 3.0f, 0.0f));
+    Sleep(300);
+    CHECK(a.apo.GetPresetLoadCount() == 2);
+    DeleteFileW(path.c_str());
+}
+
+void PresetFile_PerChannelFiltersAndGains() {
+    const std::wstring path = TempPresetPath(L"channels");
+    WriteText(path,
+        "{\"version\":2,\"name\":\"per speaker\",\"preamp_db\":-3,\"filters\":["
+        "{\"type\":\"PK\",\"fc\":120,\"q\":1,\"gain_db\":-9,\"channels\":[0]},"
+        "{\"type\":\"PK\",\"fc\":2500,\"q\":1,\"gain_db\":5,\"channels\":[1]}],"
+        "\"channel_gains_db\":[0,-2.5]}");
+    LockedApo a(2, path);
+    CHECK(a.Lock());
+    const auto in = Chirp(2, LockedApo::kFrames);
+    const auto want = Expected(in, 2, { Pk(120.0f, -9.0f, 0x1u), Pk(2500.0f, 5.0f, 0x2u) }, { 0.0f, -2.5f }, -3.0f);
+    CHECK(WorstDiff(a.Run(in), want) < 1e-6f);
+    DeleteFileW(path.c_str());
+}
+
+void PresetFile_Version1Bands() {
+    const std::wstring path = TempPresetPath(L"v1");
+    std::string json = "{\"version\":1,\"name\":\"ten\",\"preamp_db\":0,\"bands\":[";
+    const float hz[] = { 31, 62, 125, 250, 500, 1000, 2000, 4000, 8000, 16000 };
+    std::vector<DSP::FilterSpec> specs;
+    for (int i = 0; i < 10; ++i) {
+        char b[96];
+        std::snprintf(b, sizeof b, "%s{\"hz\":%g,\"gain_db\":%d}", i ? "," : "", hz[i], (i % 3) - 1);
+        json += b;
+        specs.push_back(Pk(hz[i], static_cast<float>((i % 3) - 1)));
+    }
+    WriteText(path, json + "]}");
+    LockedApo a(1, path);
+    CHECK(a.Lock());
+    CHECK(a.apo.GetCurveSource() == Equalizer::CurveSource::PresetFile);
+    const auto in = Chirp(1, LockedApo::kFrames);
+    CHECK(WorstDiff(a.Run(in), Expected(in, 1, specs, {}, 0.0f)) < 1e-6f);
+    DeleteFileW(path.c_str());
+}
+
+void PresetFile_Fir_RunsAtItsRate_AndIsRefusedAtAnother() {
+    const std::wstring path = TempPresetPath(L"fir");
+    // A pure delay-free gain of 0.5 as a 1-tap FIR, plus a flat filter list:
+    // the output is the input at -6 dB, delayed by the FIR stage's block.
+    WriteText(path, "{\"version\":2,\"name\":\"fir\",\"preamp_db\":0,\"filters\":[],"
+                    "\"fir\":{\"sample_rate\":48000,\"taps\":[0.5]}}");
+    {
+        LockedApo a(2, path);
+        CHECK(a.Lock());
+        CHECK(a.apo.GetCurveSource() == Equalizer::CurveSource::PresetFile);
+        HNSTIME latency = 0;
+        CHECK(SUCCEEDED(a.apo.GetLatency(&latency)));
+        const UINT32 delay = 255;                                   // kFirBlockSize - 1
+        CHECK(latency == static_cast<HNSTIME>(delay * 10000000ull / 48000));
+        const auto in = Chirp(2, LockedApo::kFrames);
+        const auto out = a.Run(in);
+        float worst = 0.0f;
+        for (size_t i = static_cast<size_t>(delay) * 2; i < out.size(); ++i)
+            worst = std::fmax(worst, std::fabs(out[i] - 0.5f * in[i - static_cast<size_t>(delay) * 2]));
+        CHECK(worst < 1e-5f);
+    }
+    {
+        // The same file on a 44.1 kHz stream: refused, the default curve plays.
+        LockedApo b(2, path, 44100);
+        CHECK(b.Lock());
+        CHECK(b.apo.GetCurveSource() == Equalizer::CurveSource::Default);
+        CHECK(WaitFor([&] { return b.apo.GetPresetRejectCount() == 1; }));
+        CHECK(b.apo.GetLastPresetError().find("48000 Hz") != std::string::npos);
+        CHECK(b.apo.GetLastPresetError().find("44100 Hz") != std::string::npos);
+        HNSTIME latency = -1;
+        CHECK(SUCCEEDED(b.apo.GetLatency(&latency)) && latency == 0);
+    }
+    DeleteFileW(path.c_str());
+}
+
+void PresetFile_ReloadsWhileAudioRuns_StayBounded() {
+    // The fencing claim, exercised: one thread runs APOProcess() back to back
+    // (the audio engine's role) while this one rewrites the file 40 times.
+    // Every block must come out finite, within the clamp, and full length.
+    const std::wstring path = TempPresetPath(L"stress");
+    WriteText(path, PkPreset("start", 1000.0f, 0.0f, 0.0f));
+    LockedApo a(2, path);
+    CHECK(a.Lock());
+    std::atomic<bool> stop{ false };
+    std::atomic<int> blocks{ 0 }, bad{ 0 };
+    std::thread audio([&] {
+        std::vector<float> in = Chirp(2, 480), out(in.size());
+        APO_CONNECTION_PROPERTY inConn{}, outConn{};
+        inConn.pBuffer = reinterpret_cast<UINT_PTR>(in.data());
+        inConn.u32BufferFlags = BUFFER_VALID;
+        outConn.pBuffer = reinterpret_cast<UINT_PTR>(out.data());
+        APO_CONNECTION_PROPERTY* inPtr = &inConn;
+        APO_CONNECTION_PROPERTY* outPtr = &outConn;
+        while (!stop.load()) {
+            inConn.u32ValidFrameCount = 480;
+            a.apo.APOProcess(1, &inPtr, 1, &outPtr);
+            if (outConn.u32ValidFrameCount != 480) ++bad;
+            for (float v : out)
+                if (!std::isfinite(v) || std::fabs(v) > 1.0f) { ++bad; break; }
+            ++blocks;
+        }
+    });
+    for (int i = 0; i < 40; ++i) {
+        const std::string extra = (i % 4 == 3)
+            ? ",\n  \"fir\": {\"sample_rate\": 48000, \"taps\": [0.9, 0.05, -0.02]}" : "";
+        WriteText(path, PkPreset("step", 100.0f + 200.0f * i, (i % 2) ? 12.0f : -12.0f, -6.0f, extra.c_str()));
+        const uint32_t target = static_cast<uint32_t>(i) + 2;
+        WaitFor([&] { return a.apo.GetPresetLoadCount() >= target; });
+    }
+    stop.store(true);
+    audio.join();
+    CHECK(bad.load() == 0);
+    CHECK(blocks.load() > 40);
+    CHECK(a.apo.GetPresetLoadCount() == 41);
+    CHECK(a.apo.GetPresetRejectCount() == 0);
+    a.apo.UnlockForProcess();
+    DeleteFileW(path.c_str());
+}
+
 void ApoProcess_ZeroInputConnectionsIsNoOp() {
     Equalizer eqObj;
 
@@ -519,6 +827,10 @@ int main() {
     const HRESULT hrInit = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
     CHECK(SUCCEEDED(hrInit));
 
+    // No Equalizer in this process reads %ProgramData%'s preset: a file
+    // there would change what the curve tests above measure.
+    Equalizer::SetDefaultPresetPathForTesting(TempPresetPath(L"no_such_dir\\never"));
+
     RUN_TEST(DllGetClassObject_UnknownClsidFails);
     RUN_TEST(DllGetClassObject_KnownClsidSucceeds);
     RUN_TEST(ClassFactory_CreateInstance_AggregationMustAskForIUnknown);
@@ -530,6 +842,14 @@ int main() {
     RUN_TEST(ApoProcess_OutputMatchesTheTenBandEngineItReplaced);
     RUN_TEST(ApoProcess_ZeroInputConnectionsIsNoOp);
     RUN_TEST(ApoProcess_ZeroFrameCountSetsOutputFrameCountToZero);
+    RUN_TEST(PresetFile_AtLock_ReplacesTheDefaultCurve);
+    RUN_TEST(PresetFile_Absent_KeepsTheDefaultCurve);
+    RUN_TEST(PresetFile_ChangesWhileLocked_AreAppliedWithoutAnotherLock);
+    RUN_TEST(PresetFile_PerChannelFiltersAndGains);
+    RUN_TEST(PresetFile_Version1Bands);
+    RUN_TEST(PresetFile_Fir_RunsAtItsRate_AndIsRefusedAtAnother);
+    RUN_TEST(PresetFile_ReloadsWhileAudioRuns_StayBounded);
+    RemoveDirectoryW(g_tempRoot.c_str());   // empty by now: each test deletes its file
 
     if (SUCCEEDED(hrInit))
         CoUninitialize();

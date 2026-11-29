@@ -1,9 +1,17 @@
 ﻿#pragma once
-#include "../DSP/FilterBank.h"
+#include "../DSP/EqPipeline.h"
+#include "../DSP/PresetFile.h"
 #include "Diagnostics.h"
 #include <audioenginebaseapo.h>
 #include <audiopolicy.h>
+#include <atomic>
+#include <chrono>
 #include <cmath>
+#include <condition_variable>
+#include <cstdint>
+#include <mutex>
+#include <string>
+#include <thread>
 #include <propkey.h>
 #include <mmdeviceapi.h>
 #include <wrl.h>
@@ -58,13 +66,9 @@ public:
     STDMETHODIMP_(ULONG) AddRef() override;
     STDMETHODIMP_(ULONG) Release() override;
 
-    // IAudioProcessingObject
-    STDMETHODIMP GetLatency(HNSTIME* pTime) override
-    {
-        if (!pTime) return E_POINTER;
-        *pTime = 0;
-        return S_OK;
-    }
+    // IAudioProcessingObject. Zero unless the preset has a FIR: then the FIR
+    // stage's block latency (EqPipeline::GetLatencySamples, 255 frames).
+    STDMETHODIMP GetLatency(HNSTIME* pTime) override;
     STDMETHODIMP Reset() override { return S_OK; }
     STDMETHODIMP GetRegistrationProperties(APO_REG_PROPERTIES** ppRegProps) override;
     STDMETHODIMP Initialize(UINT32 cbDataSize, BYTE* pbyData) override;
@@ -101,6 +105,52 @@ public:
         APO_CONNECTION_DESCRIPTOR** ppOutputConnections) override;
     STDMETHODIMP UnlockForProcess() override;
 
+    // --- The preset file --------------------------------------------------
+    //
+    // The curve comes from a preset file (shared/preset_schema.json, version
+    // 1 or 2: what `eq-curvegen layers --preset` and the GUI write) at
+    // DefaultPresetPath(): %ProgramData%\SystemEqualizer\apo_preset.json.
+    // ProgramData is readable by LocalService, which audiodg runs as.
+    //
+    //   - LockForProcess() reads it (non-RT, before APOProcess() may run).
+    //     No file: the built-in 10-band default curve, as before.
+    //   - While locked, a watcher thread looks at the file's size and write
+    //     time every PollInterval() and loads it again when they change. A
+    //     deleted file brings back the default curve.
+    //   - A file that does not parse, breaks a schema bound, or has a FIR
+    //     designed for another sample rate than the stream's is refused
+    //     whole: the curve playing stays (never half a new curve). A file
+    //     caught mid-write is retried on the next few polls.
+    //
+    // FENCING: the watcher changes the curve only through EqPipeline's
+    // SetFilters / SetBandsPeaking / SetImpulseResponse / ClearImpulseResponse
+    // and the atomic preamp, which publish with an atomic store and are
+    // documented safe to run alongside Process(). It never calls Prepare():
+    // that stays in LockForProcess(), which stops the watcher first, as
+    // UnlockForProcess() and the destructor do. Polls are at least
+    // kMinPollInterval apart, so two publishes cannot land inside one
+    // APOProcess() call (FilterBank.h's double-buffer caveat).
+
+    // Not COM: for tests, and for nothing else. Must be called before
+    // LockForProcess(). The default path is fixed per process by
+    // SetDefaultPresetPathForTesting (tests point it at a temp folder, so a
+    // file on the machine running them cannot leak in).
+    void SetPresetPath(const std::wstring& path) { m_presetPath = path; }
+    void SetPollInterval(std::chrono::milliseconds ms) { m_pollInterval = ms < kMinPollInterval ? kMinPollInterval : ms; }
+    static void SetDefaultPresetPathForTesting(const std::wstring& path);
+    static std::wstring DefaultPresetPath();
+
+    // What the curve playing came from, for tests and the diagnostic log.
+    enum class CurveSource : int { Default = 0, PresetFile = 1 };
+    CurveSource GetCurveSource() const noexcept { return static_cast<CurveSource>(m_source.load()); }
+    // Successful preset loads and refused files since construction.
+    uint32_t GetPresetLoadCount() const noexcept { return m_loads.load(); }
+    uint32_t GetPresetRejectCount() const noexcept { return m_rejects.load(); }
+    // The last refusal's reason (empty if none). Not RT; copies under a lock.
+    std::string GetLastPresetError() const;
+
+    static constexpr std::chrono::milliseconds kMinPollInterval{ 50 };
+
 private:
     class InnerUnknown final : public IUnknown
     {
@@ -117,22 +167,25 @@ private:
     IUnknown* m_outer;          // controlling unknown: the aggregator, or &m_inner
     volatile long m_refs = 0;   // owned by m_inner
 
-    // Unity. This was 0.0f behind a "// 80% volume" comment, so the shipped
-    // APO multiplied every sample by zero and output silence -- there is no
-    // code path in this repo that ever assigned it. Unity is the right
-    // default for an equalizer: any level change should come from the band
-    // curve or an explicit preamp, not from a hardcoded scalar the user
-    // cannot see. (0.8f would match the old comment but would mean the APO
-    // silently attenuates by ~1.9 dB.)
-    float m_gain = 1.0f;
+    // The preamp, linear. Unity by default; a preset's preamp_db sets it.
+    // This was a plain 0.0f behind a "// 80% volume" comment once, so the
+    // shipped APO multiplied every sample by zero and output silence. Unity
+    // is the right default for an equalizer: a level change should come from
+    // the curve or an explicit preamp, not a hardcoded scalar the user cannot
+    // see. Atomic because the preset watcher sets it while APOProcess() reads
+    // it (once per block).
+    std::atomic<float> m_gain{ 1.0f };
     UINT32 m_channels = 0;
+    UINT32 m_sampleRate = 0;
 
-    // The EQ this APO instance runs audio through: a DSP::FilterBank (any
-    // list of up to 128 biquads, PK, LSC, HSC, LP, HP, BP, NO and AP, the daemon's engine
-    // too). LockForProcess() gives it the default 10-band curve, the same
-    // filters Equalizer10Band ran. The output matched that engine bit for bit
-    // until FilterBank went to double coefficients and history; it now
-    // differs by the old engine's float rounding only (-60 dB,
+    // The EQ this APO instance runs audio through: a DSP::EqPipeline, the
+    // daemon's engine -- an optional FIR (up to 4096 taps) then a FilterBank
+    // (any list of up to 128 biquads, PK, LSC, HSC, LP, HP, BP, NO and AP,
+    // with per-channel masks and gains). Without a preset file
+    // LockForProcess() gives it the default 10-band curve, the same filters
+    // Equalizer10Band ran. The output matched that engine bit for bit until
+    // FilterBank went to double coefficients and history; it now differs by
+    // the old engine's float rounding only (-60 dB,
     // ApoProcess_OutputMatchesTheTenBandEngineItReplaced).
     //
     // This used to be two *separate* function-local `static
@@ -151,18 +204,52 @@ private:
     // u32MaxInstances = 1 -- but a member is the right shape regardless.
     //
     // THREADING: LockForProcess() calls m_eq.Prepare(), which reallocates the
-    // per-channel filter history (FilterBank::Prepare), i.e. buffers that
-    // APOProcess() reads. Those two must
-    // never overlap. They don't, because the APO contract only permits
-    // APOProcess() between LockForProcess() and UnlockForProcess() -- the
-    // same contract that already lets m_channels/m_maxFrameCount/
+    // filter history and the FIR's buffers, i.e. memory APOProcess() reads.
+    // Those two must never overlap. They don't, because the APO contract only
+    // permits APOProcess() between LockForProcess() and UnlockForProcess() --
+    // the same contract that already lets m_channels/m_maxFrameCount/
     // m_formatLocked be written and read across those calls without
-    // synchronisation. Note this constraint did not exist while the two
-    // statics were separate objects, so don't add an on-the-fly
-    // reconfiguration path here without fencing the RT callback off first;
-    // see daemon/pipewire_backend.cpp's Begin/EndReconfigure for how the
-    // daemon side does it.
-    DSP::FilterBank m_eq;
+    // synchronisation. The preset watcher reconfigures on the fly, but only
+    // through the setters EqPipeline documents as safe alongside Process(),
+    // never Prepare() (see "The preset file" above). Keep it that way: any
+    // other on-the-fly change needs the RT callback fenced off first; see
+    // daemon/pipewire_backend.cpp's Begin/EndReconfigure for how the daemon
+    // side does it.
+    DSP::EqPipeline m_eq;
+
+    // The preset file and its watcher (see "The preset file" above).
+    struct FileStamp
+    {
+        bool exists = false;
+        uint64_t size = 0;
+        uint64_t writeTime = 0;
+        bool operator==(const FileStamp& o) const noexcept
+        {
+            return exists == o.exists && size == o.size && writeTime == o.writeTime;
+        }
+    };
+    std::wstring m_presetPath;
+    std::chrono::milliseconds m_pollInterval{ 250 };
+    FileStamp m_seen{};          // watcher / LockForProcess only
+    int m_retries = 0;           // polls left to re-read a file that failed
+    std::thread m_watcher;
+    std::mutex m_watchMutex;
+    std::condition_variable m_watchCv;
+    bool m_stopWatch = false;    // under m_watchMutex
+    std::atomic<int> m_source{ 0 };
+    std::atomic<uint32_t> m_loads{ 0 };
+    std::atomic<uint32_t> m_rejects{ 0 };
+    mutable std::mutex m_errorMutex;
+    std::string m_lastError;
+
+    void ApplyDefaultCurve() noexcept;
+    bool ApplyPreset(const DSP::EnginePreset& preset, std::string& why) noexcept;
+    // Reads the file if its stamp changed (or a retry is due) and applies it.
+    void PollPresetFile();
+    void StartWatcher();
+    void StopWatcher() noexcept;
+    void WatchLoop();
+    void NoteReject(const std::string& why);
 
     // Frame capacity of the locked connections (the smaller of the input and
     // output descriptors' u32MaxFrameCount). APOProcess() clamps the caller's

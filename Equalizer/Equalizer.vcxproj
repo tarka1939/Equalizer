@@ -95,6 +95,8 @@
            default (C++14) and Diagnostics.h fails to compile: "error C7525:
            inline variables require at least '/std:c++17'". -->
       <LanguageStandard>stdcpp17</LanguageStandard>
+      <!-- DSP/OverlapAdd.cpp (the FIR stage) includes kiss_fftr.h. -->
+      <AdditionalIncludeDirectories>$(ProjectDir)kissfft-131.2.0</AdditionalIncludeDirectories>
     </ClCompile>
     <Link>
       <SubSystem>Console</SubSystem>
@@ -120,6 +122,8 @@
            default (C++14) and Diagnostics.h fails to compile: "error C7525:
            inline variables require at least '/std:c++17'". -->
       <LanguageStandard>stdcpp17</LanguageStandard>
+      <!-- DSP/OverlapAdd.cpp (the FIR stage) includes kiss_fftr.h. -->
+      <AdditionalIncludeDirectories>$(ProjectDir)kissfft-131.2.0</AdditionalIncludeDirectories>
     </ClCompile>
     <Link>
       <SubSystem>Console</SubSystem>
@@ -190,6 +194,9 @@
   <ItemGroup>
     <ClCompile Include="..\DSP\Biquad.cpp" />
     <ClCompile Include="..\DSP\FilterBank.cpp" />
+    <ClCompile Include="..\DSP\EqPipeline.cpp" />
+    <ClCompile Include="..\DSP\OverlapAdd.cpp" />
+    <ClCompile Include="..\DSP\PresetFile.cpp" />
     <ClCompile Include="ApoDsp.cpp" />
     <ClCompile Include="BandEqualizer.cpp" />
     <ClCompile Include="ComExports.cpp" />
@@ -207,6 +214,9 @@
     <ClInclude Include="..\DSP\Equalizer10Band.h" />
     <ClInclude Include="..\DSP\Equalizer10Band.inline.h" />
     <ClInclude Include="..\DSP\FilterBank.h" />
+    <ClInclude Include="..\DSP\EqPipeline.h" />
+    <ClInclude Include="..\DSP\OverlapAdd.h" />
+    <ClInclude Include="..\DSP\PresetFile.h" />
     <ClInclude Include="ApoDsp.h" />
     <ClInclude Include="BandEqualizer.h" />
     <ClInclude Include="Diagnostics.h" />

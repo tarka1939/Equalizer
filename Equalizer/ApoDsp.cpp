@@ -32,6 +32,12 @@ namespace ApoDsp
     }
 
     uint32_t ProcessBlock(const float* in, float* out, uint32_t frameCount,
+                           uint32_t channels, float gain, DSP::EqPipeline& eq) noexcept
+    {
+        return Run(in, out, frameCount, channels, gain, eq);
+    }
+
+    uint32_t ProcessBlock(const float* in, float* out, uint32_t frameCount,
                            uint32_t channels, float gain, DSP::FilterBank& eq) noexcept
     {
         return Run(in, out, frameCount, channels, gain, eq);
