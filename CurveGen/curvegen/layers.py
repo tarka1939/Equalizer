@@ -8,6 +8,11 @@ magnitude -- cascaded filters add in dB -- but it is the order shown):
   1. ``auto``    -- the best-fit correction from a measurement:
                     parametric.compute_parametric_correction, free Fc, Q and
                     gain per filter. Filters can be switched off one by one.
+                    In ``"fir"`` mode (``settings.mode``) the filters are only
+                    a few wide bells, and the precise rest of the correction
+                    is ``auto.residual``: log-f points like the curve layer's,
+                    realised the same way (an FIR in the engine, a
+                    ``GraphicEQ:`` line in Equalizer APO). See ``fit_auto``.
   2. ``graphic`` -- an ISO graphic EQ for broad tonal taste: 10 (1/1-octave),
                     15 (2/3-octave) or 31 (1/3-octave) bands, ISO 266 nominal
                     centres, one peaking filter per band at the constant-Q
@@ -50,11 +55,13 @@ Project file (JSON, ``"format": "curvegen-eq-project"``, ``"version": 1``)
         "freqs": [...], "magnitude_db": [...]   # 1/3-oct smoothed, 1 kHz = 0 dB
       },
       "auto":    {"enabled": true,
-                  "settings": {"filters": 10, "max_gain": 12.0, "harman": false,
+                  "settings": {"mode": "parametric",   # or "fir"
+                               "filters": 10, "max_gain": 12.0, "harman": false,
                                "harman_blend": 0.5, "q_range": [0.5, 10],
                                "freq_range": [20, 16000],
                                "target": null},   # or {"name", "hz": [...], "db": [...]}
-                  "filters": [FILTER, ...]},
+                  "filters": [FILTER, ...],
+                  "residual": {"points": [[hz, db], ...]}},   # "fir" mode only
       "graphic": {"enabled": true, "bands": 31, "gains_db": [0.0, ...]},  # len == bands
       "user":    {"enabled": true, "filters": [FILTER, ...]},
       "curve":   {"enabled": true, "name": "", "points": [[hz, db], ...]}
@@ -76,6 +83,7 @@ from typing import Dict, List, Optional, Sequence
 import numpy as np
 
 from . import filters, fir, measurement, parametric
+from .flatten import _target_curve
 from .target import TargetCurve, deviation_db
 from .eqapo_export import _comment_lines, _format_hz
 
@@ -95,6 +103,19 @@ ISO_BANDS: Dict[int, List[float]] = {
          10000, 12500, 16000, 20000],
 }
 _BANDWIDTH_OCT = {10: 1.0, 15: 2.0 / 3.0, 31: 1.0 / 3.0}
+
+#: How the auto layer is realised: all biquads, or wide biquads + an FIR.
+AUTO_MODES = ("parametric", "fir")
+#: "fir" mode's IIR part: a few wide bells. Q 1.4 is about an octave wide.
+FIR_MODE_FILTERS = 4
+FIR_MODE_Q_RANGE = (0.4, 1.4)
+#: Smoothing the "fir" mode fits to: a precise FIR fitted to a 1/3-octave
+#: smoothed measurement could only be as precise as the smoothing.
+FIR_MODE_SMOOTHING = 1 / 12
+#: Spacing of the residual's points, and the log-f taper (octaves) that
+#: brings it to 0 dB at the ends of its range so nothing is held past them.
+RESIDUAL_POINTS_PER_OCTAVE = 48
+RESIDUAL_TAPER_OCT = 1 / 3
 
 
 def _q_for_bandwidth(n_oct: float) -> float:
@@ -220,6 +241,15 @@ def validate(project: Dict) -> Dict:
             f.setdefault("enabled", True)
             validate_filter(f, sr)
     project["auto"].setdefault("settings", {})
+    mode = project["auto"]["settings"].get("mode", "parametric")
+    if mode not in AUTO_MODES:
+        raise ValueError(f"auto.settings.mode must be one of {AUTO_MODES}, got {mode!r}")
+    if "residual" in project["auto"]:
+        try:
+            project["auto"]["residual"]["points"] = fir.validate_points(
+                project["auto"]["residual"].get("points") or [])
+        except (AttributeError, TypeError, ValueError) as e:
+            raise ValueError(f"auto.residual: {e}") from None
     t = project["auto"]["settings"].get("target")
     if t:
         try:
@@ -312,6 +342,19 @@ def curve_points(project: Dict) -> List[List[float]]:
     return list(c.get("points") or []) if c.get("enabled", True) else []
 
 
+def auto_residual_points(project: Dict) -> List[List[float]]:
+    """The auto layer's precise part ("fir" mode), or [] when off / absent."""
+    a = project.get("auto") or {}
+    if not a.get("enabled", True):
+        return []
+    return list((a.get("residual") or {}).get("points") or [])
+
+
+def fir_points(project: Dict) -> List[List[float]]:
+    """Everything the engine's one FIR carries: the curve layer plus the auto residual."""
+    return fir.sum_points(curve_points(project), auto_residual_points(project))
+
+
 def set_curve_from_file(project: Dict, path: str, name: Optional[str] = None) -> Dict:
     """Fill the curve layer from a 'Hz dB' text file (REW format; target.read_freq_db).
 
@@ -338,6 +381,8 @@ def layer_response_db(project: Dict, layer: str, freqs: Sequence[float]) -> np.n
     total = np.zeros_like(freqs)
     for f in layer_filters(project, layer):
         total += filter_response_db(freqs, f, sr)
+    if layer == "auto":
+        total += fir.curve_db(auto_residual_points(project), freqs)
     return total
 
 
@@ -365,7 +410,7 @@ def preamp_db(project: Dict) -> float:
 # -- Auto-EQ -----------------------------------------------------------------
 
 def fit_auto(project: Dict, freqs: np.ndarray, magnitude_db: np.ndarray, **settings) -> Dict:
-    """Fill the auto layer with a best-fit parametric correction.
+    """Fill the auto layer with a best-fit correction.
 
     `freqs` / `magnitude_db` are the smoothed measured response (any level;
     the solver references it to 1 kHz). `settings` go to
@@ -375,12 +420,29 @@ def fit_auto(project: Dict, freqs: np.ndarray, magnitude_db: np.ndarray, **setti
     `target` (a target.TargetCurve, or None for flat / Harman) is what the
     fit aims for; it is stored in the project's auto settings, points
     included, so the project still plots against it without the file.
+
+    `mode` is "parametric" (the default: every correction is a biquad) or
+    "fir": the filters are a few wide bells (FIR_MODE_FILTERS, Q within
+    FIR_MODE_Q_RANGE unless `filters` / `q_range` say otherwise) for the
+    broad shape, and what they leave -- the wanted correction minus their
+    response, level removed, limited to +/-max_gain, tapered to 0 dB at the
+    ends of `freq_range` (or of `fir_max_hz`, when lower) -- becomes
+    ``auto.residual``: points 1/48 octave apart that the engine runs as part
+    of its FIR and Equalizer APO as a ``GraphicEQ:`` line. The residual is
+    fitted to all the filters; switching one off later does not refit it.
     """
     target = settings.pop("target", None)
-    s = {"filters": parametric.DEFAULT_FILTERS, "max_gain": parametric.MAX_GAIN_DB,
+    mode = settings.pop("mode", None) or "parametric"
+    if mode not in AUTO_MODES:
+        raise ValueError(f"mode must be one of {AUTO_MODES}, got {mode!r}")
+    fir_mode = mode == "fir"
+    s = {"mode": mode,
+         "filters": FIR_MODE_FILTERS if fir_mode else parametric.DEFAULT_FILTERS,
+         "max_gain": parametric.MAX_GAIN_DB,
          "harman": False, "harman_blend": 0.5,
-         "q_range": list(parametric.DEFAULT_Q_RANGE),
-         "freq_range": list(parametric.DEFAULT_FREQ_RANGE)}
+         "q_range": list(FIR_MODE_Q_RANGE if fir_mode else parametric.DEFAULT_Q_RANGE),
+         "freq_range": list(parametric.DEFAULT_FREQ_RANGE),
+         "fir_max_hz": None}
     s.update({k: v for k, v in settings.items() if v is not None})
     s["target"] = target.to_dict() if target is not None else None
     curve = parametric.compute_parametric_correction(
@@ -392,7 +454,49 @@ def fit_auto(project: Dict, freqs: np.ndarray, magnitude_db: np.ndarray, **setti
     project["auto"]["settings"] = s
     project["auto"]["filters"] = [
         make_filter("PK", fc, q, g) for fc, q, g in zip(curve.fc_hz, curve.q, curve.gains_db)]
+    if fir_mode:
+        project["auto"]["residual"] = {"points": _residual_points(
+            project["auto"]["filters"], freqs, magnitude_db, s, target,
+            float(project["sample_rate"]))}
+    else:
+        project["auto"].pop("residual", None)
     return project
+
+
+def _residual_points(broad: List[Dict], freqs: np.ndarray, magnitude_db: np.ndarray,
+                     s: Dict, target: Optional[TargetCurve], sr: float) -> List[List[float]]:
+    """What the broad filters leave of the wanted correction, as curve points."""
+    lo, hi = (float(x) for x in s["freq_range"])
+    hi = min(hi, float(s["fir_max_hz"] or hi), 0.45 * sr)
+    lo = max(lo, measurement_floor_hz(freqs))
+    if not hi > lo * 2 ** (2 * RESIDUAL_TAPER_OCT):
+        return []
+    n = int(math.ceil(math.log2(hi / lo) * RESIDUAL_POINTS_PER_OCTAVE)) + 1
+    grid = np.geomspace(lo, hi, n)
+    want = _target_curve(grid, np.asarray(freqs, dtype=float), np.asarray(magnitude_db, dtype=float),
+                         bool(s["harman"]), float(s["harman_blend"]), target)
+    have = np.zeros_like(grid)
+    for f in broad:
+        have += filter_response_db(grid, f, sr)
+    r = want - have
+    r -= np.mean(r)                     # level is not shape; the preamp takes it
+    m = float(s["max_gain"])
+    r = np.clip(r, -m, m)
+    # Raised-cosine taper in log-f over RESIDUAL_TAPER_OCT at each end, so the
+    # curve is 0 dB at lo and hi and stays 0 past them (curves hold their ends).
+    octs = np.log2(grid / lo)
+    span = math.log2(hi / lo)
+    edge = np.minimum(octs, span - octs) / RESIDUAL_TAPER_OCT
+    r *= np.where(edge >= 1.0, 1.0, 0.5 - 0.5 * np.cos(np.pi * np.clip(edge, 0.0, 1.0)))
+    return [[round(float(h), 2), round(float(d), 3)] for h, d in zip(grid, r)]
+
+
+def measurement_floor_hz(freqs: np.ndarray) -> float:
+    """Lowest frequency the correction target is defined at (flatten.MIN_FREQ_HZ or the data's)."""
+    from .flatten import MIN_FREQ_HZ
+    f = np.asarray(freqs, dtype=float)
+    usable = f[f >= MIN_FREQ_HZ]
+    return float(usable[0]) if usable.size else float(MIN_FREQ_HZ)
 
 
 def project_target(project: Dict) -> Optional[TargetCurve]:
@@ -465,12 +569,17 @@ def render_eqapo(project: Dict, comment: str = "") -> str:
                 lines.append(_graphiceq_line(layer["points"]))
             continue
         fl = graphic_filters(project) if name == "graphic" else layer["filters"]
-        if not fl:
-            continue
-        lines.append("")
-        lines.append(f"# {titles[name]}")
-        for f in fl:
-            lines.extend(_filter_lines(f))
+        if fl:
+            lines.append("")
+            lines.append(f"# {titles[name]}")
+            for f in fl:
+                lines.extend(_filter_lines(f))
+        residual = auto_residual_points(project) if name == "auto" else []
+        if residual:
+            lines.append("")
+            lines.append(f"# Auto-EQ, precise part ({len(residual)} points; an FIR in this "
+                         f"project's engine)")
+            lines.append(_graphiceq_line(residual))
     return "\n".join(lines) + "\n"
 
 
@@ -506,9 +615,10 @@ def engine_filters(project: Dict) -> List[Dict]:
 
 
 def engine_fir(project: Dict) -> Optional[List[float]]:
-    """The curve layer as minimum-phase FIR taps at the project's rate, or None if empty/off."""
+    """The curve layer plus the auto residual as minimum-phase FIR taps at the
+    project's rate, or None if both are empty / off."""
     validate(project)
-    pts = curve_points(project)
+    pts = fir_points(project)
     if not pts:
         return None
     return [float(x) for x in fir.minimum_phase_fir(pts, float(project["sample_rate"]))]
@@ -543,7 +653,9 @@ def plot_report(project: Dict) -> Dict:
                f"Filters: auto {len(layer_filters(project, 'auto'))}, "
                f"graphic {len(layer_filters(project, 'graphic'))}, "
                f"user {len(layer_filters(project, 'user'))}, "
-               f"curve points {len(curve_points(project))}"]
+               f"curve points {len(curve_points(project))}"
+               + (f", auto residual points {len(auto_residual_points(project))}"
+                  if auto_residual_points(project) else "")]
     data = {"preamp_db": pre, "bands": project["graphic"]["bands"],
             "band_hz": ISO_BANDS[project["graphic"]["bands"]]}
     target = project_target(project)

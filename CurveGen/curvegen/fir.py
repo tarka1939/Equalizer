@@ -104,6 +104,25 @@ def curve_db(points: Sequence[Sequence[float]], freqs: Sequence[float]) -> np.nd
     return np.interp(lf, np.log(hz), db)
 
 
+def sum_points(*curves: Sequence[Sequence[float]]) -> List[List[float]]:
+    """Several curves added in dB, as one curve.
+
+    Each curve is piecewise linear in log-f with its ends held, so the sum
+    is exactly such a curve on the union of their frequencies (thinned to
+    MAX_CURVE_POINTS if the union is longer). Empty curves are skipped; no
+    curves give []. This is how Equalizer APO adds two ``GraphicEQ:`` lines.
+    """
+    curves = [validate_points(c) for c in curves if c]
+    if not curves:
+        return []
+    if len(curves) == 1:
+        return curves[0]
+    hz = np.unique(np.concatenate([np.asarray([p[0] for p in c]) for c in curves]))
+    db = sum(curve_db(c, hz) for c in curves)
+    pts = [[float(h), float(d)] for h, d in zip(hz, db)]
+    return validate_points(thin_points(pts) if len(pts) > MAX_CURVE_POINTS else pts)
+
+
 def minimum_phase_fir(points: Sequence[Sequence[float]], sample_rate: float,
                       taps: int = DEFAULT_FIR_TAPS, oversample: int = 16) -> np.ndarray:
     """Minimum-phase FIR taps whose magnitude follows the curve at `sample_rate`."""

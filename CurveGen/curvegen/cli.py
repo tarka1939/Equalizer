@@ -569,16 +569,30 @@ def cmd_autoeq(args: argparse.Namespace) -> int:
         project["sample_rate"] = int(sr)
     else:
         project = layers.new_project(sr, args.bands or layers.DEFAULT_ISO_BANDS)
-    freqs, sm = layers.attach_measurement(project, args.ir, args.channel, args.mic_cal)
-    layers.fit_auto(project, freqs, sm, filters=args.filters, max_gain=args.max_gain,
+    fir_mode = args.mode == "fir"
+    freqs, sm = layers.attach_measurement(
+        project, args.ir, args.channel, args.mic_cal,
+        fraction=layers.FIR_MODE_SMOOTHING if fir_mode else 1 / 3)
+    layers.fit_auto(project, freqs, sm, mode=args.mode, filters=args.filters,
+                    max_gain=args.max_gain,
                     harman=args.harman, harman_blend=args.harman_blend,
                     target=_target(args),
-                    q_range=list(args.q_range), freq_range=list(args.freq_range))
+                    q_range=list(args.q_range) if args.q_range else None,
+                    freq_range=list(args.freq_range), fir_max_hz=args.fir_max_hz)
     print()
     print("  Filter   Fc (Hz)        Q   Gain (dB)")
     print("  ------   -------   ------   ---------")
     for i, f in enumerate(project["auto"]["filters"], start=1):
         print(f"  {i:>6}   {f['fc']:>7.1f}   {f['q']:>6.2f}   {f['gain_db']:>+9.2f}")
+    residual = layers.auto_residual_points(project)
+    if fir_mode:
+        print()
+        if residual:
+            db = [p[1] for p in residual]
+            print(f" Precise part (FIR): {len(residual)} points, {residual[0][0]:.0f}-"
+                  f"{residual[-1][0]:.0f} Hz, {min(db):+.2f} to {max(db):+.2f} dB")
+        else:
+            print(" Precise part (FIR): none (the range is too narrow)")
     print()
     print(f" Preamp:    {layers.preamp_db(project):+.2f} dB (all layers)")
     print()
@@ -832,15 +846,30 @@ def main(argv: "list[str] | None" = None) -> None:
                         help="Playback rate the filters are designed for (default: the IR's)")
     p_auto.add_argument("--bands", type=int, choices=sorted(layers.ISO_BANDS), default=None,
                         help=f"Graphic band set of a new project (default: {layers.DEFAULT_ISO_BANDS})")
-    p_auto.add_argument("--filters", type=int, default=parametric.DEFAULT_FILTERS)
+    p_auto.add_argument("--mode", choices=layers.AUTO_MODES, default="parametric",
+                        help="parametric (default): every correction a biquad. fir: a few "
+                             "wide bells (Q <= 1.4) for the broad shape and the precise rest "
+                             "as an FIR (this engine) / a GraphicEQ line (Equalizer APO), "
+                             "fitted to a 1/12-octave smoothed measurement")
+    p_auto.add_argument("--filters", type=int, default=None,
+                        help=f"Most filters (default: {parametric.DEFAULT_FILTERS}; "
+                             f"{layers.FIR_MODE_FILTERS} with --mode fir)")
     p_auto.add_argument("--max-gain", type=float, default=parametric.MAX_GAIN_DB)
     p_auto.add_argument("--harman", action="store_true")
     p_auto.add_argument("--harman-blend", type=float, default=0.5)
     p_auto.add_argument("--target", default=None, metavar="FILE",
                         help="Target / house curve file ('Hz dB' lines, REW format), stored in "
                              "the project. Not with --harman.")
-    p_auto.add_argument("--q-range", type=float, nargs=2, default=list(parametric.DEFAULT_Q_RANGE))
+    p_auto.add_argument("--q-range", type=float, nargs=2, default=None,
+                        help=f"Q bounds (default: {parametric.DEFAULT_Q_RANGE[0]:g} "
+                             f"{parametric.DEFAULT_Q_RANGE[1]:g}; {layers.FIR_MODE_Q_RANGE[0]:g} "
+                             f"{layers.FIR_MODE_Q_RANGE[1]:g} with --mode fir)")
     p_auto.add_argument("--freq-range", type=float, nargs=2, default=list(parametric.DEFAULT_FREQ_RANGE))
+    p_auto.add_argument("--fir-max-hz", type=float, default=None,
+                        help="--mode fir: highest frequency the precise part corrects (default: "
+                             "the top of --freq-range). Above a room's transition frequency "
+                             "(about 200-500 Hz) the response changes with every step of the "
+                             "listener, so a precise correction there fits one point only")
     p_auto.add_argument("--eqapo", default=None, help="Also write the combined Equalizer APO config")
     p_auto.add_argument("--json", default=None, help="Also write the plot report (GUI)")
     p_auto.add_argument("--preset", default=None,
