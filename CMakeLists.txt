@@ -8,7 +8,7 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 # ──────────────────────────────────────────────────────────────────────────────
 # Testing
 # ──────────────────────────────────────────────────────────────────────────────
-option(EQUALIZER_BUILD_TESTS "Build unit test executables (dsp_tests, overlap_add_tests, eq_pipeline_tests, eq_state_tests, ipc_server_tests)" ON)
+option(EQUALIZER_BUILD_TESTS "Build unit test executables (dsp_tests, overlap_add_tests, eq_pipeline_tests, preset_file_tests, eq_state_tests, ipc_server_tests)" ON)
 include(CTest)
 
 # ──────────────────────────────────────────────────────────────────────────────
@@ -45,6 +45,8 @@ add_library(dsp STATIC
     DSP/OverlapAdd.cpp
     DSP/EqPipeline.h
     DSP/EqPipeline.cpp
+    DSP/PresetFile.h
+    DSP/PresetFile.cpp
     ${KISSFFT_DIR}/kiss_fft.c
     ${KISSFFT_DIR}/kiss_fft.h
     ${KISSFFT_DIR}/kiss_fftr.c
@@ -101,6 +103,14 @@ if(EQUALIZER_BUILD_TESTS)
         $<$<CXX_COMPILER_ID:MSVC>:/W4 /O2>
     )
     add_test(NAME filter_bank_tests COMMAND filter_bank_tests)
+
+    add_executable(preset_file_tests DSP/tests/test_preset_file.cpp)
+    target_link_libraries(preset_file_tests PRIVATE dsp)
+    target_compile_options(preset_file_tests PRIVATE
+        $<$<CXX_COMPILER_ID:GNU,Clang>:-Wall -Wextra -O2>
+        $<$<CXX_COMPILER_ID:MSVC>:/W4 /O2>
+    )
+    add_test(NAME preset_file_tests COMMAND preset_file_tests)
 
     # ──────────────────────────────────────────────────────────────────────────
     # BandEqualizer + ApoDsp unit tests — the parts of Equalizer/ (the Windows
