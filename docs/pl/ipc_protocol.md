@@ -117,8 +117,9 @@ obliczenie widma filtra to pełne FFT, które kiedyś alokowało pamięć; zob.
 `ARCHITECTURE.md`, sekcja 4.1.) Zmiana zaczyna więc działać w ciągu kilku
 milisekund, a nie w najbliższym callbacku.
 
-`taps` musi być niepuste, nie dłuższe niż 4096 próbek
-(`EqState::kMaxFirTaps`), a wszystkie wartości skończone; za długie, puste i
+`taps` musi być niepuste, nie dłuższe niż 65536 próbek
+(`EqState::kMaxFirTaps`), a wszystkie wartości skończone (linia polecenia
+może mieć do 4 MiB, `IpcServer::kMaxLineBytes`, co tyle mieści); za długie, puste i
 nieskończone tablice są odrzucane z błędem. Po ustawieniu stopień FIR staje
 się aktywny: kolejność wykonania FIR/IIR opisuje `DSP::EqPipeline` w
 `ARCHITECTURE.md` §2.4 (najpierw FIR, potem IIR, gdy skonfigurowane są oba).

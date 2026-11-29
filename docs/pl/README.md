@@ -321,7 +321,8 @@ prawdziwe backendy PipeWire/CoreAudio nadal nie są testowane.
 Equalizer/
 ├── CMakeLists.txt          # Główny build (biblioteka DSP + demon + WavEqTest)
 ├── DSP/                    # Niezależne od platformy biquady, FilterBank (≤128 filtrów), FIR (C++)
-│   └── OverlapAdd.{h,cpp}  # Silnik splotu blokowego FFT (przygotowanie pod FIR, jeszcze niepodłączony)
+│   ├── PartitionedConvolver.{h,cpp} # Partycjonowany splot FFT: etap FIR (do 65536 współczynników)
+│   └── OverlapAdd.{h,cpp}  # Splot FFT jednym blokiem, wzorzec do jego testów
 ├── daemon/                 # Wieloplatformowy demon audio (C++)
 │   ├── main.cpp
 │   ├── eq_state.h          # Bezblokadowy stan RT↔nie-RT

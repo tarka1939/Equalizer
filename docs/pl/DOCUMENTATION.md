@@ -80,7 +80,7 @@ Projekt to **dwa oddzielne hosty czasu rzeczywistego dzielące jedną
 bibliotekę DSP**, plus narzędzie w Pythonie, które dostarcza im krzywe:
 
 ```
-                 DSP/  (Biquad, Equalizer10Band, OverlapAdd)
+                 DSP/  (FilterBank, PartitionedConvolver, EqPipeline)
                    |                         |
         Equalizer/ (APO dla Windows)  daemon/ (PipeWire na Linuksie)
         ładowane przez audiodg.exe     sterowany przez IPC JSON-line
@@ -119,12 +119,14 @@ Szczegóły: [`ARCHITECTURE.md`](ARCHITECTURE.md) §1.
   31, 62, 125, 250, 500, 1k, 2k, 4k, 8k i 16k Hz, z jednym Q wspólnym dla
   wszystkich pasm. Instancja, na której nigdy nie wywołano `Prepare()`,
   kopiuje wejście na wyjście bez zmian.
-- **`OverlapAdd`** to blokowy splot FFT dla filtrów FIR (zmierzone
-  odpowiedzi impulsowe, filtry liniowofazowe), zbudowany na dołączonym
-  KissFFT. Ma opóźnienie `blockSize − 1` próbek i nigdy nie alokuje na
-  ścieżce audio.
-- **`EqPipeline`** łączy etapy FIR i IIR. Używają go demon linuksowy i
-  `WavEqTest`; APO dla Windows używa samego `Equalizer10Band`.
+- **`PartitionedConvolver`** to splot FFT dla filtrów FIR do 65536
+  współczynników, pociętych na kawałki po 256, więc praca na blok rośnie z
+  filtrem, a nie z jedną ogromną FFT; zbudowany na dołączonym KissFFT. Ma
+  opóźnienie `blockSize − 1` próbek przy każdej długości i nigdy nie
+  alokuje na ścieżce audio. **`OverlapAdd`**, silnik z jedną FFT, który
+  zastąpił, zostaje jako wzorzec do testów.
+- **`EqPipeline`** łączy etapy FIR i IIR. Używają go demon linuksowy, APO
+  dla Windows i `WavEqTest`.
 
 **Zasada czasu rzeczywistego:** kod na ścieżce callbacku audio nie może
 alokować, blokować ani czekać. `SetBandsPeaking()` i `SetImpulseResponse()`
@@ -408,7 +410,7 @@ Szczegóły: [`TEST_PLAN.md`](TEST_PLAN.md), faza 3,
 
 | Poziom | Co | Gdzie |
 |---|---|---|
-| Jednostkowe | Matematyka DSP, OverlapAdd, EqPipeline, matematyka bloku APO, EqState, IPC przez prawdziwe gniazdo, zaślepka WASAPI (ctest); COM i rejestr (projekty Visual Studio); CurveGen (pytest); modele widoków i usługi GUI (xUnit) | każda maszyna |
+| Jednostkowe | Matematyka DSP, PartitionedConvolver, OverlapAdd, EqPipeline, matematyka bloku APO, EqState, IPC przez prawdziwe gniazdo, zaślepka WASAPI (ctest); COM i rejestr (projekty Visual Studio); CurveGen (pytest); modele widoków i usługi GUI (xUnit) | każda maszyna |
 | L0 | Inwentaryzacja: urządzenia, zainstalowane APO, rejestr | maszyna testowa |
 | L1 | Bramka offline: wszystko powyżej przechodzi | maszyna testowa, VM |
 | L2 | **Cyfrowy loopback:** odtwarzanie przez działający silnik Windows i nagranie po APO. Sprawdza, czy Equalizer APO dokładnie stosuje każdą konfigurację z CurveGen; próg to 0,25 dB. | host, VM `eq-win` |
@@ -472,11 +474,12 @@ Defekty znalezione w tych przebiegach i naprawione (numerowane F1–F22 w
   zaprojektowany dla częstotliwości miksu punktu końcowego, inaczej
   zostaje odrzucony.
 - **Brak korekcji fazy, a precyzyjna część to IIR.** Każda warstwa jest
-  minimalnofazowa; szczegółowy auto-EQ to biquady, a FIR (4096
-  współczynników, ok. 12 Hz rozdzielczości przy 48 kHz) trzyma tylko
-  warstwę krzywej. Zamierzone ustawienie domyślne to precyzyjny FIR plus IIR
-  dla półek i szerokich dzwonów; kroki w tę stronę (dłuższy FIR
-  partycjonowany, auto-EQ jako FIR, opcjonalna korekcja mieszanofazowa z
+  minimalnofazowa; szczegółowy auto-EQ to biquady, a FIR (domyślnie 16384
+  współczynniki, ok. 2,9 Hz rozdzielczości przy 48 kHz; do 65536 od
+  silnika partycjonowanego) trzyma tylko warstwę krzywej. Zamierzone
+  ustawienie domyślne to precyzyjny FIR plus IIR dla półek i szerokich
+  dzwonów; kroki w tę stronę (dłuższy FIR partycjonowany, zrobiony;
+  auto-EQ jako FIR; opcjonalna korekcja mieszanofazowa z
   budżetem opóźnienia) są w `ARCHITECTURE.md` §6.4.
 - **Windows:** backend WASAPI demona i oba końce IPC przez nazwany potok to
   zaślepki, więc karta Equalizer w GUI niczym na Windows nie steruje.

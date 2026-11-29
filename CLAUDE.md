@@ -26,9 +26,10 @@ Equalizer/
 ├── CMakeLists.txt          # Root build: DSP lib + daemon + WavEqTest
 ├── DSP/                    # Platform-agnostic biquad / 10-band EQ (C++)
 │   ├── FilterBank.{h,cpp}  # The IIR engine every host runs: up to 128 biquads (Equalizer APO's 8 types), double, RT-safe swap
-│   ├── EqPipeline.{h,cpp}  # FIR (OverlapAdd) then FilterBank; what the PipeWire backend and the APO drive
+│   ├── EqPipeline.{h,cpp}  # FIR (PartitionedConvolver) then FilterBank; what the PipeWire backend and the APO drive
 │   ├── PresetFile.{h,cpp}  # Strict JSON reader for preset_schema.json v1/v2 (the APO's preset file)
-│   └── OverlapAdd.{h,cpp}  # FFT block-convolution engine (the FIR stage of EqPipeline)
+│   ├── PartitionedConvolver.{h,cpp} # Uniformly partitioned FFT convolution: the FIR stage of EqPipeline (up to 65536 taps)
+│   └── OverlapAdd.{h,cpp}  # Single-block FFT convolution; the reference PartitionedConvolver is tested against
 ├── daemon/                 # Cross-platform audio daemon (C++)
 │   ├── eq_state.h          # Lock-free RT <-> non-RT state
 │   ├── audio_backend.h     # Abstract backend interface
@@ -277,12 +278,19 @@ English paths below; every file has a Polish twin under `docs/pl/`.
   `curvegen.export.MAX_FILTERS`, `maxItems` in `shared/preset_schema.json`,
   and `IpcClient.MaxFilters` in the GUI. Only the first two are checked
   against each other at build time.
-- **The 4096-tap FIR limit lives in five places:** `EqState::kMaxFirTaps`
+- **The 65536-tap FIR limit lives in five places:** `EqState::kMaxFirTaps`
   (`daemon/eq_state.h`), `DSP::EnginePreset::kMaxFirTaps`
   (`DSP/PresetFile.h`; the APO sizes its FIR stage from it),
   `curvegen.fir.MAX_FIR_TAPS`, the `fir.taps` `maxItems` in
   `shared/preset_schema.json`, and `EnginePreset.MaxFirTaps` in the GUI.
-  Nothing checks them against each other.
+  Nothing checks them against each other. Two things follow from its size:
+  `IpcServer::kMaxLineBytes` (4 MiB) must hold a `set_fir` of that many
+  numbers, and a `kMaxFirTaps` buffer is 256 KB, so keep it off the stack
+  (`EqState::pending_ir` is a vector allocated once for that reason;
+  Windows gives a thread 1 MB). What CurveGen *designs* is
+  `curvegen.fir.DEFAULT_FIR_TAPS` (16384), a separate number. It was 4096
+  until the FIR stage became `PartitionedConvolver`: `OverlapAdd`'s FFT
+  grows with the limit, the partitioned engine's cost with the taps sent.
 - **The APO's preset watcher may only use the publish-safe setters.**
   `Equalizer` reloads `apo_preset.json` on a watcher thread while
   `APOProcess()` runs, through `EqPipeline::SetFilters` / `SetBandsPeaking` /
@@ -420,9 +428,11 @@ English paths below; every file has a Polish twin under `docs/pl/`.
   used to call both straight from `OnProcess()`. They belong on the backend's
   control thread — see `ARCHITECTURE.md` section 4.1.
 
-- **OverlapAdd is wired into the live signal path** via `DSP::EqPipeline`
-  (`DSP/EqPipeline.{h,cpp}`), which the PipeWire backend and the Windows APO
-  (`Equalizer/`) both drive. On its default curve the APO matched the
+- **`PartitionedConvolver` is the FIR in the live signal path** via
+  `DSP::EqPipeline` (`DSP/EqPipeline.{h,cpp}`), which the PipeWire backend
+  and the Windows APO (`Equalizer/`) both drive. It replaced `OverlapAdd`
+  there (same interface and `B − 1` latency); don't swap `OverlapAdd` back
+  in, its FFT size follows the 65536-tap limit. On its default curve the APO matched the
   `Equalizer10Band` it replaced bit for bit until `FilterBank` went to
   double; now it differs by the old engine's float rounding only
   (`ApoProcess_OutputMatchesTheTenBandEngineItReplaced`).
@@ -449,7 +459,7 @@ English paths below; every file has a Polish twin under `docs/pl/`.
   `Equalizer.vcxproj` → `Equalizer.dll`, and both Windows-only test projects
   (`EqualizerRegistryUtilTests` 42 checks, `EqualizerComExportsTests` 222
   checks, 0 failures). `Equalizer.vcxproj` and `EqualizerComExportsTests.vcxproj`
-  compile the DSP sources directly (`FilterBank`, `EqPipeline`, `OverlapAdd`,
+  compile the DSP sources directly (`FilterBank`, `EqPipeline`, `PartitionedConvolver`,
   `PresetFile`, kissfft) — add any new DSP source the APO uses to both. PipeWire dev headers
   are absent on *this* host; `pipewire_backend.cpp` is built and run in the
   `eq-linux` VM instead — see the entry above and `docs/en/vm.md`.

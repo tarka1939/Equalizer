@@ -445,7 +445,7 @@ Equalizer APO, którą CurveGen napisał dla tej samej korekcji:
 |---|---|---|
 | default | brak | `inrepo_default.txt` |
 | perch | parametryczny osobno dla głośników + wzmocnienia kanałów (`eqapo --preset`), wkopiowany podczas odtwarzania | `perch.txt` |
-| fir | warstwa krzywej projektu EQ, FIR 4096 współczynników dla częstotliwości miksu punktu końcowego (`layers --preset`), tak samo | `curve.txt` |
+| fir | warstwa krzywej projektu EQ, FIR 16384 współczynników (4096 do 2026-11-29) dla częstotliwości miksu punktu końcowego (`layers --preset`), tak samo | `curve.txt` |
 | wrongrate | ten sam FIR dla innej częstotliwości, potem restart audio (świeża blokada) | `inrepo_default.txt`: odrzucony |
 | removed | usunięty | `inrepo_default.txt` |
 

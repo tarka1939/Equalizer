@@ -309,7 +309,8 @@ the real PipeWire/CoreAudio backends are still untested.
 Equalizer/
 ├── CMakeLists.txt          # Root build (DSP lib + daemon + WavEqTest)
 ├── DSP/                    # Platform-agnostic biquads, FilterBank (≤128 filters), FIR (C++)
-│   └── OverlapAdd.{h,cpp}  # FFT block-convolution engine (FIR-filter prep, not yet wired in)
+│   ├── PartitionedConvolver.{h,cpp} # Partitioned FFT convolution: the FIR stage (up to 65536 taps)
+│   └── OverlapAdd.{h,cpp}  # Single-block FFT convolution, kept as its test reference
 ├── daemon/                 # Cross-platform audio daemon (C++)
 │   ├── main.cpp
 │   ├── eq_state.h          # Lock-free RT↔non-RT state

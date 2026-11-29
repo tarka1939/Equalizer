@@ -113,7 +113,7 @@ plays nothing.
     **Import 'Hz dB' file...** replaces the curve with a REW-style text file
     (CurveGen reads it; longer files are thinned to 2000 points and shown as
     a count only). **Clear** empties the layer.
-  - Equalizer APO gets it as a `GraphicEQ` line; eq-daemon as a 4096-tap
+  - Equalizer APO gets it as a `GraphicEQ` line; eq-daemon as a 16384-tap
     minimum-phase FIR designed for the project's sample rate.
 - **Preamp.** Auto (minus the sum's largest boost) or a fixed value.
 

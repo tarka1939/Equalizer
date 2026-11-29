@@ -112,8 +112,9 @@ applied on the audio callback — computing the filter spectrum runs a full FFT
 and used to allocate; see `ARCHITECTURE.md` section 4.1.) Changes therefore
 take effect within a few milliseconds rather than on the very next callback.
 
-`taps` must be non-empty, no longer than 4096 samples
-(`EqState::kMaxFirTaps`), and all values finite; oversized, empty, and
+`taps` must be non-empty, no longer than 65536 samples
+(`EqState::kMaxFirTaps`), and all values finite (a command line may be up
+to 4 MiB, `IpcServer::kMaxLineBytes`, which holds that many); oversized, empty, and
 non-finite arrays are rejected with an error. Once set, the FIR stage becomes
 active:
 see `DSP::EqPipeline` in `ARCHITECTURE.md` §2.4 for the FIR/IIR execution

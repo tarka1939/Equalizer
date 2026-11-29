@@ -75,7 +75,7 @@ def test_thinning_keeps_the_shape():
 
 # -- the FIR ---------------------------------------------------------------------
 
-@pytest.mark.parametrize("sr, tol", [(44100, 0.25), (48000, 0.25), (96000, 0.5)])
+@pytest.mark.parametrize("sr, tol", [(44100, 0.05), (48000, 0.05), (96000, 0.1)])
 def test_fir_delivers_the_curve(sr, tol):
     """The default taps follow the curve's sharp corners within tol; resolution halves at 96 kHz."""
     h = fir.minimum_phase_fir(POINTS, sr)

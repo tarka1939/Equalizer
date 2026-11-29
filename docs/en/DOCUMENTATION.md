@@ -80,7 +80,7 @@ The project is **two separate real-time hosts sharing one DSP library**,
 plus a Python tool that feeds them curves:
 
 ```
-                 DSP/  (Biquad, Equalizer10Band, OverlapAdd)
+                 DSP/  (FilterBank, PartitionedConvolver, EqPipeline)
                    |                         |
         Equalizer/ (Windows APO)      daemon/ (PipeWire on Linux)
         loaded by audiodg.exe          controlled over JSON-line IPC
@@ -119,11 +119,14 @@ Details: [`ARCHITECTURE.md`](ARCHITECTURE.md) §1.
   31, 62, 125, 250, 500, 1k, 2k, 4k, 8k and 16k Hz, with one Q shared by all
   bands. An instance that was never `Prepare()`d copies input to output
   unchanged.
-- **`OverlapAdd`** is FFT block convolution for FIR filters (measured impulse
-  responses, linear-phase filters), built on the bundled KissFFT. Its latency
-  is `blockSize − 1` samples and it never allocates on the audio path.
-- **`EqPipeline`** combines FIR and IIR stages. The Linux daemon and
-  `WavEqTest` use it; the Windows APO uses `Equalizer10Band` alone.
+- **`PartitionedConvolver`** is FFT convolution for FIR filters of up to
+  65536 taps, cut into 256-tap pieces so the work per block grows with the
+  filter, not with one huge FFT; built on the bundled KissFFT. Its latency
+  is `blockSize − 1` samples at any length and it never allocates on the
+  audio path. **`OverlapAdd`**, the single-FFT engine it replaced, is kept
+  as its test reference.
+- **`EqPipeline`** combines the FIR and IIR stages. The Linux daemon, the
+  Windows APO and `WavEqTest` use it.
 
 **Real-time rule:** code on the audio callback path must not allocate, lock
 or block. `SetBandsPeaking()` and `SetImpulseResponse()` look like simple
@@ -397,7 +400,7 @@ Details: [`TEST_PLAN.md`](TEST_PLAN.md) phase 3,
 
 | Level | What | Where |
 |---|---|---|
-| Unit | DSP maths, OverlapAdd, EqPipeline, APO block maths, EqState, IPC over a real socket, WASAPI stub (ctest); COM and registry (Visual Studio projects); CurveGen (pytest); GUI view models and services (xUnit) | every machine |
+| Unit | DSP maths, PartitionedConvolver, OverlapAdd, EqPipeline, APO block maths, EqState, IPC over a real socket, WASAPI stub (ctest); COM and registry (Visual Studio projects); CurveGen (pytest); GUI view models and services (xUnit) | every machine |
 | L0 | Inventory: devices, installed APOs, registry | test machine |
 | L1 | The offline gate: everything above passes | test machine, VMs |
 | L2 | **Digital loopback:** play through the live Windows engine and capture after the APOs. This checks that Equalizer APO applies each CurveGen config exactly; the pass mark is 0.25 dB. | host, `eq-win` VM |
@@ -457,10 +460,11 @@ Defects found by these runs and fixed (numbered F1–F22 in
   writes it, and no IPC is needed because the APO polls it. A FIR there
   must be designed at the endpoint's mix rate or it is refused.
 - **No phase correction, and the precise part is IIR.** Every layer is
-  minimum-phase; the detailed auto-EQ is biquads and the FIR (4096 taps,
-  about 12 Hz resolution at 48 kHz) holds only the curve layer. The intended
-  default is a precise FIR plus IIR for shelves and wide bells; the steps
-  there (a longer partitioned FIR, auto-EQ as FIR, optional mixed-phase
+  minimum-phase; the detailed auto-EQ is biquads and the FIR (16384 taps
+  by default, about 2.9 Hz resolution at 48 kHz; up to 65536 since the
+  partitioned engine) holds only the curve layer. The intended default is a
+  precise FIR plus IIR for shelves and wide bells; the steps there (a
+  longer partitioned FIR, done; auto-EQ as FIR; optional mixed-phase
   correction with a latency budget) are in `ARCHITECTURE.md` §6.4.
 - **Windows:** the daemon's WASAPI backend and both ends of the named-pipe IPC
   are stubs, so the GUI's Equalizer tab controls nothing on Windows. The

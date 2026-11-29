@@ -116,7 +116,7 @@ Niczego nie odtwarza.
     REW (czyta go CurveGen; dłuższe pliki są przerzedzane do 2000 punktów i
     pokazywane tylko jako liczba). **Clear** opróżnia warstwę.
   - Equalizer APO dostaje ją jako linię `GraphicEQ`; eq-daemon jako
-    minimalnofazowy FIR z 4096 współczynnikami, zaprojektowany dla
+    minimalnofazowy FIR z 16384 współczynnikami, zaprojektowany dla
     częstotliwości próbkowania projektu.
 - **Preamp.** Auto (minus największe podbicie sumy) albo stała wartość.
 

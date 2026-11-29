@@ -421,7 +421,7 @@ for the same correction:
 |---|---|---|
 | default | none | `inrepo_default.txt` |
 | perch | per-speaker parametric + channel gains (`eqapo --preset`), copied in while audio runs | `perch.txt` |
-| fir | an EQ project's curve layer, a 4096-tap FIR at the endpoint's mix rate (`layers --preset`), likewise | `curve.txt` |
+| fir | an EQ project's curve layer, a 16384-tap FIR (4096 until 2026-11-29) at the endpoint's mix rate (`layers --preset`), likewise | `curve.txt` |
 | wrongrate | the same FIR designed at another rate, then audio restarted (a fresh lock) | `inrepo_default.txt`: refused |
 | removed | deleted | `inrepo_default.txt` |
 

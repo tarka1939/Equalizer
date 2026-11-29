@@ -142,14 +142,15 @@ is intentional-looking defensive code — but see §7.1, because this exact
 "unprepared instance quietly no-ops" behavior is what makes a real bug in
 the Windows APO invisible.
 
-### 2.3 `OverlapAdd` — FFT block convolution (FIR engine)
+### 2.3 `OverlapAdd` and `PartitionedConvolver` — FFT convolution (FIR engines)
 
-**Status: wired in, on the Linux daemon and `WavEqTest` only.** As of
-`DSP/EqPipeline.{h,cpp}` (§2.4), `OverlapAdd` is a real stage in the
-execution pipeline for those two hosts — see §2.4 for the FIR/IIR
-ordering rules. It is still **not** wired into the Windows APO
-(`Equalizer/`, §3) or the WASAPI/CoreAudio backends, which continue to
-use `Equalizer10Band` alone, unchanged. It exists (and was originally
+**Status: `PartitionedConvolver` is the FIR stage of `EqPipeline` (§2.4)**,
+so of every host that runs one: the PipeWire backend, the Windows APO (§3)
+and `WavEqTest`. It replaced `OverlapAdd` there on 2026-11-29 (the end of
+this section says why); `OverlapAdd` stays, with its tests, as the
+reference the new engine is checked against. What follows describes
+`OverlapAdd`; the partitioned engine shares its interface, latency, staging
+and RT rules. `OverlapAdd` exists (and was originally
 written) so a FIR-filter feature — measured room-correction impulse
 responses, linear-phase crossovers, etc. — had somewhere to plug in
 without redesigning the convolution machinery from scratch; the Windows
@@ -220,6 +221,25 @@ however the caller chops audio and the fixed analysis block size.
 per-channel filter support yet — not needed until something actually wires
 this engine into a signal chain).
 
+**`PartitionedConvolver`** (`DSP/PartitionedConvolver.{h,cpp}`) is uniformly
+partitioned overlap-save with a frequency-domain delay line. `OverlapAdd`
+runs one FFT of at least `blockSize + maxImpulseLength − 1` points per
+block, so a 65536-tap limit would mean a 65536-point FFT for every
+256-frame block, whatever filter is loaded. The partitioned engine cuts the
+filter into `P = ceil(M / B)` pieces of `B` taps, each transformed once
+(non-RT) at `N ≥ 2B` points. Per block and channel the audio thread does
+one forward FFT of the last `N` input samples, which goes into a ring of the
+last `P` spectra, then multiplies and adds those spectra against the
+filter's pieces, then does one inverse FFT; the last `B` samples are the
+output. Only the pieces a filter actually fills are multiplied, so a short
+filter costs what it needs, a 65536-tap one about 257 complex multiply-adds
+per sample, and the latency stays `B − 1` frames at any length. Its
+filter is double-buffered and published with one atomic store, like
+`OverlapAdd`'s. `DSP/tests/test_partitioned_convolver.cpp` checks it
+against direct convolution (lengths 1, B−1, B, B+1, 3B+7, 2000 and 20000,
+irregular chunks, three channels in place) and against `OverlapAdd` on the
+same 4096-tap filter (within 1e-5), plus hot swaps, refusals and `Reset()`.
+
 ### 2.4 `FilterBank` and `EqPipeline` — what the hosts actually run
 
 **`FilterBank`** (`DSP/FilterBank.{h,cpp}`) is the IIR engine: any list of up
@@ -280,7 +300,7 @@ before it reaches the engine.
   `curvegen.export.MAX_FILTERS`, the schema's `maxItems` and
   `IpcClient.MaxFilters` in the GUI — change them together.
 
-**`EqPipeline`** (`DSP/EqPipeline.{h,cpp}`) combines `OverlapAdd` (§2.3) and
+**`EqPipeline`** (`DSP/EqPipeline.{h,cpp}`) combines `PartitionedConvolver` (§2.3) and
 `FilterBank` and decides per call what runs:
 
 | IIR configured | FIR configured | `Process()` runs |
@@ -297,9 +317,9 @@ nothing. Until 2026-11-28 only a nonzero gain counted, so a list of only
 pass / notch / all-pass filters was skipped as passthrough
 (`EqPipeline_GainlessFiltersAndChannelGainsActivateIir`); FIR when `SetImpulseResponse()` succeeded and
 `ClearImpulseResponse()` has not been called since, so nobody pays
-`OverlapAdd`'s block latency without asking for it. `Prepare()` resets FIR to
-inactive and keeps the IIR curve (redesigned). The PipeWire backend and
-`WavEqTest` run it; the Windows APO runs a bare `FilterBank` (§3).
+the FIR's block latency without asking for it. `Prepare()` resets FIR to
+inactive and keeps the IIR curve (redesigned). The PipeWire backend, the
+Windows APO (§3) and `WavEqTest` run it.
 
 ---
 
@@ -316,7 +336,7 @@ Two COM entry points matter:
 
 - **`LockForProcess()`** — called once when the audio engine locks the format.
   Reads the negotiated sample rate/channel count off `WAVEFORMATEX`, then
-  prepares its `DSP::EqPipeline` (§2.4: an optional FIR of up to 4096 taps,
+  prepares its `DSP::EqPipeline` (§2.4: an optional FIR of up to 65536 taps,
   then a `FilterBank`), gives it `BandEqualizer`'s default V-shaped curve,
   loads the preset file over it if there is a valid one (below), and starts
   the file's watcher.
@@ -1033,10 +1053,11 @@ a 16384-tap minimum-phase FIR. Its `GraphicEQ` numbers do not get
 yet; `loopback.parse_eqapo` models the line the same way, so an L2 run
 would show any difference. The daemon gets the curve as FIR taps
 (`engine_fir`): minimum phase (real cepstrum on a 16x oversampled FFT grid,
-folded to its causal part, truncated to 4096 taps with a raised-cosine
-fade), so it adds almost no delay. The taps come within 0.2 dB of the curve
-from 30 Hz up at 44.1 and 48 kHz, and within 0.43 dB at 96 kHz, where 4096
-taps last half as long. They go into the version-2 preset as
+folded to its causal part, truncated to `DEFAULT_FIR_TAPS` = 16384 taps
+with a raised-cosine fade; the engine takes up to 65536), so it adds almost
+no delay. The taps come within 0.016 dB of the curve from 20 Hz up at 44.1
+and 48 kHz, and within 0.061 dB at 96 kHz, where the same taps last half as
+long (4096 taps, the length until 2026-11-29: 0.17 and 0.41 dB). They go into the version-2 preset as
 `"fir": {"sample_rate", "taps"}`, and `send` / **Apply to eq-daemon**
 install them with `set_fir` (or `clear_fir` when the curve is empty or off,
 so the preset defines the whole chain). Taps are right for one rate only,
@@ -1080,8 +1101,8 @@ rounding.
 (parametric, up to 128 filters), the ISO graphic EQ, the user's filters and
 the shelves are biquads (`DSP::FilterBank`, Equalizer APO's eight types, in
 double). The curve layer's points become one minimum-phase FIR of at most
-4096 taps (`curvegen/fir.py`, real-cepstrum folding), run by `OverlapAdd`
-before the biquads. Nothing corrects phase: no linear-phase or mixed-phase
+16384 taps by default and 65536 at most (`curvegen/fir.py`, real-cepstrum
+folding), run by `PartitionedConvolver` before the biquads. Nothing corrects phase: no linear-phase or mixed-phase
 FIR is designed anywhere, and an Equalizer APO config gets the same choice
 (`Filter:` lines and `GraphicEQ:`, both minimum-phase).
 
@@ -1098,9 +1119,11 @@ FIR is designed anywhere, and an Equalizer APO config gets the same choice
   (`tests/test_filters.py`) pins this. Only a *linear-* or *mixed-phase* FIR
   is different, and that is a separate decision (below).
 - *Bass resolution.* A biquad's Q is exact at any frequency. An FIR resolves
-  about its length's inverse: 4096 taps at 48 kHz is 85 ms, about 12 Hz. The
-  curve FIR stays within 0.2 dB from 30 Hz up at 48 kHz, 0.43 dB at 96 kHz,
-  but a narrow room mode at 40 Hz needs tens of thousands of taps.
+  about its length's inverse: the default 16384 taps at 48 kHz are 341 ms,
+  about 2.9 Hz; the 65536 limit, 0.73 Hz. A -10 dB dip 6 Hz wide at 40 Hz,
+  a room mode's width, is where that shows: 4096 taps (the old limit) reach
+  only about -5 dB of it, 16384 come within 0.9 dB and 65536 within 0.2 dB
+  (`test_the_default_length_resolves_a_narrow_bass_dip_4096_taps_could_not`).
 - *Latency.* The biquads and a minimum-phase FIR add none to speak of. A
   linear-phase FIR delays by half its length (65536 taps: 0.68 s at
   48 kHz) and rings before transients.
@@ -1118,10 +1141,15 @@ shelves, wide bell-shaped differences). Today it is the other way round:
 the detailed auto-EQ is parametric biquads and the FIR holds only the
 hand-drawn curve points. Moving towards the intended default, in order:
 
-1. **A longer FIR.** Partitioned (uniform or non-uniform) convolution in
-   `DSP/`, so the FIR stage can run 32k-65k taps without a block of that
-   size, and the five places that hold the 4096 limit (`CLAUDE.md`) move
-   together.
+1. **A longer FIR.** *Done 2026-11-29.* `DSP::PartitionedConvolver`
+   (uniform partitions, §2.3) is `EqPipeline`'s FIR stage, so the daemon and
+   the APO run up to 65536 taps on 256-frame blocks with the same 255-frame
+   latency. The limit moved in all five places (`CLAUDE.md`) and the IPC
+   line limit to 4 MiB; CurveGen designs 16384 taps unless told otherwise.
+   Not yet measured on a live engine: the next L4.5 / L5.4k runs will be the
+   first with the new length. A non-uniform partitioning (short first
+   pieces, long later ones) would cut the CPU cost further; nothing needs it
+   at 65536.
 2. **Auto-EQ as FIR.** An option for `autoeq` to put the precise residual in
    the FIR, with the IIR layer keeping only shelves and wide bells (low Q):
    fit the broad part with a few biquads, then design a minimum-phase FIR
@@ -1422,9 +1450,10 @@ of the `WavEqTest` target.
 | Measurement loader registry | `CurveGen/tests/test_loaders.py` | Extension auto-detection (incl. uppercase), explicit-format override, `wav` fallback for unrecognised extensions, `--ir` flag routing, unknown-format error message, register/overwrite semantics |
 | Visualization report (biquad eval + 4-stage build + render) | `CurveGen/tests/test_visualize.py`, `CurveGen/tests/test_cli_visualize.py` | 0dB-gain exact passthrough, single-band response equals its own gain at its own center frequency (independent of Q), cascaded-band dB additivity, `synthetic_freq_grid` bounds/monotonicity, `build_report` with/without stage 4, expected-output arithmetic vs. a manual recomputation, PNG actually rendered (with and without stage 4) via matplotlib's `Agg` backend, CLI end-to-end against synthetic WAVs |
 | Preset file parser (the APO's) | `DSP/tests/test_preset_file.cpp` | Version 1 and 2 read into engine filters (types, defaults, channel lists to masks, gains, FIR rate and taps), unknown keys ignored, a BOM, every schema bound and type error refused with its path and the output untouched, strict JSON (number grammar, escapes and surrogates, duplicate keys, trailing data, nesting depth), locale-independent numbers |
+| Partitioned FFT convolution (the live FIR stage) | `DSP/tests/test_partitioned_convolver.cpp` | Matches direct convolution delayed by `B − 1` at lengths 1, B−1, B, B+1, 3B+7, 2000 and 20000 (20000 taps on B=256: 2.7e-7 relative) for any chunking, three channels in place, matches `OverlapAdd` on a 4096-tap filter, refused filters keep the old one, a long-to-short swap leaves no tail, `Reset()` keeps the filter |
 | FFT block convolution | `DSP/tests/test_overlap_add.cpp` | Parameter validation, `fftSize` always `{2,3,5}`-smooth, latency == `blockSize − 1` exactly, matches direct time-domain convolution (single call and arbitrary non-block-aligned call sizes), multi-channel independence, `Reset()` clears carried tail, filter hot-swap affects only not-yet-computed blocks |
 | Equalizer APO config export | `CurveGen/tests/test_eqapo_export.py`, `CurveGen/tests/test_cli_eqapo.py` | Preamp/filter line format round-trips through a regex parser, `PK` filter type used, 1-indexed sequential filter numbers, default vs. custom band list, scalar vs. per-band Q, parameter validation, `eqapo` CLI subcommand end-to-end against a synthetic WAV, and that `eqapo` and `measure` agree on the underlying gains/preamp (shared `_analyse()` pipeline) |
-| Combined FIR+IIR pipeline | `DSP/tests/test_eq_pipeline.cpp` | IIR-only/FIR-only/both/neither routing matches the priority table (§2.4) byte-for-byte against standalone `Equalizer10Band`/`OverlapAdd` reference instances, unprepared-instance passthrough, all-zero-gain leaves IIR inactive, oversized-tap rejection, `Reset()` preserves active flags, `Prepare()` resets FIR but preserves IIR (incl. the stale-coefficients-after-rate-change subtlety) |
+| Combined FIR+IIR pipeline | `DSP/tests/test_eq_pipeline.cpp` | IIR-only/FIR-only/both/neither routing matches the priority table (§2.4) byte-for-byte against standalone `Equalizer10Band`/`PartitionedConvolver` reference instances, unprepared-instance passthrough, all-zero-gain leaves IIR inactive, oversized-tap rejection, `Reset()` preserves active flags, `Prepare()` resets FIR but preserves IIR (incl. the stale-coefficients-after-rate-change subtlety) |
 | APO per-block DSP (gain/EQ/clamp) | `Equalizer/tests/test_apo_dsp.cpp` | Zero-frame no-op, unity-gain passthrough, gain applied before clamping, zero-gain-yields-silence (§7.6), positive/negative overrange clamping, in-place vs. out-of-place equivalence, multi-channel frame-count accounting. Cross-platform (builds and runs without Windows) — this is `ApoDsp::ProcessBlock()`, extracted from `Equalizer::APOProcess()` specifically to make this possible. |
 | `BandEqualizer` default curve | `Equalizer/tests/test_band_equalizer.cpp` | Default 10-band count/centers/ordering, gain get/set round-trip, out-of-range index is a no-op (not a crash), band mutation doesn't leak into neighboring bands' center frequency. Cross-platform. |
 | WASAPI daemon backend (stub) | `daemon/tests/test_wasapi_backend.cpp` | `Open()` currently returns `false`, `Name()` self-identifies as a stub, `Close()`/destructor are safe with or without a prior `Open()`, the `CreateAudioBackend()` factory returns a working `WasapiBackend`. Cross-platform *only because the backend is still a stub* (§7.3) — must move behind `if(PLATFORM_WINDOWS)` once it grows real WASAPI calls; see the comment at the top of the test file. |
@@ -1488,8 +1517,9 @@ cd CurveGen && pip install -e ".[dev]" && pytest tests/ -v
   NumPy/SciPy reference implementations (linear convolution, and a
   standalone RBJ-biquad time-domain recursion) run over the real compiled
   binary's WAV output, max error ~1e-4, consistent with float32 precision.
-- **`DSP/OverlapAdd.{h,cpp}` integrated into a live signal chain** — covered
-  by `DSP/tests/test_overlap_add.cpp` for correctness/RT-safety of the
+- **The FIR engine integrated into a live signal chain** — covered by
+  `DSP/tests/test_partitioned_convolver.cpp` (and, for the reference
+  engine, `DSP/tests/test_overlap_add.cpp`) for correctness/RT-safety of the
   engine itself, and by `DSP/tests/test_eq_pipeline.cpp` for its combination
   with `Equalizer10Band` inside `EqPipeline` (§2.4). Still not covered:
   `EqPipeline` running inside the actual PipeWire RT callback (see the

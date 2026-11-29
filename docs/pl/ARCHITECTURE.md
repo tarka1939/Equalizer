@@ -147,14 +147,15 @@ po cichu nic nie robić. Wygląda to na celowy kod obronny — ale zob. §7.1, b
 dokładnie to zachowanie „nieprzygotowana instancja po cichu nic nie robi”
 sprawia, że prawdziwy błąd w APO dla Windows jest niewidoczny.
 
-### 2.3 `OverlapAdd` — splot blokowy FFT (silnik FIR)
+### 2.3 `OverlapAdd` i `PartitionedConvolver` — splot FFT (silniki FIR)
 
-**Stan: podpięty, tylko w demonie linuksowym i `WavEqTest`.** Od
-`DSP/EqPipeline.{h,cpp}` (§2.4) `OverlapAdd` jest prawdziwym etapem potoku
-wykonania dla tych dwóch hostów — reguły kolejności FIR/IIR opisuje §2.4.
-Nadal **nie** jest podpięty do APO dla Windows (`Equalizer/`, §3) ani do
-backendów WASAPI/CoreAudio, które nadal używają samego `Equalizer10Band`, bez
-zmian. Istnieje (i pierwotnie został napisany) po to, żeby funkcja filtrów
+**Stan: `PartitionedConvolver` jest etapem FIR w `EqPipeline` (§2.4)**, a
+więc w każdym hoście, który go uruchamia: backendzie PipeWire, APO dla
+Windows (§3) i `WavEqTest`. Zastąpił tam `OverlapAdd` 2026-11-29 (dlaczego,
+mówi koniec tej sekcji); `OverlapAdd` zostaje, z testami, jako wzorzec, z
+którym porównuje się nowy silnik. Dalszy opis dotyczy `OverlapAdd`; silnik
+partycjonowany ma ten sam interfejs, opóźnienie, buforowanie i reguły RT.
+`OverlapAdd` istnieje (i pierwotnie został napisany) po to, żeby funkcja filtrów
 FIR — zmierzone odpowiedzi impulsowe korekcji pomieszczenia, zwrotnice
 liniowofazowe itd. — miała gdzie się podłączyć bez projektowania maszynerii
 splotu od zera; projekt APO dla Windows już to sugerował (`Equalizer.h` ma od
@@ -228,6 +229,27 @@ audio, a stałym rozmiarem bloku analizy.
 obsługi filtrów osobnych dla kanałów — niepotrzebna, dopóki coś faktycznie
 nie podepnie tego silnika do łańcucha sygnałowego).
 
+**`PartitionedConvolver`** (`DSP/PartitionedConvolver.{h,cpp}`) to jednolicie
+partycjonowany overlap-save z linią opóźniającą w dziedzinie częstotliwości.
+`OverlapAdd` wykonuje na blok jedną FFT o co najmniej
+`blockSize + maxImpulseLength − 1` punktach, więc limit 65536 współczynników
+oznaczałby FFT 65536-punktową dla każdego bloku 256 ramek, niezależnie od
+wczytanego filtra. Silnik partycjonowany tnie filtr na `P = ceil(M / B)`
+kawałków po `B` współczynników, każdy przekształcany raz (poza RT) na
+`N ≥ 2B` punktach. Na blok i kanał wątek audio wykonuje jedną FFT w przód
+ostatnich `N` próbek wejścia, która trafia do pierścienia ostatnich `P`
+widm, potem mnoży i sumuje te widma z kawałkami filtra, potem jedną FFT
+odwrotną; ostatnie `B` próbek to wyjście. Mnożone są tylko kawałki, które
+filtr faktycznie wypełnia, więc krótki filtr kosztuje tyle, ile potrzebuje,
+65536-współczynnikowy ok. 257 zespolonych mnożeń z dodawaniem na próbkę, a
+opóźnienie zostaje `B − 1` ramek przy każdej długości. Filtr jest
+podwójnie buforowany i publikowany jednym zapisem atomowym, jak w
+`OverlapAdd`. `DSP/tests/test_partitioned_convolver.cpp` porównuje go ze
+splotem bezpośrednim (długości 1, B−1, B, B+1, 3B+7, 2000 i 20000,
+nieregularne porcje, trzy kanały w miejscu) i z `OverlapAdd` na tym samym
+filtrze 4096 współczynników (w granicach 1e-5), plus podmiany w locie,
+odmowy i `Reset()`.
+
 ### 2.4 `FilterBank` i `EqPipeline` — co hosty faktycznie uruchamiają
 
 **`FilterBank`** (`DSP/FilterBank.{h,cpp}`) to silnik IIR: dowolna lista do
@@ -292,7 +314,7 @@ zamienia na te osiem, zanim trafi do silnika.
   `curvegen.export.MAX_FILTERS`, `maxItems` schematu i `IpcClient.MaxFilters`
   w GUI — zmieniaj je razem.
 
-**`EqPipeline`** (`DSP/EqPipeline.{h,cpp}`) łączy `OverlapAdd` (§2.3) i
+**`EqPipeline`** (`DSP/EqPipeline.{h,cpp}`) łączy `PartitionedConvolver` (§2.3) i
 `FilterBank` i przy każdym wywołaniu decyduje, co uruchomić:
 
 | IIR skonfigurowane | FIR skonfigurowany | `Process()` uruchamia |
@@ -311,9 +333,9 @@ i wszechprzepustowych była pomijana jak przejście bez zmian
 (`EqPipeline_GainlessFiltersAndChannelGainsActivateIir`); FIR — gdy
 `SetImpulseResponse()` się powiodło i od tego czasu nie wywołano
 `ClearImpulseResponse()`, więc nikt nie płaci za opóźnienie blokowe
-`OverlapAdd`, jeśli o nie nie prosił. `Prepare()` ustawia FIR jako
+FIR, jeśli o nie nie prosił. `Prepare()` ustawia FIR jako
 nieaktywny i zachowuje krzywą IIR (przeprojektowaną). Używają go backend
-PipeWire i `WavEqTest`; APO dla Windows używa samego `FilterBank` (§3).
+PipeWire, APO dla Windows (§3) i `WavEqTest`.
 
 ---
 
@@ -331,7 +353,7 @@ Liczą się dwa punkty wejścia COM:
 - **`LockForProcess()`** — wywoływany raz, gdy silnik audio blokuje format.
   Odczytuje wynegocjowaną częstotliwość próbkowania i liczbę kanałów z
   `WAVEFORMATEX`, potem przygotowuje swój `DSP::EqPipeline` (§2.4:
-  opcjonalny FIR do 4096 współczynników, potem `FilterBank`), daje mu
+  opcjonalny FIR do 65536 współczynników, potem `FilterBank`), daje mu
   domyślną krzywą w kształcie V z `BandEqualizer`, wczytuje na nią plik
   presetu, jeśli jest poprawny (niżej), i uruchamia obserwatora pliku.
 - **`APOProcess()`** — wywoływany na wątku czasu rzeczywistego dla każdego
@@ -1094,10 +1116,12 @@ zostało jeszcze zmierzone w `eq-win`; `loopback.parse_eqapo` modeluje linię
 tak samo, więc przebieg L2 pokazałby każdą różnicę. Demon dostaje krzywą jako
 współczynniki FIR (`engine_fir`): minimalnofazowe (cepstrum rzeczywiste na
 16-krotnie nadpróbkowanej siatce FFT, złożone do części przyczynowej,
-przycięte do 4096 współczynników z wygaszeniem podniesionym kosinusem), więc
-prawie nie dodają opóźnienia. Od 30 Hz w górę odchodzą od krzywej o mniej
-niż 0,2 dB przy 44,1 i 48 kHz i o mniej niż 0,43 dB przy 96 kHz, gdzie 4096
-współczynników trwa o połowę krócej. Trafiają do presetu w wersji 2 jako
+przycięte do `DEFAULT_FIR_TAPS` = 16384 współczynników z wygaszeniem
+podniesionym kosinusem; silnik przyjmuje do 65536), więc prawie nie dodają
+opóźnienia. Od 20 Hz w górę odchodzą od krzywej o mniej niż 0,016 dB przy
+44,1 i 48 kHz i o mniej niż 0,061 dB przy 96 kHz, gdzie te same
+współczynniki trwają o połowę krócej (4096 współczynników, długość do
+2026-11-29: 0,17 i 0,41 dB). Trafiają do presetu w wersji 2 jako
 `"fir": {"sample_rate", "taps"}`, a `send` / **Apply to eq-daemon**
 instalują je przez `set_fir` (albo `clear_fir`, gdy krzywa jest pusta lub
 wyłączona, więc preset określa cały łańcuch). Współczynniki są poprawne
@@ -1144,8 +1168,9 @@ dwóch miejsc po przecinku.
 (parametryczny, do 128 filtrów), korektor graficzny ISO, filtry użytkownika
 i półki to biquady (`DSP::FilterBank`, osiem typów Equalizer APO, w double).
 Punkty warstwy krzywej stają się jednym minimalnofazowym FIR o najwyżej
-4096 współczynnikach (`curvegen/fir.py`, składanie rzeczywistego cepstrum),
-uruchamianym przez `OverlapAdd` przed biquadami. Nic nie koryguje fazy:
+16384 współczynnikach domyślnie i najwyżej 65536 (`curvegen/fir.py`,
+składanie rzeczywistego cepstrum), uruchamianym przez `PartitionedConvolver`
+przed biquadami. Nic nie koryguje fazy:
 nigdzie nie powstaje FIR liniowofazowy ani mieszanofazowy, a konfiguracja
 Equalizer APO dostaje ten sam wybór (linie `Filter:` i `GraphicEQ:`, obie
 minimalnofazowe).
@@ -1164,10 +1189,12 @@ minimalnofazowe).
   (`tests/test_filters.py`). Inny jest tylko FIR *liniowo-* albo
   *mieszanofazowy*, a to osobna decyzja (niżej).
 - *Rozdzielczość basu.* Q biquada jest dokładne przy każdej częstotliwości.
-  FIR rozróżnia mniej więcej odwrotność swojej długości: 4096
-  współczynników przy 48 kHz to 85 ms, ok. 12 Hz. FIR krzywej mieści się w
-  0,2 dB od 30 Hz w górę przy 48 kHz, 0,43 dB przy 96 kHz, ale wąski mod
-  pomieszczenia przy 40 Hz wymaga dziesiątek tysięcy współczynników.
+  FIR rozróżnia mniej więcej odwrotność swojej długości: domyślne 16384
+  współczynniki przy 48 kHz to 341 ms, ok. 2,9 Hz; limit 65536 — 0,73 Hz.
+  Widać to na spadku -10 dB szerokim na 6 Hz przy 40 Hz, czyli szerokości
+  modu pomieszczenia: 4096 współczynników (stary limit) sięga tylko ok.
+  -5 dB, 16384 mieszczą się w 0,9 dB, a 65536 w 0,2 dB
+  (`test_the_default_length_resolves_a_narrow_bass_dip_4096_taps_could_not`).
 - *Opóźnienie.* Biquady i minimalnofazowy FIR nie dodają go praktycznie
   wcale. FIR liniowofazowy opóźnia o połowę swojej długości (65536
   współczynników: 0,68 s przy 48 kHz) i dzwoni przed transjentami.
@@ -1186,10 +1213,16 @@ odwrotnie: szczegółowy auto-EQ to parametryczne biquady, a FIR trzyma tylko
 ręcznie wpisane punkty krzywej. Kroki w stronę zamierzonego ustawienia, po
 kolei:
 
-1. **Dłuższy FIR.** Splot partycjonowany (jednolity albo niejednolity) w
-   `DSP/`, żeby etap FIR mógł mieć 32k-65k współczynników bez bloku tej
-   wielkości, a pięć miejsc z limitem 4096 (`CLAUDE.md`) zmieniały się
-   razem.
+1. **Dłuższy FIR.** *Zrobione 2026-11-29.* `DSP::PartitionedConvolver`
+   (jednolite partycje, §2.3) jest etapem FIR w `EqPipeline`, więc demon i
+   APO uruchamiają do 65536 współczynników na blokach 256 ramek z tym samym
+   opóźnieniem 255 ramek. Limit zmienił się we wszystkich pięciu miejscach
+   (`CLAUDE.md`), a limit linii IPC na 4 MiB; CurveGen projektuje 16384
+   współczynniki, jeśli nie powiedziano inaczej. Jeszcze niezmierzone na
+   działającym silniku: następne przebiegi L4.5 / L5.4k będą pierwszymi z
+   nową długością. Partycjonowanie niejednolite (krótkie pierwsze kawałki,
+   długie dalsze) obniżyłoby koszt CPU jeszcze bardziej; przy 65536 nic go
+   nie wymaga.
 2. **Auto-EQ jako FIR.** Opcja `autoeq`, która kładzie precyzyjną resztę w
    FIR, a warstwa IIR zachowuje tylko półki i szerokie dzwony (niskie Q):
    dopasować szeroką część kilkoma biquadami, a dla reszty zaprojektować
@@ -1499,9 +1532,10 @@ częścią celu `WavEqTest`.
 | Rejestr loaderów pomiarów | `CurveGen/tests/test_loaders.py` | Autowykrywanie rozszerzenia (łącznie z wielkimi literami), jawne nadpisanie formatu, fallback `wav` dla nierozpoznanych rozszerzeń, kierowanie flagi `--ir`, komunikat błędu nieznanego formatu, semantyka rejestracji/nadpisania |
 | Raport wizualizacji (ewaluacja biquada + budowa 4 etapów + rysowanie) | `CurveGen/tests/test_visualize.py`, `CurveGen/tests/test_cli_visualize.py` | Dokładny przepust przy wzmocnieniu 0 dB, odpowiedź jednego pasma równa jego własnemu wzmocnieniu w jego własnej częstotliwości środkowej (niezależnie od Q), addytywność w dB kaskadowych pasm, granice/monotoniczność `synthetic_freq_grid`, `build_report` z etapem 4 i bez, arytmetyka oczekiwanego wyjścia wobec ręcznego przeliczenia, faktycznie narysowany PNG (z etapem 4 i bez) przez backend `Agg` matplotlib, CLI od początku do końca na syntetycznych WAV |
 | Parser pliku presetu (APO) | `DSP/tests/test_preset_file.cpp` | Wersje 1 i 2 wczytane jako filtry silnika (typy, wartości domyślne, listy kanałów na maski, wzmocnienia, częstotliwość i współczynniki FIR), nieznane klucze pominięte, BOM, każde ograniczenie schematu i błąd typu odrzucone ze ścieżką i bez zmiany wyniku, ścisły JSON (gramatyka liczb, sekwencje i surogaty, powtórzone klucze, dane po końcu, głębokość zagnieżdżenia), liczby niezależne od locale |
+| Partycjonowany splot FFT (działający etap FIR) | `DSP/tests/test_partitioned_convolver.cpp` | Zgodny ze splotem bezpośrednim opóźnionym o `B − 1` przy długościach 1, B−1, B, B+1, 3B+7, 2000 i 20000 (20000 współczynników na B=256: 2,7e-7 względnie) przy dowolnym podziale na porcje, trzy kanały w miejscu, zgodny z `OverlapAdd` na filtrze 4096 współczynników, odrzucone filtry zostawiają stary, podmiana długiego na krótki nie zostawia ogona, `Reset()` zachowuje filtr |
 | Splot blokowy FFT | `DSP/tests/test_overlap_add.cpp` | Walidacja parametrów, `fftSize` zawsze `{2,3,5}`-gładki, opóźnienie == `blockSize − 1` dokładnie, zgodność z bezpośrednim splotem w dziedzinie czasu (jedno wywołanie i dowolne niewyrównane do bloku rozmiary wywołań), niezależność kanałów, `Reset()` czyści przeniesiony ogon, podmiana filtra w locie wpływa tylko na jeszcze nieobliczone bloki |
 | Eksport konfiguracji Equalizer APO | `CurveGen/tests/test_eqapo_export.py`, `CurveGen/tests/test_cli_eqapo.py` | Format linii preampu/filtrów przechodzi tam i z powrotem przez parser regex, użyty typ filtra `PK`, numeracja filtrów od 1 po kolei, domyślna i własna lista pasm, Q skalarne i na pasmo, walidacja parametrów, podpolecenie CLI `eqapo` od początku do końca na syntetycznym WAV oraz zgodność `eqapo` i `measure` co do wzmocnień/preampu (wspólny potok `_analyse()`) |
-| Połączony potok FIR+IIR | `DSP/tests/test_eq_pipeline.cpp` | Kierowanie tylko-IIR/tylko-FIR/oba/żadne zgodne z tabelą priorytetów (§2.4) bajt w bajt względem samodzielnych instancji wzorcowych `Equalizer10Band`/`OverlapAdd`, przepust nieprzygotowanej instancji, wszystkie wzmocnienia zerowe zostawiają IIR nieaktywne, odrzucenie zbyt długich współczynników, `Reset()` zachowuje flagi aktywności, `Prepare()` resetuje FIR, ale zachowuje IIR (łącznie z subtelnością nieaktualnych współczynników po zmianie częstotliwości) |
+| Połączony potok FIR+IIR | `DSP/tests/test_eq_pipeline.cpp` | Kierowanie tylko-IIR/tylko-FIR/oba/żadne zgodne z tabelą priorytetów (§2.4) bajt w bajt względem samodzielnych instancji wzorcowych `Equalizer10Band`/`PartitionedConvolver`, przepust nieprzygotowanej instancji, wszystkie wzmocnienia zerowe zostawiają IIR nieaktywne, odrzucenie zbyt długich współczynników, `Reset()` zachowuje flagi aktywności, `Prepare()` resetuje FIR, ale zachowuje IIR (łącznie z subtelnością nieaktualnych współczynników po zmianie częstotliwości) |
 | DSP bloku w APO (wzmocnienie/EQ/obcinanie) | `Equalizer/tests/test_apo_dsp.cpp` | Brak działania przy zerze ramek, przepust przy jednostkowym wzmocnieniu, wzmocnienie stosowane przed obcinaniem, zerowe wzmocnienie daje ciszę (§7.6), obcinanie dodatniego i ujemnego przekroczenia zakresu, równoważność w miejscu i poza miejscem, liczenie ramek przy wielu kanałach. Na każdej platformie (buduje się i działa bez Windows) — to `ApoDsp::ProcessBlock()`, wydzielone z `Equalizer::APOProcess()` właśnie po to, żeby to umożliwić. |
 | Domyślna krzywa `BandEqualizer` | `Equalizer/tests/test_band_equalizer.cpp` | Domyślna liczba/środki/kolejność 10 pasm, przejście tam i z powrotem get/set wzmocnienia, indeks spoza zakresu nic nie robi (a nie wysypuje się), zmiana pasma nie przecieka do częstotliwości środkowej sąsiednich pasm. Na każdej platformie. |
 | Backend WASAPI demona (zaślepka) | `daemon/tests/test_wasapi_backend.cpp` | `Open()` obecnie zwraca `false`, `Name()` przedstawia się jako zaślepka, `Close()`/destruktor są bezpieczne z wcześniejszym `Open()` i bez niego, fabryka `CreateAudioBackend()` zwraca działający `WasapiBackend`. Na każdej platformie *tylko dlatego, że backend jest nadal zaślepką* (§7.3) — musi trafić za `if(PLATFORM_WINDOWS)`, gdy dostanie prawdziwe wywołania WASAPI; zob. komentarz na początku pliku testu. |
@@ -1570,8 +1604,9 @@ cd CurveGen && pip install -e ".[dev]" && pytest tests/ -v
   liniowy i samodzielna rekursja biquada RBJ w dziedzinie czasu)
   uruchomionych na wyjściu WAV prawdziwej skompilowanej binarki; maks. błąd
   ~1e-4, zgodny z precyzją float32.
-- **`DSP/OverlapAdd.{h,cpp}` zintegrowany z działającym łańcuchem
-  sygnałowym** — pokryty przez `DSP/tests/test_overlap_add.cpp` pod kątem
+- **Silnik FIR zintegrowany z działającym łańcuchem sygnałowym** —
+  pokryty przez `DSP/tests/test_partitioned_convolver.cpp` (a dla silnika
+  wzorcowego przez `DSP/tests/test_overlap_add.cpp`) pod kątem
   poprawności i bezpieczeństwa RT samego silnika oraz przez
   `DSP/tests/test_eq_pipeline.cpp` pod kątem połączenia z `Equalizer10Band`
   wewnątrz `EqPipeline` (§2.4). Nadal niepokryte: `EqPipeline` działający
