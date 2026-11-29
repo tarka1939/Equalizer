@@ -179,6 +179,14 @@ Re-running `autoeq` on an existing project replaces only the auto layer; your
 graphic and parametric settings stay. `--json` writes a plot report (each
 layer, their sum, measured and predicted response) that the GUI draws.
 
+`autoeq --mode fir` splits the correction the other way: at most four wide
+bells (Q 0.4 to 1.4) for the broad shape, and the precise rest (room modes)
+as curve points that this project's engine runs in its FIR and Equalizer APO
+as a second `GraphicEQ` line. `--fir-max-hz 300` keeps the precise part to
+the bass, where a correction holds across the listening area. It is not the
+default yet: it has not been measured in a room
+([`ARCHITECTURE.md` §6.4](ARCHITECTURE.md#64-filter-realization-biquads-fir-and-phase)).
+
 An EQ you already have comes in with `import`: an Equalizer APO config, or a
 Room EQ Wizard filter-settings text file (first line `Filter Settings file`). Its
 filters join the user layer and its `GraphicEQ` the curve layer, read by

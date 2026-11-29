@@ -1102,7 +1102,9 @@ rounding.
 the shelves are biquads (`DSP::FilterBank`, Equalizer APO's eight types, in
 double). The curve layer's points become one minimum-phase FIR of at most
 16384 taps by default and 65536 at most (`curvegen/fir.py`, real-cepstrum
-folding), run by `PartitionedConvolver` before the biquads. Nothing corrects phase: no linear-phase or mixed-phase
+folding), run by `PartitionedConvolver` before the biquads. With
+`autoeq --mode fir` (step 2 below) the auto-EQ's precise part joins the
+curve points in that FIR. Nothing corrects phase: no linear-phase or mixed-phase
 FIR is designed anywhere, and an Equalizer APO config gets the same choice
 (`Filter:` lines and `GraphicEQ:`, both minimum-phase).
 
@@ -1137,9 +1139,10 @@ FIR is designed anywhere, and an Equalizer APO config gets the same choice
 
 **The intended default differs.** The user's stated design is *a precise
 FIR for the detailed correction, plus IIR for broad shapes* (low and high
-shelves, wide bell-shaped differences). Today it is the other way round:
-the detailed auto-EQ is parametric biquads and the FIR holds only the
-hand-drawn curve points. Moving towards the intended default, in order:
+shelves, wide bell-shaped differences). The default auto-EQ is still the
+other way round (the detail in parametric biquads, the FIR holding only the
+hand-drawn curve points); `--mode fir` is that design, not yet the
+default. Moving towards the intended default, in order:
 
 1. **A longer FIR.** *Done 2026-11-29.* `DSP::PartitionedConvolver`
    (uniform partitions, §2.3) is `EqPipeline`'s FIR stage, so the daemon and
@@ -1150,12 +1153,32 @@ hand-drawn curve points. Moving towards the intended default, in order:
    first with the new length. A non-uniform partitioning (short first
    pieces, long later ones) would cut the CPU cost further; nothing needs it
    at 65536.
-2. **Auto-EQ as FIR.** An option for `autoeq` to put the precise residual in
-   the FIR, with the IIR layer keeping only shelves and wide bells (low Q):
-   fit the broad part with a few biquads, then design a minimum-phase FIR
-   for what is left. The default stays parametric until this is measured
-   (L2 on loopback, L3 in the room). Equalizer APO gets the FIR as a
-   `Convolution:` WAV (rate in the header) instead of `GraphicEQ:`.
+2. **Auto-EQ as FIR.** *Done 2026-11-29 in CurveGen; not yet measured.*
+   `eq-curvegen autoeq --mode fir` (`layers.fit_auto(mode="fir")`) fits at
+   most 4 bells with Q 0.4 to 1.4 to the measurement smoothed to 1/3
+   octave, the broad shape, then takes what is left of a 1/12-octave
+   smoothing against the target: mean removed, clipped to `max_gain`,
+   sampled at 1/48 octave and faded out over 1/3 octave at each end of the
+   range (`--freq-range`, lowered by `--fir-max-hz`; above a room's
+   transition frequency a precise correction fits one seat only). That is
+   stored as `auto.residual.points` in the project. The engine runs it in
+   its one FIR, summed with the curve layer's points (`layers.fir_points`),
+   so `--preset` and **Apply to eq-daemon** carry it. On a synthetic room of
+   five bells, three of them narrow modes (Q 6 to 10), the engine's
+   delivered response is within 0.09 dB of flat (RMS 0.009) from 30 Hz to
+   10 kHz; the same four wide bells without the FIR leave 4.55 dB
+   (`tests/test_autoeq_fir.py`). That room is built of biquads, so the
+   default parametric fit inverts it exactly; the case for `--mode fir` is
+   a real room, whose detail is not a handful of biquads, and that needs L3.
+   *Changed from the plan:* Equalizer APO gets the precise part as a second
+   `GraphicEQ:` line, not a `Convolution:` WAV. `GraphicEQ:` is
+   rate-independent (a WAV is right only at its own rate, and Equalizer APO
+   resamples it or refuses it), it is plain text in the config, and
+   `loopback.parse_eqapo` already models it, summing several lines as
+   Equalizer APO does, so L2 checks the whole config. Equalizer APO builds
+   its own minimum-phase FIR from it, so both hosts run a minimum-phase FIR
+   of the same curve. The default stays parametric until L2 (loopback) and
+   L3 (the room) have measured `--mode fir`.
 3. **Optional phase correction.** A mixed-phase FIR designed from the
    measured impulse response (excess phase inverted only where it is
    reliable, windowed in time), with an explicit latency budget the user
@@ -1445,6 +1468,7 @@ of the `WavEqTest` target.
 | Filter types and Equalizer APO's Filter syntax | `CurveGen/tests/test_filters.py` | The new biquads' shapes at 44.1-192 kHz, Butterworth Qs and 12-48 dB/oct LP/HP against the analog Butterworth magnitude, corner shelves (gain each side, half gain at the moved centre, S/Q conversion both ways, past-Nyquist refusal), bad slopes, every `parse_eqapo_filter` rule (aliases, default Qs, `Q 0`, shelf spellings, BW Oct at the rate, thousands rule, refusals), the APO spellings written, a project with every type parsed back by `loopback.parse_eqapo` to 0.01 dB, `engine_filters` expanding to engine types only and summing to the project's response |
 | Config import | `CurveGen/tests/test_eqapo_import.py` | A rendered project with every layer and filter type read back (within 1e-6 dB of `loopback.parse_eqapo`'s model, 0.01 dB of the source), a REW export in cp1252 (header, `None`, `Modal`, `LS 6dB`, `OFF`, `BW Oct`, `8.000` = 8 kHz), `Channel:` refused without `--channel` and each channel's chain with it, `GraphicEQ` lines summed exactly, `Include:` followed and a cycle refused, every unsupported command and bad value refusing the whole file with its line and the project untouched, `BW Oct` at the project's rate, add vs `--replace`, and the CLI (report summary, outputs, exit codes) |
 | Layered EQ project | `CurveGen/tests/test_layers.py` | ISO band sets and their constant-Q values, PK identical to `response.py`, RBJ shelves (full gain one side, half at Fc), validation of filters and projects, round trip keeping unknown keys, layer sum and auto preamp, disabled layers/filters, band-set switch keeping the shape, Nyquist and 0 dB band skipping, the APO text (no three-decimal Fc, `LSC` form, Preamp first, `OFF`), `loopback.parse_eqapo` reading it back with shelves modelled to 0.01 dB, `autoeq` fitting a known room (predicted RMS < 0.3x measured), re-fit keeping the user's layers, `layers --bands`, and a flat room writing a flat config with exit 0 |
+| Auto-EQ as FIR | `CurveGen/tests/test_autoeq_fir.py` | `--mode fir`: at most 4 bells with Q 0.4-1.4 plus a residual; through the engine (filters, then the FIR) a room with three narrow modes within 0.09 dB of flat where the same bells alone leave 4.55; residual within `max_gain`, faded to 0 at its ends and absent past `--fir-max-hz`; the engine FIR carries curve layer + residual summed; the Equalizer APO config (two `GraphicEQ:` lines) read back by `parse_eqapo` matching the project model to 0.02 dB; re-fit in parametric mode dropping the residual; validation; the CLI writing project, config and preset |
 | Correction-curve math | `CurveGen/tests/test_flatten.py` | Flat-input/zero-correction, boost inversion, 1kHz self-cancellation measured on the *delivered* response (§6), clipping, auto-preamp sign, Harman blending, arbitrary band counts. Plus `TestCascadeSolver`: a closed-form room (two peaking filters at band centres) corrected to <0.5 dB worst-case, cascade-vs-pointwise residual ratio, an already-flat band left undamaged by a large neighbouring correction, bound compliance, agreement with pointwise when bands are too far apart to overlap, broadband-tilt behaviour, and the sparse-band limitation. Several tests deliberately assert the *old* solver's wrong answers so the defect stays pinned. |
 | Preset serialization | `CurveGen/tests/test_export.py` | Round-trip, schema-mismatch errors, directory creation |
 | Measurement loader registry | `CurveGen/tests/test_loaders.py` | Extension auto-detection (incl. uppercase), explicit-format override, `wav` fallback for unrecognised extensions, `--ir` flag routing, unknown-format error message, register/overwrite semantics |

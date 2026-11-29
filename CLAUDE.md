@@ -318,8 +318,12 @@ English paths below; every file has a Polish twin under `docs/pl/`.
   "too many biquads cause phase error" is not a reason to switch. The real
   differences are bass resolution (FIR length), latency (linear/mixed
   phase) and excess-phase correction. The user's intended default is a
-  precise FIR plus IIR for shelves and wide bells; today the auto-EQ is
-  biquads and the FIR holds only the curve layer. The plan, in order, is in
+  precise FIR plus IIR for shelves and wide bells. `autoeq --mode fir` is
+  that (at most 4 bells, Q <= 1.4; the rest as `auto.residual.points`, which
+  `layers.fir_points` sums with the curve layer into the one engine FIR and
+  `render_eqapo` writes as a second `GraphicEQ:` line, not a
+  `Convolution:` WAV, so `parse_eqapo` still models the config), but the
+  default stays parametric until L2/L3 measure it. The plan, in order, is in
   `ARCHITECTURE.md` §6.4 — keep it current when any step lands.
 - **`set_bands` and `set_filters` replace each other — last wins.** They are
   two ways of setting the one IIR curve, not two stacked stages;

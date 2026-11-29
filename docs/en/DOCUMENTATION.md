@@ -290,7 +290,7 @@ whole file it cannot hold (`ARCHITECTURE.md` §6.3).
 |---|---|
 | `eq-curvegen measure` | measurement WAV → 10-band JSON preset (graphic) |
 | `eq-curvegen eqapo` | measurement → Equalizer APO config (parametric by default; `--mode graphic`) |
-| `eq-curvegen autoeq` | IR → auto layer of an EQ project (`--project`) |
+| `eq-curvegen autoeq` | IR → auto layer of an EQ project (`--project`); `--mode fir`: wide bells + the precise rest as an FIR |
 | `eq-curvegen layers` | EQ project → Equalizer APO config, plot, band-set switch (`--bands`) |
 | `eq-curvegen import` | Equalizer APO config / REW filter export → an EQ project's user and curve layers |
 | `eq-curvegen visualize` | 4-stage report: measured, curve, predicted, measured after |
