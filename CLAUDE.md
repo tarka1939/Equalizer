@@ -42,9 +42,10 @@ Equalizer/
 │   ├── Views/PlotView.cs        # Draws any tool report's plots (no plotting package); PNG export
 │   ├── Models/LiveTestReport.cs # The "eq-livetest-report/1" JSON every tool writes with --json
 │   ├── Models/EqProject.cs      # EQ project JSON, edited in place (unknown keys kept; GUI state under "gui")
-│   ├── Models/EnginePreset.cs   # Version-2 filter preset (layers --preset) the EQ tab sends to eq-daemon
+│   ├── Models/EnginePreset.cs   # Version-2 filter preset (layers --preset) the EQ tab sends to eq-daemon / the in-repo APO
 │   └── Services/                # LiveTestService (tool calls), EqApoSession (config.txt backup +
-│                                # Include: live_test.txt), ResultsStore (timestamped run folders), ProcessRunner
+│                                # Include: live_test.txt), ResultsStore (timestamped run folders), ProcessRunner,
+│                                # ApoPresetFile (the in-repo APO's apo_preset.json: install / remove, never delete)
 ├── GUI.Tests/              # xUnit: view models + services against a fake process runner (nothing plays)
 ├── CurveGen/                # Python acoustic curve generator
 │   └── curvegen/
@@ -112,7 +113,10 @@ dotnet test ../GUI.Tests      # fake process runner + temp folders; never plays 
 ```
 The Measure & Test / EQ tabs never play anything without a click and a
 confirmation, start at −30 dBFS (capped at −6), and touch Equalizer APO's
-`config.txt` only through `EqApoSession` (backup + `Include: live_test.txt`).
+`config.txt` only through `EqApoSession` (backup + `Include: live_test.txt`),
+and the in-repo APO's `apo_preset.json` only through `ApoPresetFile` (the old
+file moved into the run folder; settings' `ApoPresetPath` points tests at a
+temp dir).
 `GUI.Tests` pins all of that — keep it so. Tests must not start real tools or
 use the real Equalizer APO folder: point settings at a temp dir. One test runs
 the real `eq-curvegen` offline when `EQGUI_PYTHON` and `EQGUI_CURVEGEN` are set.

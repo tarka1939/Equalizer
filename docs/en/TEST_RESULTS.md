@@ -972,8 +972,9 @@ rate and checks the refusal on purpose (`wrongrate`).
 
 - L4.5 on the DC04U host: it needs the in-repo APO registered there (L4)
   first, which needs your approval, and the device is disconnected.
-- Nothing writes the preset file for the user yet: no GUI button. Copying a
-  `--preset` file there is the only way in.
+- The GUI's **Apply to Windows APO**, added after this run, is covered by
+  `GUI.Tests` only (temp folders, 67 passed); it has not written a file a
+  real APO then played.
 - Equalizer APO's own `GraphicEQ:` interpolation is still modelled
   (`fir.curve_db`), not measured in Equalizer APO: the `fir` case compares
   our APO with that model.

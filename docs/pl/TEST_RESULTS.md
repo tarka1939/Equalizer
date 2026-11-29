@@ -1023,8 +1023,9 @@ odrzucenie (`wrongrate`).
 
 - L4.5 na hoście z DC04U: wymaga najpierw rejestracji repozytoryjnego APO
   (L4), co wymaga twojej zgody, a urządzenie jest odłączone.
-- Nic jeszcze nie zapisuje pliku presetu za użytkownika: nie ma przycisku
-  w GUI. Jedyna droga to skopiowanie tam pliku z `--preset`.
+- **Apply to Windows APO** w GUI, dodane po tym przebiegu, pokrywają tylko
+  `GUI.Tests` (foldery tymczasowe, 67 zaliczonych); nie zapisało jeszcze
+  pliku, który zagrałoby prawdziwe APO.
 - Interpolacja `GraphicEQ:` samego Equalizer APO jest nadal modelowana
   (`fir.curve_db`), nie zmierzona w Equalizer APO: przypadek `fir`
   porównuje nasze APO z tym modelem.

@@ -133,6 +133,27 @@ project's, it sends nothing and says so, because the FIR would be wrong
 there. It touches nothing of Equalizer APO's. The daemon has no
 Windows IPC yet, so on Windows the button only says so.
 
+**Apply to Windows APO** gives the same chain to this repo's own APO
+(`Equalizer.dll`, `ARCHITECTURE.md` §3). It renders into a numbered
+`eq-winapo` run folder with the same version-2 preset, asks for
+confirmation, then puts it at `%ProgramData%\SystemEqualizer\apo_preset.json`
+(through a `.part` file and a rename), where the APO picks it up within
+about a second. Its rules:
+
+- A file already there is moved into the run folder first
+  (`apo_preset.previous.json`), never deleted.
+- With a curve layer (a FIR), the selected output's mix rate must be known
+  (**Refresh devices**) and equal the project's sample rate. Otherwise
+  nothing is written: the APO would refuse the FIR and play its built-in
+  curve.
+- The confirmation says when `Equalizer.dll` is not in the APO catalog
+  (read only). The file does nothing until it is registered on the device
+  (`LIVE_TEST_PLAN.md` L4).
+- Equalizer APO's files are not touched.
+
+**APO: built-in curve** moves that file into a new `eq-winapo-off` run
+folder, after a confirmation, so the APO plays its built-in curve again.
+
 Project files:
 
 - A project made here lives at `<session>\eq\project.json`.

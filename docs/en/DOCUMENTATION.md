@@ -453,9 +453,9 @@ Defects found by these runs and fixed (numbered F1–F22 in
   `set_filters`, but its FIR stage (an EQ project's curve layer) is one
   filter for every channel, and an EQ project itself has no per-channel
   layer yet. The Windows APO takes the same preset from a file (filters,
-  channel gains, preamp, FIR), but nothing writes that file for the user
-  yet: no GUI button, and it needs no IPC because the APO polls it. A FIR
-  there must be designed at the endpoint's mix rate or it is refused.
+  channel gains, preamp, FIR); the EQ tab's **Apply to Windows APO**
+  writes it, and no IPC is needed because the APO polls it. A FIR there
+  must be designed at the endpoint's mix rate or it is refused.
 - **No phase correction, and the precise part is IIR.** Every layer is
   minimum-phase; the detailed auto-EQ is biquads and the FIR (4096 taps,
   about 12 Hz resolution at 48 kHz) holds only the curve layer. The intended

@@ -151,7 +151,8 @@ Preset JSON z `measure` to nadal 10-pasmowy preset graficzny. Zob.
 [`ARCHITECTURE.md` §6](ARCHITECTURE.md#6-curvegen-curvegen).
 
 Repozytoryjne APO dla Windows bierze ten sam preset z pliku zamiast z
-gniazda: skopiuj go do `%ProgramData%\SystemEqualizer\apo_preset.json`, a
+gniazda: skopiuj go do `%ProgramData%\SystemEqualizer\apo_preset.json` (albo
+naciśnij **Apply to Windows APO** w karcie EQ w GUI), a
 APO podchwyci go w około sekundę, podczas odtwarzania; usuń plik, żeby
 wrócić do wbudowanej krzywej. FIR warstwy krzywej musi być zaprojektowany
 dla częstotliwości miksu punktu końcowego (`eq-curvegen import

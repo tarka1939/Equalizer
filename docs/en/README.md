@@ -144,7 +144,8 @@ eq-curvegen send --preset engine.json        # set_preamp + set_filters
 [`ARCHITECTURE.md` §6](ARCHITECTURE.md#6-curvegen-curvegen).
 
 The in-repo Windows APO takes the same preset from a file instead of a
-socket: copy it to `%ProgramData%\SystemEqualizer\apo_preset.json` and the
+socket: copy it to `%ProgramData%\SystemEqualizer\apo_preset.json` (or press
+the GUI EQ tab's **Apply to Windows APO**) and the
 APO picks it up within about a second, while audio plays; delete the file
 for the built-in curve. A curve layer's FIR must be designed at the
 endpoint's mix rate (`eq-curvegen import --sample-rate`, or the project's

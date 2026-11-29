@@ -137,6 +137,26 @@ różni się od częstotliwości projektu, niczego nie wysyła i o tym informuje
 bo FIR byłby tam błędny. Niczego w Equalizer APO nie dotyka. Demon nie
 ma jeszcze IPC na Windows, więc tam przycisk tylko o tym informuje.
 
+**Apply to Windows APO** daje ten sam łańcuch własnemu APO repozytorium
+(`Equalizer.dll`, `ARCHITECTURE.md` §3). Renderuje do numerowanego folderu
+przebiegu `eq-winapo` z tym samym presetem w wersji 2, prosi o
+potwierdzenie, potem kładzie go w
+`%ProgramData%\SystemEqualizer\apo_preset.json` (przez plik `.part` i
+zmianę nazwy), skąd APO podchwyci go w około sekundę. Zasady:
+
+- Plik, który już tam jest, najpierw trafia do folderu przebiegu
+  (`apo_preset.previous.json`), nigdy nie jest usuwany.
+- Z warstwą krzywej (FIR) częstotliwość miksu wybranego wyjścia musi być
+  znana (**Refresh devices**) i równa częstotliwości projektu. Inaczej nic
+  nie jest zapisywane: APO odrzuciłoby FIR i grało wbudowaną krzywą.
+- Potwierdzenie mówi, gdy `Equalizer.dll` nie ma w katalogu APO (tylko
+  odczyt). Plik nic nie robi, dopóki APO nie zostanie zarejestrowane na
+  urządzeniu (`LIVE_TEST_PLAN.md` L4).
+- Plików Equalizer APO nie dotyka.
+
+**APO: built-in curve** przenosi ten plik do nowego folderu przebiegu
+`eq-winapo-off`, po potwierdzeniu, więc APO znów gra wbudowaną krzywą.
+
 Pliki projektu:
 
 - Projekt utworzony tutaj leży w `<sesja>\eq\project.json`.

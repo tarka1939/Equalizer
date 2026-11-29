@@ -467,10 +467,10 @@ Defekty znalezione w tych przebiegach i naprawione (numerowane F1–F22 w
   FIR (warstwa krzywej projektu EQ) to jeden filtr dla wszystkich kanałów,
   a sam projekt EQ nie ma jeszcze warstwy osobnej dla kanałów. APO dla
   Windows bierze ten sam preset z pliku (filtry, wzmocnienia kanałów,
-  preamp, FIR), ale nic jeszcze nie zapisuje tego pliku za użytkownika:
-  nie ma przycisku w GUI, a IPC nie jest potrzebne, bo APO sprawdza plik
-  samo. FIR musi tam być zaprojektowany dla częstotliwości miksu punktu
-  końcowego, inaczej zostaje odrzucony.
+  preamp, FIR); zapisuje go **Apply to Windows APO** w karcie EQ, a IPC
+  nie jest potrzebne, bo APO sprawdza plik samo. FIR musi tam być
+  zaprojektowany dla częstotliwości miksu punktu końcowego, inaczej
+  zostaje odrzucony.
 - **Brak korekcji fazy, a precyzyjna część to IIR.** Każda warstwa jest
   minimalnofazowa; szczegółowy auto-EQ to biquady, a FIR (4096
   współczynników, ok. 12 Hz rozdzielczości przy 48 kHz) trzyma tylko
