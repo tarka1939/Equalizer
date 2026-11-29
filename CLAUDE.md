@@ -26,7 +26,8 @@ Equalizer/
 ├── CMakeLists.txt          # Root build: DSP lib + daemon + WavEqTest
 ├── DSP/                    # Platform-agnostic biquad / 10-band EQ (C++)
 │   ├── FilterBank.{h,cpp}  # The IIR engine every host runs: up to 128 biquads (Equalizer APO's 8 types), double, RT-safe swap
-│   ├── EqPipeline.{h,cpp}  # FIR (OverlapAdd) then FilterBank; what the PipeWire backend drives
+│   ├── EqPipeline.{h,cpp}  # FIR (OverlapAdd) then FilterBank; what the PipeWire backend and the APO drive
+│   ├── PresetFile.{h,cpp}  # Strict JSON reader for preset_schema.json v1/v2 (the APO's preset file)
 │   └── OverlapAdd.{h,cpp}  # FFT block-convolution engine (the FIR stage of EqPipeline)
 ├── daemon/                 # Cross-platform audio daemon (C++)
 │   ├── eq_state.h          # Lock-free RT <-> non-RT state
@@ -262,20 +263,33 @@ English paths below; every file has a Polish twin under `docs/pl/`.
   (`filters`), and `layers --preset` / `autoeq --preset` write it for `send`
   and the GUI's **Apply to eq-daemon**. What did *not* widen: `measure` and
   its version-1 preset (10 bands, one Q), the main window's ten sliders and
-  `set_bands`, and the Windows APO, which runs `FilterBank` but only
-  ever its compiled-in 10-band curve. Parametric (best-fit auto-EQ) is
-  `eqapo`'s default, at the user's request. See issue #4 and
-  `ARCHITECTURE.md` §2.4 and §6.
+  `set_bands`. The Windows APO takes the same version-2 preset, from
+  `%ProgramData%\SystemEqualizer\apo_preset.json` (see the preset-watcher entry below).
+  Parametric (best-fit auto-EQ) is `eqapo`'s default, at the user's
+  request. See issue #4 and `ARCHITECTURE.md` §2.4, §3 and §6.
 - **The 128-filter limit lives in five places — change them together:**
   `DSP::FilterBank::kMaxFilters`, `eq::kMaxFilters` (`daemon/eq_state.h`,
   pinned to the first by a `static_assert` in `pipewire_backend.cpp`),
   `curvegen.export.MAX_FILTERS`, `maxItems` in `shared/preset_schema.json`,
   and `IpcClient.MaxFilters` in the GUI. Only the first two are checked
   against each other at build time.
-- **The 4096-tap FIR limit lives in four places:** `EqState::kMaxFirTaps`
-  (`daemon/eq_state.h`), `curvegen.fir.MAX_FIR_TAPS`, the `fir.taps`
-  `maxItems` in `shared/preset_schema.json`, and `EnginePreset.MaxFirTaps`
-  in the GUI. Nothing checks them against each other.
+- **The 4096-tap FIR limit lives in five places:** `EqState::kMaxFirTaps`
+  (`daemon/eq_state.h`), `DSP::EnginePreset::kMaxFirTaps`
+  (`DSP/PresetFile.h`; the APO sizes its FIR stage from it),
+  `curvegen.fir.MAX_FIR_TAPS`, the `fir.taps` `maxItems` in
+  `shared/preset_schema.json`, and `EnginePreset.MaxFirTaps` in the GUI.
+  Nothing checks them against each other.
+- **The APO's preset watcher may only use the publish-safe setters.**
+  `Equalizer` reloads `apo_preset.json` on a watcher thread while
+  `APOProcess()` runs, through `EqPipeline::SetFilters` / `SetBandsPeaking` /
+  `SetImpulseResponse` / `ClearImpulseResponse` and the atomic `m_gain` —
+  never `Prepare()`, which stays in `LockForProcess()` after
+  `StopWatcher()`. Keep polls >= `kMinPollInterval` apart (two publishes
+  inside one block reuse the slot being read). A refused file changes
+  nothing, a FIR at another rate than the stream's is refused, and the COM
+  tests point the default path at a temp folder in `main()` so a real
+  `%ProgramData%` preset cannot change what they measure — keep that line.
+  `ARCHITECTURE.md` §3.
 - **A curve-layer FIR is only right at the rate it was designed for.** Taps
   carry no rate, so the version-2 preset's `"fir"` does, and `send` and the
   GUI's **Apply to eq-daemon** compare it with `get_state`'s `sample_rate`
@@ -403,11 +417,10 @@ English paths below; every file has a Polish twin under `docs/pl/`.
   control thread — see `ARCHITECTURE.md` section 4.1.
 
 - **OverlapAdd is wired into the live signal path** via `DSP::EqPipeline`
-  (`DSP/EqPipeline.{h,cpp}`), which the PipeWire backend drives. The Windows
-  APO (`Equalizer/`) still does not use it — it runs a bare `DSP::FilterBank`,
-  IIR-only. On its default curve it matched the `Equalizer10Band` it
-  replaced bit for bit until `FilterBank` went to double; now it differs by
-  the old engine's float rounding only
+  (`DSP/EqPipeline.{h,cpp}`), which the PipeWire backend and the Windows APO
+  (`Equalizer/`) both drive. On its default curve the APO matched the
+  `Equalizer10Band` it replaced bit for bit until `FilterBank` went to
+  double; now it differs by the old engine's float rounding only
   (`ApoProcess_OutputMatchesTheTenBandEngineItReplaced`).
 - **`FilterBank` is Equalizer APO's biquad, in double — keep both.** Its
   eight types and their formulas are transcribed from Equalizer APO's
@@ -428,12 +441,12 @@ English paths below; every file has a Polish twin under `docs/pl/`.
   CMake/Ninja directories. This entry previously claimed the opposite, and
   that claim caused real bugs to sit unnoticed — the whole Windows build was
   broken and nobody could see it. Verified working: the full CMake build and
-  `ctest` (8 tests; 9 on Linux, where `ipc_server_tests` builds),
+  `ctest` (9 tests; 10 on Linux, where `ipc_server_tests` builds),
   `Equalizer.vcxproj` → `Equalizer.dll`, and both Windows-only test projects
-  (`EqualizerRegistryUtilTests` 42 checks, `EqualizerComExportsTests` 74
+  (`EqualizerRegistryUtilTests` 42 checks, `EqualizerComExportsTests` 222
   checks, 0 failures). `Equalizer.vcxproj` and `EqualizerComExportsTests.vcxproj`
-  compile `DSP/FilterBank.cpp` directly — add any new DSP source the APO uses
-  to both. PipeWire dev headers
+  compile the DSP sources directly (`FilterBank`, `EqPipeline`, `OverlapAdd`,
+  `PresetFile`, kissfft) — add any new DSP source the APO uses to both. PipeWire dev headers
   are absent on *this* host; `pipewire_backend.cpp` is built and run in the
   `eq-linux` VM instead — see the entry above and `docs/en/vm.md`.
 - **Both Windows `.vcxproj` files need `<LanguageStandard>stdcpp17</LanguageStandard>`

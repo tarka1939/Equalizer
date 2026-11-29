@@ -924,6 +924,62 @@ config written with it.
 
 ---
 
+## Run 11 — 2026-11-29, the in-repo APO's preset file: build tests, L4.5 in `eq-win`, L5 in `eq-linux`
+
+**What changed:** the in-repo APO runs `DSP::EqPipeline` (FIR, then
+`FilterBank`) and reads a version-1/2 preset from
+`%ProgramData%\SystemEqualizer\apo_preset.json`: at `LockForProcess()`, and
+again whenever the file changes while the stream is locked, through a
+watcher thread that only uses the publish-safe setters. A bad file, or a FIR
+designed for another rate than the stream's, is refused whole.
+`DSP/PresetFile.{h,cpp}` is the parser, with no Windows headers
+(`ARCHITECTURE.md` §3; `LIVE_TEST_PLAN.md` L4.5).
+**Commits:** `ff94ef5` to `6f64e11`. **VM runs:**
+`D:\VMs\results\windows-20261129-015950` and
+`D:\VMs\results\linux-20261129-024002`.
+**Outcome:** all green. A per-speaker parametric correction and a 4096-tap
+curve-layer FIR, each copied in while audio played, came out of `audiodg`
+within 0.006 dB and 0.014 dB of the Equalizer APO config written for the same
+correction.
+
+The first `eq-win` run (`windows-20261129-011842`) failed the FIR case: the
+VM's endpoint mixes at 44.1 kHz, and the test FIR was designed at 48 kHz.
+What played was the default curve, to 0.000 dB. The APO had refused the file,
+as it should, and the engine had locked it again for the next stream, which
+starts from the default. The step now designs the FIR at the endpoint's mix
+rate and checks the refusal on purpose (`wrongrate`).
+
+| Suite | Where | Result |
+|---|---|---|
+| `ctest` | `eq-linux` (GCC) | ✅ 10/10, `preset_file_tests` included, no warnings |
+| CurveGen `pytest` | `eq-linux` | ✅ 436 passed |
+| CurveGen `pytest` | host | ✅ 430 passed, 6 skipped (Unix-socket cases) |
+| `ctest` | host (MSVC) | ✅ 9/9 |
+| `EqualizerComExportsTests` | host (MSVC) | ✅ 222 checks, 0 failures (10 repeat runs clean) |
+| `gui_build` | `eq-linux` | ✅ |
+| L5 live graph | `eq-linux` | ✅ 18/18 scenarios, 0 xruns |
+| `inrepo` suite | `eq-win` | ✅ every step PASS, `csfx` and `sfx_mfx` INFO as before |
+
+| L4.5 case (sfx, 44.1 kHz) | | Max \|error\| against the Equalizer APO config |
+|---|---|---|
+| default: no file | ✅ | 0.000 dB (`inrepo_default.txt`) |
+| perch: per-speaker parametric + channel gains (`eqapo --preset`), copied in while audio plays | ✅ | L 0.006 dB, R 0.001 dB (`perch.txt`) |
+| fir: curve layer, 4096 taps at 44.1 kHz (`layers --preset`), likewise | ✅ | 0.014 dB both channels (`curve.txt`, a `GraphicEQ` line) |
+| wrongrate: the same curve at 48 kHz, then audio restarted | ✅ | refused; the default curve, 0.000 dB |
+| removed: file deleted | ✅ | the default curve, 0.000 dB |
+
+### Not run
+
+- L4.5 on the DC04U host: it needs the in-repo APO registered there (L4)
+  first, which needs your approval, and the device is disconnected.
+- Nothing writes the preset file for the user yet: no GUI button. Copying a
+  `--preset` file there is the only way in.
+- Equalizer APO's own `GraphicEQ:` interpolation is still modelled
+  (`fir.curve_db`), not measured in Equalizer APO: the `fir` case compares
+  our APO with that model.
+
+---
+
 ## Appendix — capture tooling
 
 Written for this run and **now part of the repo**, at

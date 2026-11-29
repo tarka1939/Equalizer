@@ -601,8 +601,11 @@ bypassu. To słaby test; [`LIVE_TEST_PLAN.md`](LIVE_TEST_PLAN.md) L4 mierzy
 krzywą przez loopback urządzenia i rozlicza ją z ±0,25 dB.
 
 **Jeśli dźwięk ucichnie**, odblokuj urządzenie i natychmiast przywróć według
-§4. Na Windows nie ma IPC do APO, więc krzywa jest wkompilowana — nie da się
-jej zmieniać w czasie działania.
+§4. Na Windows nie ma IPC do APO. Bez pliku presetu krzywa jest
+wkompilowana; żeby ją zmienić w czasie działania, połóż preset w wersji 1/2
+w `%ProgramData%\SystemEqualizer\apo_preset.json` (`ARCHITECTURE.md` §3),
+który APO podchwyci w około sekundę. Usuń plik, żeby wrócić do krzywej
+wkompilowanej.
 
 ### 4.3 Znane ograniczenia
 

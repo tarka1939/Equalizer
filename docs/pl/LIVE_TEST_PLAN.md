@@ -432,6 +432,29 @@ dowodem od początku do końca, że `Equalizer.dll` działa w `audiodg.exe`.
 Wycofanie **[ty]**: `LOCAL_TEST_GUIDE.md` §4–§5, potem L0 + L2.1, żeby
 potwierdzić, że urządzenie wróciło do płaskiej, nieprzetwarzanej ścieżki.
 
+### L4.5 — Plik presetu repozytoryjnego APO, na żywo [agent, VM]
+
+APO czyta preset w wersji 1/2 z
+`%ProgramData%\SystemEqualizer\apo_preset.json` i wczytuje go ponownie
+podczas odtwarzania (`ARCHITECTURE.md` §3). Krok `inrepo_preset` maszyny
+`eq-win` (ostatni w zestawie `inrepo`) sprawdza to z repozytoryjnym APO w
+gnieździe sfx; każdy przypadek ocenia `loopback.py` względem konfiguracji
+Equalizer APO, którą CurveGen napisał dla tej samej korekcji:
+
+| Przypadek | Plik | Oczekiwane |
+|---|---|---|
+| default | brak | `inrepo_default.txt` |
+| perch | parametryczny osobno dla głośników + wzmocnienia kanałów (`eqapo --preset`), wkopiowany podczas odtwarzania | `perch.txt` |
+| fir | warstwa krzywej projektu EQ, FIR 4096 współczynników dla częstotliwości miksu punktu końcowego (`layers --preset`), tak samo | `curve.txt` |
+| wrongrate | ten sam FIR dla innej częstotliwości, potem restart audio (świeża blokada) | `inrepo_default.txt`: odrzucony |
+| removed | usunięty | `inrepo_default.txt` |
+
+**Zaliczone:** każdy przypadek w granicy 0,25 dB loopbacku. Krok nie
+startuje, jeśli plik już istnieje, a w `finally` usuwa go, jego folder
+(jeśli go utworzył) i zmianę FxProperties. Na hoście z DC04U to ręczne
+uruchomienie z tymi samymi plikami, wymagające najpierw rejestracji z L4 —
+niewykonane.
+
 ### L5 — Demon linuksowy w VM [agent]
 
 `daemon/pipewire_backend.cpp` nigdy nigdzie nie był kompilowany. Teraz działa

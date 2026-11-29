@@ -330,19 +330,69 @@ Liczą się dwa punkty wejścia COM:
 
 - **`LockForProcess()`** — wywoływany raz, gdy silnik audio blokuje format.
   Odczytuje wynegocjowaną częstotliwość próbkowania i liczbę kanałów z
-  `WAVEFORMATEX`, potem przygotowuje swój `DSP::FilterBank` (§2.4), wywołuje
-  `SetPeakingBands()` z domyślną krzywą w kształcie V z `BandEqualizer` i
-  wywołuje na nim `Reset()`.
+  `WAVEFORMATEX`, potem przygotowuje swój `DSP::EqPipeline` (§2.4:
+  opcjonalny FIR do 4096 współczynników, potem `FilterBank`), daje mu
+  domyślną krzywą w kształcie V z `BandEqualizer`, wczytuje na nią plik
+  presetu, jeśli jest poprawny (niżej), i uruchamia obserwatora pliku.
 - **`APOProcess()`** — wywoływany na wątku czasu rzeczywistego dla każdego
-  bufora audio. Stosuje wzmocnienie preampu, przepuszcza sygnał przez ten
-  `FilterBank`, a potem twardo obcina do `[-1, 1]`.
+  bufora audio. Stosuje preamp, przepuszcza sygnał przez ten `EqPipeline`,
+  a potem twardo obcina do `[-1, 1]`.
 
 APO używało `Equalizer10Band`, dopóki silnik demona nie został poszerzony;
 na tej domyślnej krzywej zamiana zmienia wynik tylko o zaokrąglenia float
 (poniżej -60 dB, przypięte w `test_com_exports.cpp`), więc wyniki L4 na
-prawdziwym sprzęcie nadal go opisują. APO wciąż stosuje wyłącznie wbudowaną krzywą domyślną: nic jeszcze
-nie podaje mu listy filtrów (naturalnym miejscem byłby odczyt pliku w
-`LockForProcess()`, odgrodzony tak, jak wyjaśnia §7.1).
+prawdziwym sprzęcie nadal go opisują.
+
+**Plik presetu.** APO przyjmuje ten sam preset w wersji 1 albo 2 co demon
+(`shared/preset_schema.json`: to, co piszą `eq-curvegen layers --preset`,
+`autoeq --preset`, `eqapo --preset` i GUI), z
+`%ProgramData%\SystemEqualizerpo_preset.json`. Dociera wszystko, co
+niosą `set_filters` / `set_fir` demona: do 128 filtrów ośmiu typów z
+maskami kanałów, wzmocnienia kanałów, preamp i FIR. Parsuje go
+`DSP/PresetFile.{h,cpp}`, bez nagłówków Windows, więc build CMake testuje
+go na każdej platformie (`preset_file_tests`): ścisły JSON, każde
+ograniczenie schematu, nieznane klucze pomijane.
+
+- *Kiedy.* `LockForProcess()` czyta plik; bez niego gra krzywa domyślna,
+  jak dotąd. Póki strumień jest zablokowany, wątek obserwatora co 250 ms
+  sprawdza rozmiar i czas zapisu pliku i wczytuje go ponownie, gdy się
+  zmienią, więc nowa krzywa działa bez restartu audio. Usunięcie pliku
+  przywraca krzywą domyślną.
+- *Co jest odrzucane.* Plik, który się nie parsuje, łamie ograniczenie
+  albo niesie FIR zaprojektowany dla innej częstotliwości niż strumienia
+  (współczynniki nie niosą częstotliwości), jest odrzucany w całości, a
+  grająca krzywa zostaje. Plik złapany w trakcie zapisu jest czytany
+  ponownie przy trzech kolejnych sprawdzeniach, zanim zostanie uznany za
+  odrzucony. Silnik blokuje APO ponownie za każdym razem, gdy przebudowuje
+  graf punktu końcowego, co może się zdarzyć przy każdym nowym strumieniu;
+  każda blokada zaczyna od krzywej domyślnej i czyta plik od nowa, więc
+  odrzucony plik oznacza krzywą domyślną od następnej blokady. W maszynie
+  `eq-win` częstotliwość miksu to 44,1 kHz i FIR dla 48 kHz został
+  odrzucony właśnie tak (Run 11). Projektuj FIR dla częstotliwości miksu
+  punktu końcowego (`eq-curvegen import --sample-rate` albo `sample_rate`
+  projektu).
+- *Odgrodzenie (§7.1).* `Prepare()` realokuje to, co czyta `APOProcess()`,
+  więc zostaje w `LockForProcess()`, który najpierw zatrzymuje
+  obserwatora; zatrzymują go też `UnlockForProcess()` i destruktor.
+  Obserwator zmienia krzywą tylko przez `SetFilters` / `SetBandsPeaking` /
+  `SetImpulseResponse` / `ClearImpulseResponse` z `EqPipeline` i atomowy
+  preamp: każde projektuje do tablicy, której wątek audio nie czyta, i
+  publikuje ją jednym atomowym zapisem, tą samą drogą, której używa wątek
+  sterujący demona. Sprawdzenia dzieli co najmniej 50 ms, więc dwie
+  publikacje nie trafią w jedno wywołanie `APOProcess()` (zastrzeżenie o
+  podwójnym buforze z `FilterBank.h`).
+  `PresetFile_ReloadsWhileAudioRuns_StayBounded` przepisuje plik 40 razy,
+  podczas gdy inny wątek wywołuje `APOProcess()` bez przerwy.
+- *Opóźnienie.* `GetLatency()` zgłasza blok etapu FIR (255 ramek, 5,3 ms
+  przy 48 kHz), gdy FIR jest wczytany, a w przeciwnym razie 0.
+- *Kto może go zapisać.* audiodg (LocalService) tylko go czyta. Domyślne
+  ACL ProgramData pozwala każdemu lokalnemu użytkownikowi utworzyć folder
+  `SystemEqualizer` i pliki w nim, więc na współdzielonym komputerze
+  zwykły użytkownik mógłby ustawić EQ, które słyszą wszyscy: ograniczone
+  (wzmocnienia i preamp w +/-30 dB, wyjście obcięte do pełnej skali), ale
+  potencjalnie głośne. Tam, gdzie to ważne, utwórz folder jako
+  administrator i daj grupie Users tylko odczyt. Plik to dane, nie kod: nic
+  z niego nie jest wykonywane, a każda wartość jest sprawdzana.
 
 Matematyka wzmocnienia/EQ/obcinania z `APOProcess()` znajduje się teraz w
 `ApoDsp::ProcessBlock()` (`Equalizer/ApoDsp.{h,cpp}`) — wydzielona właśnie
@@ -1138,7 +1188,7 @@ kolei:
 
 1. **Dłuższy FIR.** Splot partycjonowany (jednolity albo niejednolity) w
    `DSP/`, żeby etap FIR mógł mieć 32k-65k współczynników bez bloku tej
-   wielkości, a cztery miejsca z limitem 4096 (`CLAUDE.md`) zmieniały się
+   wielkości, a pięć miejsc z limitem 4096 (`CLAUDE.md`) zmieniały się
    razem.
 2. **Auto-EQ jako FIR.** Opcja `autoeq`, która kładzie precyzyjną resztę w
    FIR, a warstwa IIR zachowuje tylko półki i szerokie dzwony (niskie Q):
@@ -1382,7 +1432,7 @@ oraz `DllCanUnloadNow()`.
 
 Strona CMake ma opcję `EQUALIZER_BUILD_TESTS` (domyślnie `ON`), która dodaje
 pliki wykonywalne testów (`dsp_tests`, `overlap_add_tests`,
-`eq_pipeline_tests`, `band_equalizer_tests`, `apo_dsp_tests`,
+`eq_pipeline_tests`, `preset_file_tests`, `band_equalizer_tests`, `apo_dsp_tests`,
 `eq_state_tests`, `ipc_server_tests`, `wasapi_backend_tests`) obok
 istniejących:
 
@@ -1392,7 +1442,7 @@ cmake --build build -j$(nproc)
 ctest --test-dir build --output-on-failure
 ```
 
-`dsp_tests` / `overlap_add_tests` / `eq_pipeline_tests` (rdzeń DSP),
+`dsp_tests` / `overlap_add_tests` / `eq_pipeline_tests` / `preset_file_tests` (rdzeń DSP),
 `band_equalizer_tests` / `apo_dsp_tests` (niezależne od Windows części
 `Equalizer/`) oraz `eq_state_tests` / `ipc_server_tests` /
 `wasapi_backend_tests` (protokół i stan demona, plus zaślepka backendu
@@ -1448,6 +1498,7 @@ częścią celu `WavEqTest`.
 | Serializacja presetów | `CurveGen/tests/test_export.py` | Przejście tam i z powrotem, błędy niezgodności schematu, tworzenie katalogów |
 | Rejestr loaderów pomiarów | `CurveGen/tests/test_loaders.py` | Autowykrywanie rozszerzenia (łącznie z wielkimi literami), jawne nadpisanie formatu, fallback `wav` dla nierozpoznanych rozszerzeń, kierowanie flagi `--ir`, komunikat błędu nieznanego formatu, semantyka rejestracji/nadpisania |
 | Raport wizualizacji (ewaluacja biquada + budowa 4 etapów + rysowanie) | `CurveGen/tests/test_visualize.py`, `CurveGen/tests/test_cli_visualize.py` | Dokładny przepust przy wzmocnieniu 0 dB, odpowiedź jednego pasma równa jego własnemu wzmocnieniu w jego własnej częstotliwości środkowej (niezależnie od Q), addytywność w dB kaskadowych pasm, granice/monotoniczność `synthetic_freq_grid`, `build_report` z etapem 4 i bez, arytmetyka oczekiwanego wyjścia wobec ręcznego przeliczenia, faktycznie narysowany PNG (z etapem 4 i bez) przez backend `Agg` matplotlib, CLI od początku do końca na syntetycznych WAV |
+| Parser pliku presetu (APO) | `DSP/tests/test_preset_file.cpp` | Wersje 1 i 2 wczytane jako filtry silnika (typy, wartości domyślne, listy kanałów na maski, wzmocnienia, częstotliwość i współczynniki FIR), nieznane klucze pominięte, BOM, każde ograniczenie schematu i błąd typu odrzucone ze ścieżką i bez zmiany wyniku, ścisły JSON (gramatyka liczb, sekwencje i surogaty, powtórzone klucze, dane po końcu, głębokość zagnieżdżenia), liczby niezależne od locale |
 | Splot blokowy FFT | `DSP/tests/test_overlap_add.cpp` | Walidacja parametrów, `fftSize` zawsze `{2,3,5}`-gładki, opóźnienie == `blockSize − 1` dokładnie, zgodność z bezpośrednim splotem w dziedzinie czasu (jedno wywołanie i dowolne niewyrównane do bloku rozmiary wywołań), niezależność kanałów, `Reset()` czyści przeniesiony ogon, podmiana filtra w locie wpływa tylko na jeszcze nieobliczone bloki |
 | Eksport konfiguracji Equalizer APO | `CurveGen/tests/test_eqapo_export.py`, `CurveGen/tests/test_cli_eqapo.py` | Format linii preampu/filtrów przechodzi tam i z powrotem przez parser regex, użyty typ filtra `PK`, numeracja filtrów od 1 po kolei, domyślna i własna lista pasm, Q skalarne i na pasmo, walidacja parametrów, podpolecenie CLI `eqapo` od początku do końca na syntetycznym WAV oraz zgodność `eqapo` i `measure` co do wzmocnień/preampu (wspólny potok `_analyse()`) |
 | Połączony potok FIR+IIR | `DSP/tests/test_eq_pipeline.cpp` | Kierowanie tylko-IIR/tylko-FIR/oba/żadne zgodne z tabelą priorytetów (§2.4) bajt w bajt względem samodzielnych instancji wzorcowych `Equalizer10Band`/`OverlapAdd`, przepust nieprzygotowanej instancji, wszystkie wzmocnienia zerowe zostawiają IIR nieaktywne, odrzucenie zbyt długich współczynników, `Reset()` zachowuje flagi aktywności, `Prepare()` resetuje FIR, ale zachowuje IIR (łącznie z subtelnością nieaktualnych współczynników po zmianie częstotliwości) |
@@ -1455,7 +1506,7 @@ częścią celu `WavEqTest`.
 | Domyślna krzywa `BandEqualizer` | `Equalizer/tests/test_band_equalizer.cpp` | Domyślna liczba/środki/kolejność 10 pasm, przejście tam i z powrotem get/set wzmocnienia, indeks spoza zakresu nic nie robi (a nie wysypuje się), zmiana pasma nie przecieka do częstotliwości środkowej sąsiednich pasm. Na każdej platformie. |
 | Backend WASAPI demona (zaślepka) | `daemon/tests/test_wasapi_backend.cpp` | `Open()` obecnie zwraca `false`, `Name()` przedstawia się jako zaślepka, `Close()`/destruktor są bezpieczne z wcześniejszym `Open()` i bez niego, fabryka `CreateAudioBackend()` zwraca działający `WasapiBackend`. Na każdej platformie *tylko dlatego, że backend jest nadal zaślepką* (§7.3) — musi trafić za `if(PLATFORM_WINDOWS)`, gdy dostanie prawdziwe wywołania WASAPI; zob. komentarz na początku pliku testu. |
 | Pomocnicze funkcje rejestru stojące za rejestracją APO | `Equalizer/tests/test_registry_util.cpp` (tylko Windows, `EqualizerRegistryUtilTests.vcxproj`) | Format `GuidToString`, przejście tam i z powrotem wartości string/DWORD, idempotentne usuwanie drzewa, przejście tam i z powrotem rejestracji/wyrejestrowania wpisu katalogu APO ze wszystkimi dwunastoma wartościami wpisu (łącznie z `APOInterface<i>`) — wszystkie zapisy na kluczu roboczym w `HKEY_CURRENT_USER`, nigdy na prawdziwych ścieżkach `HKEY_LOCAL_MACHINE`. Jedna kontrola tylko do odczytu na prawdziwym HKLM: czy `RegistryUtil::kApoCatalogKey` to miejsce, w którym maszyna uruchamiająca test wymienia swoje APO. Przez długi czas nie było (`LIVE_TEST_PLAN.md` F15), a testy na kluczu roboczym nie mogły tego zobaczyć, bo przyjmują lokalizację jako argument. |
-| Punkty wejścia COM + bezpośrednie wywołania `APOProcess()` | `Equalizer/tests/test_com_exports.cpp` (tylko Windows, `EqualizerComExportsTests.vcxproj`) | Dopasowanie CLSID w `DllGetClassObject`, `IClassFactory::CreateInstance` (agregacja COM tak, jak robi to audiodg, §7.7; daje działający `IAudioProcessingObjectRT`), `DllCanUnloadNow` śledzi liczenie referencji `LockServer` oraz `APOProcess()` wywoływane bezpośrednio z prawdziwymi strukturami `APO_CONNECTION_PROPERTY` (zachowanie wzmocnienia i obcinania łącznie z przypadkiem ciszy z §7.6, brak działania przy zerze połączeń wejściowych, brak działania przy zerze ramek). Celowo pomija same `DllRegisterServer`/`DllUnregisterServer` (prawdziwe zapisy do `HKLM`, wymagają administratora — zob. `LOCAL_TEST_GUIDE.md`). Nie uruchomione w środowisku, które je napisało; potrzebuje Visual Studio do potwierdzenia. |
+| Punkty wejścia COM + bezpośrednie wywołania `APOProcess()` | `Equalizer/tests/test_com_exports.cpp` (tylko Windows, `EqualizerComExportsTests.vcxproj`) | Dopasowanie CLSID w `DllGetClassObject`, `IClassFactory::CreateInstance` (agregacja COM tak, jak robi to audiodg, §7.7; daje działający `IAudioProcessingObjectRT`), `DllCanUnloadNow` śledzi liczenie referencji `LockServer` oraz `APOProcess()` wywoływane bezpośrednio z prawdziwymi strukturami `APO_CONNECTION_PROPERTY` (zachowanie wzmocnienia i obcinania łącznie z przypadkiem ciszy z §7.6, brak działania przy zerze połączeń wejściowych, brak działania przy zerze ramek) oraz plik presetu (§3): wczytany przy blokadzie na krzywą domyślną, brak pliku zostawia domyślną, zmiana podczas blokady zastosowana bez kolejnej blokady, filtry i wzmocnienia osobne dla kanałów, wersja 1, FIR opóźniony o swój blok 255 ramek i `GetLatency()`, które to mówi, FIR dla innej częstotliwości odrzucony oraz 40 przepisań pliku, podczas gdy inny wątek wywołuje `APOProcess()`, bez wartości nieskończonych i z pełną długością. Celowo pomija same `DllRegisterServer`/`DllUnregisterServer` (prawdziwe zapisy do `HKLM`, wymagają administratora — zob. `LOCAL_TEST_GUIDE.md`). Zbudowane i uruchomione z MSVC na hoście Windows (`CLAUDE.md`). |
 
 Uruchomienie wszystkiego:
 

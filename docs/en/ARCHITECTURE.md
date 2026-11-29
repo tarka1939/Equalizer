@@ -316,18 +316,66 @@ Two COM entry points matter:
 
 - **`LockForProcess()`** — called once when the audio engine locks the format.
   Reads the negotiated sample rate/channel count off `WAVEFORMATEX`, then
-  prepares its `DSP::FilterBank` (§2.4), calls `SetPeakingBands()` with
-  `BandEqualizer`'s default V-shaped curve, and `Reset()`s it.
+  prepares its `DSP::EqPipeline` (§2.4: an optional FIR of up to 4096 taps,
+  then a `FilterBank`), gives it `BandEqualizer`'s default V-shaped curve,
+  loads the preset file over it if there is a valid one (below), and starts
+  the file's watcher.
 - **`APOProcess()`** — called on the real-time thread for every audio buffer.
-  Applies a preamp gain, runs the signal through that `FilterBank`, then
+  Applies the preamp, runs the signal through that `EqPipeline`, then
   hard-clamps to `[-1, 1]`.
 
 The APO ran an `Equalizer10Band` until the daemon's engine was widened; on
 that default curve the switch changes the output by float rounding only
 (below -60 dB, pinned in `test_com_exports.cpp`), so the L4 hardware results
-still describe it. It still only ever applies the
-built-in default curve: nothing feeds it a filter list yet (a file read in
-`LockForProcess()` would be the natural place, fenced as §7.1 explains).
+still describe it.
+
+**The preset file.** The APO takes the same version-1 or version-2 preset
+the daemon does (`shared/preset_schema.json`: what `eq-curvegen layers
+--preset`, `autoeq --preset`, `eqapo --preset` and the GUI write), from
+`%ProgramData%\SystemEqualizer\apo_preset.json`. Everything the daemon's
+`set_filters` / `set_fir` carry arrives: up to 128 filters of the eight
+types with their channel masks, the per-channel gains, the preamp, and the
+FIR. `DSP/PresetFile.{h,cpp}` parses it, with no Windows headers, so the
+CMake build tests it on every platform (`preset_file_tests`): strict JSON,
+every schema bound, unknown keys ignored.
+
+- *When.* `LockForProcess()` reads the file; with none the default curve
+  plays, as before. While the stream is locked a watcher thread checks the
+  file's size and write time every 250 ms and loads it again when they
+  change, so a new curve applies without restarting audio. Deleting the
+  file brings the default curve back.
+- *What is refused.* A file that does not parse, breaks a bound, or carries
+  a FIR designed for another rate than the stream's (taps carry no rate)
+  is refused whole, and the curve playing stays. A file caught mid-write is
+  read again on the next three polls before it counts as refused. The
+  engine locks the APO again whenever it rebuilds the endpoint's graph,
+  which can be for any new stream; each lock starts from the default curve
+  and reads the file again, so a refused file plays the default from the
+  next lock on. In the `eq-win` VM the mix rate is 44.1 kHz, and a 48 kHz
+  FIR was refused exactly so (Run 11). Design a FIR at the endpoint's mix
+  rate (`eq-curvegen import --sample-rate`, or the project's
+  `sample_rate`).
+- *Fencing (§7.1).* `Prepare()` reallocates what `APOProcess()` reads, so
+  it stays in `LockForProcess()`, which stops the watcher first;
+  `UnlockForProcess()` and the destructor stop it too. The watcher changes
+  the curve only through `EqPipeline`'s `SetFilters` /
+  `SetBandsPeaking` / `SetImpulseResponse` / `ClearImpulseResponse` and an
+  atomic preamp: each designs into the table the audio thread is not
+  reading and publishes it with one atomic store, the same path the
+  daemon's control thread uses. Polls are at least 50 ms apart, so two
+  publishes cannot land inside one `APOProcess()` call (`FilterBank.h`'s
+  double-buffer caveat). `PresetFile_ReloadsWhileAudioRuns_StayBounded`
+  rewrites the file 40 times while another thread runs `APOProcess()` back
+  to back.
+- *Latency.* `GetLatency()` reports the FIR stage's block (255 frames,
+  5.3 ms at 48 kHz) while a FIR is loaded, and 0 otherwise.
+- *Who can write it.* audiodg (LocalService) only reads it. ProgramData's
+  default ACL lets any local user create the `SystemEqualizer` folder and
+  files in it, so on a shared machine a standard user could set the EQ
+  every user hears, bounded (gains and preamp within +/-30 dB, output
+  clamped to full scale) but possibly loud. Where that matters, create the
+  folder as an administrator and give Users read access only. The file is
+  data, not code: nothing in it is executed, and every value is checked.
 
 The gain/EQ/clamp math inside `APOProcess()` now lives in
 `ApoDsp::ProcessBlock()` (`Equalizer/ApoDsp.{h,cpp}`) — pulled out specifically
@@ -1072,7 +1120,7 @@ hand-drawn curve points. Moving towards the intended default, in order:
 
 1. **A longer FIR.** Partitioned (uniform or non-uniform) convolution in
    `DSP/`, so the FIR stage can run 32k-65k taps without a block of that
-   size, and the four places that hold the 4096 limit (`CLAUDE.md`) move
+   size, and the five places that hold the 4096 limit (`CLAUDE.md`) move
    together.
 2. **Auto-EQ as FIR.** An option for `autoeq` to put the precise residual in
    the FIR, with the IIR layer keeping only shelves and wide bells (low Q):
@@ -1310,7 +1358,7 @@ object, COM identity, that the inner unknown owns the lifetime, and
 
 The CMake side has an `EQUALIZER_BUILD_TESTS` option (default `ON`) that adds
 test executables (`dsp_tests`, `overlap_add_tests`, `eq_pipeline_tests`,
-`band_equalizer_tests`, `apo_dsp_tests`, `eq_state_tests`,
+`preset_file_tests`, `band_equalizer_tests`, `apo_dsp_tests`, `eq_state_tests`,
 `ipc_server_tests`, `wasapi_backend_tests`) alongside the existing ones:
 
 ```bash
@@ -1319,7 +1367,7 @@ cmake --build build -j$(nproc)
 ctest --test-dir build --output-on-failure
 ```
 
-`dsp_tests` / `overlap_add_tests` / `eq_pipeline_tests` (DSP core),
+`dsp_tests` / `overlap_add_tests` / `eq_pipeline_tests` / `preset_file_tests` (DSP core),
 `band_equalizer_tests` / `apo_dsp_tests` (the Windows-independent parts of
 `Equalizer/`), and `eq_state_tests` / `ipc_server_tests` / `wasapi_backend_tests`
 (daemon protocol/state, plus the WASAPI backend stub) all build independently
@@ -1373,6 +1421,7 @@ of the `WavEqTest` target.
 | Preset serialization | `CurveGen/tests/test_export.py` | Round-trip, schema-mismatch errors, directory creation |
 | Measurement loader registry | `CurveGen/tests/test_loaders.py` | Extension auto-detection (incl. uppercase), explicit-format override, `wav` fallback for unrecognised extensions, `--ir` flag routing, unknown-format error message, register/overwrite semantics |
 | Visualization report (biquad eval + 4-stage build + render) | `CurveGen/tests/test_visualize.py`, `CurveGen/tests/test_cli_visualize.py` | 0dB-gain exact passthrough, single-band response equals its own gain at its own center frequency (independent of Q), cascaded-band dB additivity, `synthetic_freq_grid` bounds/monotonicity, `build_report` with/without stage 4, expected-output arithmetic vs. a manual recomputation, PNG actually rendered (with and without stage 4) via matplotlib's `Agg` backend, CLI end-to-end against synthetic WAVs |
+| Preset file parser (the APO's) | `DSP/tests/test_preset_file.cpp` | Version 1 and 2 read into engine filters (types, defaults, channel lists to masks, gains, FIR rate and taps), unknown keys ignored, a BOM, every schema bound and type error refused with its path and the output untouched, strict JSON (number grammar, escapes and surrogates, duplicate keys, trailing data, nesting depth), locale-independent numbers |
 | FFT block convolution | `DSP/tests/test_overlap_add.cpp` | Parameter validation, `fftSize` always `{2,3,5}`-smooth, latency == `blockSize − 1` exactly, matches direct time-domain convolution (single call and arbitrary non-block-aligned call sizes), multi-channel independence, `Reset()` clears carried tail, filter hot-swap affects only not-yet-computed blocks |
 | Equalizer APO config export | `CurveGen/tests/test_eqapo_export.py`, `CurveGen/tests/test_cli_eqapo.py` | Preamp/filter line format round-trips through a regex parser, `PK` filter type used, 1-indexed sequential filter numbers, default vs. custom band list, scalar vs. per-band Q, parameter validation, `eqapo` CLI subcommand end-to-end against a synthetic WAV, and that `eqapo` and `measure` agree on the underlying gains/preamp (shared `_analyse()` pipeline) |
 | Combined FIR+IIR pipeline | `DSP/tests/test_eq_pipeline.cpp` | IIR-only/FIR-only/both/neither routing matches the priority table (§2.4) byte-for-byte against standalone `Equalizer10Band`/`OverlapAdd` reference instances, unprepared-instance passthrough, all-zero-gain leaves IIR inactive, oversized-tap rejection, `Reset()` preserves active flags, `Prepare()` resets FIR but preserves IIR (incl. the stale-coefficients-after-rate-change subtlety) |
@@ -1380,7 +1429,7 @@ of the `WavEqTest` target.
 | `BandEqualizer` default curve | `Equalizer/tests/test_band_equalizer.cpp` | Default 10-band count/centers/ordering, gain get/set round-trip, out-of-range index is a no-op (not a crash), band mutation doesn't leak into neighboring bands' center frequency. Cross-platform. |
 | WASAPI daemon backend (stub) | `daemon/tests/test_wasapi_backend.cpp` | `Open()` currently returns `false`, `Name()` self-identifies as a stub, `Close()`/destructor are safe with or without a prior `Open()`, the `CreateAudioBackend()` factory returns a working `WasapiBackend`. Cross-platform *only because the backend is still a stub* (§7.3) — must move behind `if(PLATFORM_WINDOWS)` once it grows real WASAPI calls; see the comment at the top of the test file. |
 | Registry helpers behind APO registration | `Equalizer/tests/test_registry_util.cpp` (Windows-only, `EqualizerRegistryUtilTests.vcxproj`) | `GuidToString` format, string/DWORD value round-trip, idempotent tree deletion, APO catalog entry register/unregister round-trip with all twelve values an entry carries (`APOInterface<i>` included) — all writes against a `HKEY_CURRENT_USER` scratch key, never the real `HKEY_LOCAL_MACHINE` paths. One read-only check against the real HKLM: that `RegistryUtil::kApoCatalogKey` is where the machine running the test lists its APOs. It was not, for a long time (`LIVE_TEST_PLAN.md` F15), and the scratch-key tests could not see it because they take the location as an argument. |
-| COM entry points + direct `APOProcess()` calls | `Equalizer/tests/test_com_exports.cpp` (Windows-only, `EqualizerComExportsTests.vcxproj`) | `DllGetClassObject` CLSID matching, `IClassFactory::CreateInstance` (COM aggregation as audiodg does it, §7.7; produces a working `IAudioProcessingObjectRT`), `DllCanUnloadNow` tracks `LockServer` ref-counting, and `APOProcess()` called directly with real `APO_CONNECTION_PROPERTY` structs (gain+clamp behavior including the §7.6 silence case, zero-input-connections no-op, zero-frame-count no-op). Deliberately excludes `DllRegisterServer`/`DllUnregisterServer` themselves (real `HKLM` writes, need admin — see `LOCAL_TEST_GUIDE.md`). Not run in the environment that wrote it; needs Visual Studio to confirm. |
+| COM entry points + direct `APOProcess()` calls | `Equalizer/tests/test_com_exports.cpp` (Windows-only, `EqualizerComExportsTests.vcxproj`) | `DllGetClassObject` CLSID matching, `IClassFactory::CreateInstance` (COM aggregation as audiodg does it, §7.7; produces a working `IAudioProcessingObjectRT`), `DllCanUnloadNow` tracks `LockServer` ref-counting, and `APOProcess()` called directly with real `APO_CONNECTION_PROPERTY` structs (gain+clamp behavior including the §7.6 silence case, zero-input-connections no-op, zero-frame-count no-op), and the preset file (§3): loaded at lock over the default curve, absent keeps the default, changed while locked and applied without another lock, per-channel filters and gains, version 1, a FIR delayed by its 255-frame block and `GetLatency()` saying so, a FIR at another rate refused, and 40 rewrites while another thread runs `APOProcess()` staying finite and full-length. Deliberately excludes `DllRegisterServer`/`DllUnregisterServer` themselves (real `HKLM` writes, need admin — see `LOCAL_TEST_GUIDE.md`). Built and run with MSVC on the Windows host (`CLAUDE.md`). |
 
 Run everything:
 

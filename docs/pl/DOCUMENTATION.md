@@ -141,7 +141,10 @@ Szczegóły: [`ARCHITECTURE.md`](ARCHITECTURE.md) §2.
 Windows (`audiodg.exe`) ładuje do łańcucha odtwarzania urządzenia
 wyjściowego.
 
-- `LockForProcess()` odczytuje format i konfiguruje EQ wbudowaną krzywą.
+- `LockForProcess()` odczytuje format i konfiguruje EQ wbudowaną krzywą
+  albo presetem z `%ProgramData%\SystemEqualizer\apo_preset.json`, jeśli
+  jest poprawny; obserwator wczytuje ten plik ponownie podczas odtwarzania
+  (`ARCHITECTURE.md` §3).
   `APOProcess()` stosuje do każdego bufora preamp, EQ i obcinanie do ±1.
   Matematyka bloku jest w `ApoDsp::ProcessBlock()`, żeby dało się ją
   testować na każdej platformie.
@@ -205,7 +208,8 @@ zaślepka, która zawsze odpowiada błędem.
 ```
 
 Za oboma stoi silnik `DSP::FilterBank` (`ARCHITECTURE.md` §2.4); APO dla
-Windows też go używa, nadal z wbudowaną krzywą 10 pasm.
+Windows też go używa, za tym samym etapem FIR (`DSP::EqPipeline`), z
+wbudowaną krzywą 10 pasm albo presetem w wersji 1/2 z pliku presetu.
 
 Szczegóły: [`ARCHITECTURE.md`](ARCHITECTURE.md) §4,
 [`ipc_protocol.md`](ipc_protocol.md).
@@ -434,6 +438,7 @@ nie wymodelowane.
 | Equalizer APO stosujący konfiguracje z CurveGen (VM i host) | **0,000 dB** dla graficznej, parametrycznej, osobnej dla kanałów i kontroli negatywnej z wyciekiem | 4, 5 |
 | L2.4 przy pełnej skali | 0,135 dB; szczyt ustala ogranicznik wyjściowy Windows | 4, 5 |
 | Repozytoryjne APO w `audiodg.exe` (VM i host) | wkompilowana krzywa zastosowana raz, w granicach **0,014 dB** | 4, 6 |
+| Plik presetu repozytoryjnego APO, wczytany podczas odtwarzania (VM) | parametryczny osobno dla głośników w granicach **0,006 dB**, FIR 4096 współczynników w granicach **0,014 dB**; FIR dla złej częstotliwości odrzucony | 11 |
 | Testy jednostkowe | pytest 291, GUI.Tests 47, ctest 8 (Linux) / 7 (Windows); projekty testów COM i rejestru przechodzą | najnowszy |
 
 Defekty znalezione w tych przebiegach i naprawione (numerowane F1–F22 w
@@ -461,8 +466,11 @@ Defekty znalezione w tych przebiegach i naprawione (numerowane F1–F22 w
   wzmocnienia kanałów) docierają do niego przez `set_filters`, ale jego etap
   FIR (warstwa krzywej projektu EQ) to jeden filtr dla wszystkich kanałów,
   a sam projekt EQ nie ma jeszcze warstwy osobnej dla kanałów. APO dla
-  Windows używa tego samego silnika, lecz stosuje tylko wbudowaną krzywą
-  10 pasm; nic nie wczytuje do niego listy filtrów.
+  Windows bierze ten sam preset z pliku (filtry, wzmocnienia kanałów,
+  preamp, FIR), ale nic jeszcze nie zapisuje tego pliku za użytkownika:
+  nie ma przycisku w GUI, a IPC nie jest potrzebne, bo APO sprawdza plik
+  samo. FIR musi tam być zaprojektowany dla częstotliwości miksu punktu
+  końcowego, inaczej zostaje odrzucony.
 - **Brak korekcji fazy, a precyzyjna część to IIR.** Każda warstwa jest
   minimalnofazowa; szczegółowy auto-EQ to biquady, a FIR (4096
   współczynników, ok. 12 Hz rozdzielczości przy 48 kHz) trzyma tylko
@@ -472,7 +480,8 @@ Defekty znalezione w tych przebiegach i naprawione (numerowane F1–F22 w
   budżetem opóźnienia) są w `ARCHITECTURE.md` §6.4.
 - **Windows:** backend WASAPI demona i oba końce IPC przez nazwany potok to
   zaślepki, więc karta Equalizer w GUI niczym na Windows nie steruje.
-  Repozytoryjne APO ma wkompilowaną krzywą i nie ma IPC.
+  Repozytoryjne APO nie ma IPC; krzywą czyta z pliku presetu
+  (`ARCHITECTURE.md` §3).
 - **macOS:** brak backendu audio.
 - **Odniesienie do 1 kHz:** defekt dokładnie przy 1 kHz jest z konstrukcji
   niewidoczny dla korekcji.

@@ -974,6 +974,63 @@ względem zapisanej razem z nim konfiguracji Equalizer APO.
 
 ---
 
+## Przebieg 11 — 2026-11-29, plik presetu repozytoryjnego APO: testy kompilacji, L4.5 w `eq-win`, L5 w `eq-linux`
+
+**Co się zmieniło:** repozytoryjne APO uruchamia `DSP::EqPipeline` (FIR,
+potem `FilterBank`) i czyta preset w wersji 1/2 z
+`%ProgramData%\SystemEqualizer\apo_preset.json`: w `LockForProcess()` i
+ponownie przy każdej zmianie pliku, póki strumień jest zablokowany, przez
+wątek obserwatora, który używa tylko setterów bezpiecznych dla publikacji.
+Zły plik albo FIR zaprojektowany dla innej częstotliwości niż strumienia
+jest odrzucany w całości. Parserem jest `DSP/PresetFile.{h,cpp}`, bez
+nagłówków Windows (`ARCHITECTURE.md` §3; `LIVE_TEST_PLAN.md` L4.5).
+**Commity:** od `ff94ef5` do `6f64e11`. **Przebiegi VM:**
+`D:\VMs\results\windows-20261129-015950` i
+`D:\VMs\results\linux-20261129-024002`.
+**Wynik:** wszystko zielone. Korekcja parametryczna osobna dla głośników i
+FIR warstwy krzywej o 4096 współczynnikach, każde wkopiowane podczas
+odtwarzania, wyszły z `audiodg` w granicy 0,006 dB i 0,014 dB od
+konfiguracji Equalizer APO napisanej dla tej samej korekcji.
+
+Pierwszy przebieg `eq-win` (`windows-20261129-011842`) nie zaliczył
+przypadku FIR: punkt końcowy maszyny miksuje przy 44,1 kHz, a testowy FIR
+był zaprojektowany dla 48 kHz. Zagrała krzywa domyślna, co do 0,000 dB. APO
+odrzuciło plik, jak powinno, a silnik zablokował je ponownie dla
+następnego strumienia, co zaczyna od krzywej domyślnej. Krok projektuje
+teraz FIR dla częstotliwości miksu punktu końcowego i celowo sprawdza
+odrzucenie (`wrongrate`).
+
+| Zestaw | Gdzie | Wynik |
+|---|---|---|
+| `ctest` | `eq-linux` (GCC) | ✅ 10/10, łącznie z `preset_file_tests`, bez ostrzeżeń |
+| CurveGen `pytest` | `eq-linux` | ✅ 436 zaliczonych |
+| CurveGen `pytest` | host | ✅ 430 zaliczonych, 6 pominiętych (przypadki z gniazdem uniksowym) |
+| `ctest` | host (MSVC) | ✅ 9/9 |
+| `EqualizerComExportsTests` | host (MSVC) | ✅ 222 sprawdzenia, 0 błędów (10 powtórzeń czystych) |
+| `gui_build` | `eq-linux` | ✅ |
+| L5 w żywym grafie | `eq-linux` | ✅ 18/18 scenariuszy, 0 xrunów |
+| zestaw `inrepo` | `eq-win` | ✅ każdy krok PASS, `csfx` i `sfx_mfx` INFO jak wcześniej |
+
+| Przypadek L4.5 (sfx, 44,1 kHz) | | Maks. \|błąd\| względem konfiguracji Equalizer APO |
+|---|---|---|
+| default: brak pliku | ✅ | 0,000 dB (`inrepo_default.txt`) |
+| perch: parametryczny osobno dla głośników + wzmocnienia kanałów (`eqapo --preset`), wkopiowany podczas odtwarzania | ✅ | L 0,006 dB, R 0,001 dB (`perch.txt`) |
+| fir: warstwa krzywej, 4096 współczynników przy 44,1 kHz (`layers --preset`), tak samo | ✅ | 0,014 dB na obu kanałach (`curve.txt`, linia `GraphicEQ`) |
+| wrongrate: ta sama krzywa dla 48 kHz, potem restart audio | ✅ | odrzucony; krzywa domyślna, 0,000 dB |
+| removed: plik usunięty | ✅ | krzywa domyślna, 0,000 dB |
+
+### Nie uruchomiono
+
+- L4.5 na hoście z DC04U: wymaga najpierw rejestracji repozytoryjnego APO
+  (L4), co wymaga twojej zgody, a urządzenie jest odłączone.
+- Nic jeszcze nie zapisuje pliku presetu za użytkownika: nie ma przycisku
+  w GUI. Jedyna droga to skopiowanie tam pliku z `--preset`.
+- Interpolacja `GraphicEQ:` samego Equalizer APO jest nadal modelowana
+  (`fir.curve_db`), nie zmierzona w Equalizer APO: przypadek `fir`
+  porównuje nasze APO z tym modelem.
+
+---
+
 ## Załącznik — narzędzia przechwytywania
 
 Napisane na potrzeby tego przebiegu i **teraz część repozytorium**, w

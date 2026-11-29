@@ -150,6 +150,15 @@ eq-curvegen send --preset engine.json        # set_preamp + set_filters
 Preset JSON z `measure` to nadal 10-pasmowy preset graficzny. Zob.
 [`ARCHITECTURE.md` §6](ARCHITECTURE.md#6-curvegen-curvegen).
 
+Repozytoryjne APO dla Windows bierze ten sam preset z pliku zamiast z
+gniazda: skopiuj go do `%ProgramData%\SystemEqualizer\apo_preset.json`, a
+APO podchwyci go w około sekundę, podczas odtwarzania; usuń plik, żeby
+wrócić do wbudowanej krzywej. FIR warstwy krzywej musi być zaprojektowany
+dla częstotliwości miksu punktu końcowego (`eq-curvegen import
+--sample-rate` albo `sample_rate` projektu), inaczej APO odrzuci plik. Kto
+może pisać do tego folderu, ustawia EQ, które słyszą wszyscy użytkownicy;
+zob. [`ARCHITECTURE.md` §3](ARCHITECTURE.md#3-apo-dla-windows-equalizer).
+
 ### Warstwowy EQ: auto-EQ + korektor graficzny ISO + Twoje filtry
 
 Do strojenia na ucho na wierzchu korekcji CurveGen prowadzi **projekt EQ**

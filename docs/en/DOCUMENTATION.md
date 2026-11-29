@@ -139,7 +139,9 @@ Details: [`ARCHITECTURE.md`](ARCHITECTURE.md) §2.
 engine (`audiodg.exe`) loads into the playback chain of an output device.
 
 - `LockForProcess()` reads the format and configures the EQ with a built-in
-  curve. `APOProcess()` applies a preamp, the EQ and a ±1 clamp to every
+  curve, or with the preset in `%ProgramData%\SystemEqualizer\apo_preset.json`
+  when there is a valid one; a watcher reloads that file while audio runs
+  (`ARCHITECTURE.md` §3). `APOProcess()` applies a preamp, the EQ and a ±1 clamp to every
   buffer. The per-block maths lives in `ApoDsp::ProcessBlock()` so it can be
   tested on any platform.
 - The audio engine creates every APO **aggregated** (it passes its own
@@ -200,7 +202,8 @@ answers with an error.
 ```
 
 The engine behind both is `DSP::FilterBank` (`ARCHITECTURE.md` §2.4); the
-Windows APO runs it too, still with its built-in 10-band curve.
+Windows APO runs it too, behind the same FIR stage (`DSP::EqPipeline`),
+with its built-in 10-band curve or the version-1/2 preset in its preset file.
 
 Details: [`ARCHITECTURE.md`](ARCHITECTURE.md) §4,
 [`ipc_protocol.md`](ipc_protocol.md).
@@ -424,6 +427,7 @@ not modelled.
 | Equalizer APO applying CurveGen configs (VM and host) | **0.000 dB** for graphic, parametric, per-channel and the leak negative control | 4, 5 |
 | L2.4 at full scale | 0.135 dB; the Windows output limiter sets the peak | 4, 5 |
 | In-repo APO in `audiodg.exe` (VM and host) | the compiled-in curve applied once, within **0.014 dB** | 4, 6 |
+| In-repo APO's preset file, loaded while audio plays (VM) | per-speaker parametric within **0.006 dB**, a 4096-tap FIR within **0.014 dB**; a FIR at the wrong rate refused | 11 |
 | Unit tests | pytest 291, GUI.Tests 47, ctest 8 (Linux) / 7 (Windows); the COM and registry test projects pass | latest |
 
 Defects found by these runs and fixed (numbered F1–F22 in
@@ -448,8 +452,10 @@ Defects found by these runs and fixed (numbered F1–F22 in
   (filters limited to channels, per-channel gains) reach it with
   `set_filters`, but its FIR stage (an EQ project's curve layer) is one
   filter for every channel, and an EQ project itself has no per-channel
-  layer yet. The Windows APO runs the same engine yet only ever applies its
-  built-in 10-band curve; nothing loads a filter list into it.
+  layer yet. The Windows APO takes the same preset from a file (filters,
+  channel gains, preamp, FIR), but nothing writes that file for the user
+  yet: no GUI button, and it needs no IPC because the APO polls it. A FIR
+  there must be designed at the endpoint's mix rate or it is refused.
 - **No phase correction, and the precise part is IIR.** Every layer is
   minimum-phase; the detailed auto-EQ is biquads and the FIR (4096 taps,
   about 12 Hz resolution at 48 kHz) holds only the curve layer. The intended
@@ -458,7 +464,8 @@ Defects found by these runs and fixed (numbered F1–F22 in
   correction with a latency budget) are in `ARCHITECTURE.md` §6.4.
 - **Windows:** the daemon's WASAPI backend and both ends of the named-pipe IPC
   are stubs, so the GUI's Equalizer tab controls nothing on Windows. The
-  in-repo APO has a compiled-in curve and no IPC.
+  in-repo APO has no IPC; it reads its curve from a preset file
+  (`ARCHITECTURE.md` §3).
 - **macOS:** no audio backend.
 - **The 1 kHz reference:** a defect exactly at 1 kHz is invisible to the
   correction, by construction.

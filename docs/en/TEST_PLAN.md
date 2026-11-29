@@ -575,8 +575,11 @@ Bass and treble should lift noticeably versus bypass. That is a weak test;
 endpoint's loopback and holds it to ±0.25 dB.
 
 **If audio goes silent**, unlock the endpoint and restore per §4 immediately.
-There is no IPC to the APO on Windows, so the curve is compiled-in — it is not
-adjustable at runtime.
+There is no IPC to the APO on Windows. Without a preset file the curve is
+the compiled-in one; to change it at runtime, put a version-1/2 preset in
+`%ProgramData%\SystemEqualizer\apo_preset.json` (`ARCHITECTURE.md` §3), which
+the APO picks up within about a second. Delete the file to get the
+compiled-in curve back.
 
 ### 4.3 Known limitations
 

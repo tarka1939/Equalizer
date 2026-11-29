@@ -143,6 +143,15 @@ eq-curvegen send --preset engine.json        # set_preamp + set_filters
 `measure`'s JSON preset is still the 10-band graphic one. See
 [`ARCHITECTURE.md` §6](ARCHITECTURE.md#6-curvegen-curvegen).
 
+The in-repo Windows APO takes the same preset from a file instead of a
+socket: copy it to `%ProgramData%\SystemEqualizer\apo_preset.json` and the
+APO picks it up within about a second, while audio plays; delete the file
+for the built-in curve. A curve layer's FIR must be designed at the
+endpoint's mix rate (`eq-curvegen import --sample-rate`, or the project's
+`sample_rate`), or the APO refuses the file. Anyone who can write that
+folder sets the EQ every user hears; see
+[`ARCHITECTURE.md` §3](ARCHITECTURE.md#3-windows-apo-equalizer).
+
 ### Layered EQ: auto-EQ + ISO graphic EQ + your own filters
 
 For tuning by ear on top of the correction, CurveGen keeps an **EQ project**

@@ -408,6 +408,28 @@ first end-to-end proof that `Equalizer.dll` runs in `audiodg.exe`.
 Rollback **[you]**: `LOCAL_TEST_GUIDE.md` §4–§5, then L0 + L2.1 to confirm the
 endpoint is back to a flat, unprocessed path.
 
+### L4.5 — The in-repo APO's preset file, live [agent, VM]
+
+The APO reads a version-1/2 preset from
+`%ProgramData%\SystemEqualizer\apo_preset.json` and reloads it while audio
+runs (`ARCHITECTURE.md` §3). The `eq-win` VM's `inrepo_preset` step (last in
+the `inrepo` suite) checks that with the in-repo APO in the sfx slot, each
+case judged by `loopback.py` against the Equalizer APO config CurveGen wrote
+for the same correction:
+
+| Case | File | Expect |
+|---|---|---|
+| default | none | `inrepo_default.txt` |
+| perch | per-speaker parametric + channel gains (`eqapo --preset`), copied in while audio runs | `perch.txt` |
+| fir | an EQ project's curve layer, a 4096-tap FIR at the endpoint's mix rate (`layers --preset`), likewise | `curve.txt` |
+| wrongrate | the same FIR designed at another rate, then audio restarted (a fresh lock) | `inrepo_default.txt`: refused |
+| removed | deleted | `inrepo_default.txt` |
+
+**Pass:** every case within loopback's 0.25 dB. The step refuses to start if
+the file already exists, and removes it, its folder (if it made it) and the
+FxProperties change in a `finally`. On the DC04U host this is a manual run
+of the same files and needs the L4 registration first — not done.
+
 ### L5 — Linux daemon in a VM [agent]
 
 `daemon/pipewire_backend.cpp` had never been compiled anywhere. It now runs in
