@@ -233,7 +233,7 @@ void Counts_AreBounded() {
 
     std::string taps = R"({"version":2,"name":"n","preamp_db":0,"filters":[],"fir":{"sample_rate":48000,"taps":[)";
     for (uint32_t i = 0; i < EnginePreset::kMaxFirTaps; ++i) taps += i ? ",0" : "1";
-    CHECK(Parses(taps + "]}}", p, err));                       // exactly 4096: fine
+    CHECK(Parses(taps + "]}}", p, err));                       // exactly the limit: fine
     CHECK(p.firTaps.size() == EnginePreset::kMaxFirTaps);
     CHECK(!Parses(taps + ",0]}}", p, err));                    // 4097: refused
     CHECK(!Parses(R"({"version":2,"name":"n","preamp_db":0,"filters":[],"fir":{"sample_rate":48000,"taps":[]}})", p, err));

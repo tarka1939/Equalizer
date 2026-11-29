@@ -796,7 +796,7 @@ public class EqLayersTests : IDisposable
         Assert.Contains(daemon.Filters!, f => f.Type == "PK" && f.Fc == 100 && f.GainDb == 4.0);
         Assert.Equal(new[] { 0.5412, 1.3066 }, daemon.Filters!.Where(f => f.Type == "HP").Select(f => f.Q));
         Assert.Equal(vm.Eq.AutoFilters.Count, daemon.Filters!.Count(f => !f.Enabled));   // switched-off auto filters ride along, off
-        Assert.Equal(EnginePreset.MaxFirTaps, daemon.Fir!.Count);                        // the curve, as a FIR at 48 kHz
+        Assert.Equal(16384, daemon.Fir!.Count);   // curvegen.fir.DEFAULT_FIR_TAPS                        // the curve, as a FIR at 48 kHz
 
         await vm.Eq.SwitchBandsAsync(10);
         Assert.Equal(10, vm.Eq.Bands.Count);

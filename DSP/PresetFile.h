@@ -19,11 +19,11 @@ namespace DSP
     // filters; version 2 as its filter list, channel gains and FIR.
     struct EnginePreset
     {
-        // The largest FIR the file may carry. The same 4096 as
+        // The largest FIR the file may carry. The same 65536 as
         // EqState::kMaxFirTaps, curvegen.fir.MAX_FIR_TAPS, the schema's
         // fir.taps maxItems and EnginePreset.MaxFirTaps (GUI) -- see
         // CLAUDE.md, which lists every place this limit lives.
-        static constexpr uint32_t kMaxFirTaps = 4096;
+        static constexpr uint32_t kMaxFirTaps = 65536;
 
         int version = 0;
         std::string name;

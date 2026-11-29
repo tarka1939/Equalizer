@@ -49,7 +49,9 @@ public:
     /// never sends a newline would otherwise grow the per-connection buffer
     /// without bound. Sized to comfortably hold the largest legitimate
     /// command -- a set_fir with kMaxFirTaps float literals -- plus slack.
-    static constexpr size_t kMaxLineBytes = 1u << 20;  // 1 MiB
+    /// 65536 taps as CurveGen writes them (9 significant digits) are about
+    /// 1.1 MB; 4 MiB leaves room for any other formatting of the same list.
+    static constexpr size_t kMaxLineBytes = 4u << 20;  // 4 MiB
 
     /// Accepted range for set_preamp, in dB. Bounded because the audio path
     /// turns this into pow(10, db/20): a large enough value overflows to

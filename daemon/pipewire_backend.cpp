@@ -176,7 +176,7 @@ static std::array<float, kBandCount> CentreFrequencies() {
 
 void PipeWireBackend::ControlLoop() {
     // Everything in this loop is non-RT: it may allocate, lock, and run FFTs.
-    std::array<float, EqState::kMaxFirTaps> irBuf{};
+    std::vector<float> irBuf(EqState::kMaxFirTaps, 0.0f);   // heap: 256 KB at the limit
     std::array<Filter, kMaxFilters> filterBuf{};
 
     while (m_controlRunning.load()) {

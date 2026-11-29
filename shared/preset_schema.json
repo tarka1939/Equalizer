@@ -143,9 +143,9 @@
             "taps": {
               "type": "array",
               "minItems": 1,
-              "maxItems": 4096,
+              "maxItems": 65536,
               "items": { "type": "number" },
-              "description": "FIR coefficients; at most 4096 (EqState::kMaxFirTaps)."
+              "description": "FIR coefficients; at most 65536 (EqState::kMaxFirTaps)."
             }
           },
           "additionalProperties": false

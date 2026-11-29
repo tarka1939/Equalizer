@@ -77,11 +77,27 @@ def test_thinning_keeps_the_shape():
 
 @pytest.mark.parametrize("sr, tol", [(44100, 0.25), (48000, 0.25), (96000, 0.5)])
 def test_fir_delivers_the_curve(sr, tol):
-    """4096 taps follow the curve's sharp corners within tol; resolution halves at 96 kHz."""
+    """The default taps follow the curve's sharp corners within tol; resolution halves at 96 kHz."""
     h = fir.minimum_phase_fir(POINTS, sr)
-    assert len(h) == fir.MAX_FIR_TAPS and np.all(np.isfinite(h))
+    assert len(h) == fir.DEFAULT_FIR_TAPS and np.all(np.isfinite(h))
     err = fir.fir_response_db(h, grid(sr), sr) - fir.curve_db(POINTS, grid(sr))
     assert np.max(np.abs(err)) < tol
+
+
+def test_the_default_length_resolves_a_narrow_bass_dip_4096_taps_could_not():
+    """A -10 dB dip 6 Hz wide at 40 Hz (a room mode's width): 4096 taps
+    (11.7 Hz resolution at 48 kHz, the old limit) reach only about -5 dB of
+    it; the default 16384 and the 65536 limit follow it."""
+    points = [[20.0, 0.0], [37.0, 0.0], [40.0, -10.0], [43.0, 0.0], [20000.0, 0.0]]
+    g = np.geomspace(20.0, 100.0, 600)
+
+    def worst(taps):
+        h = fir.minimum_phase_fir(points, SR, taps=taps)
+        return np.max(np.abs(fir.fir_response_db(h, g, SR) - fir.curve_db(points, g)))
+
+    assert worst(4096) > 3.0
+    assert worst(fir.DEFAULT_FIR_TAPS) < 1.0
+    assert worst(fir.MAX_FIR_TAPS) < 0.3
 
 
 def test_fir_is_minimum_phase_so_it_adds_little_delay():
@@ -182,7 +198,7 @@ def test_layers_command_sets_the_curve_and_writes_the_fir_preset(tmp_path):
     assert layers.load_project(str(proj))["curve"]["points"] == POINTS
     data = json.loads(out.read_text())
     jsonschema.validate(data, SCHEMA)
-    assert data["fir"]["sample_rate"] == SR and len(data["fir"]["taps"]) == fir.MAX_FIR_TAPS
+    assert data["fir"]["sample_rate"] == SR and len(data["fir"]["taps"]) == fir.DEFAULT_FIR_TAPS
     taps, sr = export.preset_to_fir(export.read_preset(str(out)))
     f = grid()
     assert np.max(np.abs(fir.fir_response_db(taps, f, sr) - fir.curve_db(POINTS, f))) < 0.25
@@ -199,7 +215,7 @@ def test_bad_fir_in_a_preset_is_refused(tmp_path):
     good = json.loads(path.read_text())
     jsonschema.validate(good, SCHEMA)
     for fir_obj, match in [({"sample_rate": SR, "taps": []}, "taps"),
-                           ({"sample_rate": SR, "taps": [0.0] * 4097}, "taps"),
+                           ({"sample_rate": SR, "taps": [0.0] * (fir.MAX_FIR_TAPS + 1)}, "taps"),
                            ({"sample_rate": 0, "taps": [1.0]}, "sample_rate"),
                            ({"taps": [1.0]}, "sample_rate")]:
         bad = dict(good, fir=fir_obj)
@@ -270,6 +286,6 @@ def test_send_installs_or_clears_the_fir_and_checks_the_rate(tmp_path, with_curv
         assert rc == 0 and cmds == ["set_preamp", "set_filters", "clear_fir"]
     elif rate == SR:
         assert rc == 0 and cmds == ["get_state", "set_preamp", "set_filters", "set_fir"]
-        assert len(daemon.lines[-1]["taps"]) == fir.MAX_FIR_TAPS
+        assert len(daemon.lines[-1]["taps"]) == fir.DEFAULT_FIR_TAPS
     else:
         assert rc == 1 and cmds == ["get_state"]      # wrong rate: nothing changed

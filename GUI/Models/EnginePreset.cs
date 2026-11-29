@@ -21,7 +21,7 @@ public sealed record FirStage(int SampleRate, IReadOnlyList<double> Taps);
 public sealed record EnginePreset(string Name, double PreampDb, IReadOnlyList<EqFilter> Filters, FirStage? Fir = null)
 {
     /// <summary>The daemon's FIR limit (EqState::kMaxFirTaps; curvegen.fir.MAX_FIR_TAPS).</summary>
-    public const int MaxFirTaps = 4096;
+    public const int MaxFirTaps = 65536;
 
     /// <summary>Per-channel gains a preset may carry (DSP::FilterBank::kMaxChannelGains).</summary>
     public const int MaxChannelGains = 8;

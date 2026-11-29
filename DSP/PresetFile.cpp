@@ -422,7 +422,7 @@ namespace DSP
             if (!taps || taps->kind != Value::Kind::Array || taps->items.empty() ||
                 taps->items.size() > EnginePreset::kMaxFirTaps)
             {
-                error = "fir.taps: must be a list of 1 to 4096 numbers";
+                error = "fir.taps: must be a list of 1 to 65536 numbers";
                 return false;
             }
             p.firSampleRate = static_cast<uint32_t>(rate);

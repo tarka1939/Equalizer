@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <mutex>
 #include <string>
+#include <vector>
 
 namespace eq {
 
@@ -116,7 +117,7 @@ struct EqState {
     std::atomic<float>            sample_rate{48000.f};
     std::atomic<uint32_t>         channels{2};
 
-    EqState() {
+    EqState() : pending_ir(kMaxFirTaps, 0.0f) {
         pending_gains.fill(0.f);
         current_gains.fill(0.f);
     }
@@ -202,13 +203,18 @@ struct EqState {
 
     // ── FIR impulse response (room-correction / linear-phase filter) ──────
     // Handed to the control thread the same way pending_gains is above. A
-    // fixed-capacity array rather than a std::vector so the buffer's address
-    // and size never change once EqState exists. kMaxFirTaps is a deliberate
-    // cap -- ipc_server.cpp's set_fir handler rejects anything longer before
-    // it ever reaches here.
-    static constexpr uint32_t kMaxFirTaps = 4096;
+    // buffer of kMaxFirTaps allocated once, in the constructor, so its
+    // address and size never change once EqState exists. A vector, not a
+    // std::array: at 65536 taps an array is 256 KB, and EqState (main.cpp,
+    // the tests) and the consumers' buffers live on stacks -- Windows gives
+    // a thread 1 MB. kMaxFirTaps is a deliberate cap -- ipc_server.cpp's
+    // set_fir handler rejects anything longer before it ever reaches here.
+    // The same number is in four other places (CLAUDE.md lists them); it
+    // is the length PartitionedConvolver is Prepare()'d for, which costs
+    // RT time only for the partitions a filter actually fills.
+    static constexpr uint32_t kMaxFirTaps = 65536;
 
-    std::array<float, kMaxFirTaps> pending_ir{};                // guarded by `mutex`
+    std::vector<float>             pending_ir;                  // kMaxFirTaps; guarded by `mutex`
     uint32_t                       pending_ir_length{0};        // guarded by `mutex`
     std::atomic<bool>              pending_ir_dirty{false};
 
@@ -242,14 +248,18 @@ struct EqState {
     /// Consume a pending impulse response if dirty. Returns true if
     /// something was published since the last consume; `outLength == 0`
     /// means "clear FIR" and the caller should deactivate it rather than
-    /// reading `out`'s contents. Called from the control thread (non-RT).
-    bool ConsumePendingIr(std::array<float, kMaxFirTaps>& out, uint32_t& outLength) {
+    /// reading `out`'s contents. Only the first `outLength` entries of `out`
+    /// are written; it is grown to kMaxFirTaps if smaller (a one-time
+    /// allocation, on this non-RT thread). Called from the control thread.
+    bool ConsumePendingIr(std::vector<float>& out, uint32_t& outLength) {
         if (!pending_ir_dirty.load(std::memory_order_acquire))
             return false;
+        if (out.size() < kMaxFirTaps)
+            out.resize(kMaxFirTaps, 0.0f);
         {
             std::lock_guard<std::mutex> lock(mutex);
             pending_ir_dirty.store(false, std::memory_order_release);
-            out = pending_ir;
+            std::copy(pending_ir.begin(), pending_ir.begin() + pending_ir_length, out.begin());
             outLength = pending_ir_length;
         }
         return true;

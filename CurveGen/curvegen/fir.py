@@ -15,16 +15,22 @@ The FIR
 ``minimum_phase_fir`` designs taps whose magnitude follows the curve, for
 the daemon's ``set_fir`` (DSP::EqPipeline's FIR stage, which runs before the
 IIR filters). Minimum phase, not linear phase: the delay is as short as
-the curve allows instead of half the filter length (4096 taps at 48 kHz
-would be 43 ms of latency), and room correction does not need the phase of
+the curve allows instead of half the filter length (16384 taps at 48 kHz
+would be 171 ms of latency), and room correction does not need the phase of
 the bass to be untouched. Method: real cepstrum of the log magnitude on an
 oversampled FFT grid, folded to its causal part (the homomorphic method),
 then truncated to ``taps`` with a short raised-cosine fade at the end.
 
 What a finite FIR cannot do: follow detail narrower than about
-``sample_rate / taps`` Hz (11.7 Hz at 48 kHz and 4096 taps), which matters
-only in the low bass. ``fir_response_db`` gives the delivered response so
-that can be checked rather than assumed.
+``sample_rate / taps`` Hz (2.9 Hz at 48 kHz and the default 16384 taps),
+which matters only in the low bass. ``fir_response_db`` gives the delivered
+response so that can be checked rather than assumed.
+
+Length: the engine takes up to MAX_FIR_TAPS (65536) since its FIR stage is
+a partitioned convolver (DSP/PartitionedConvolver.h), whose cost grows with
+the taps actually sent and whose latency does not grow at all. The design
+default is DEFAULT_FIR_TAPS: 16384 resolves room modes (a Q of 5 at 30 Hz is
+6 Hz wide) and keeps a preset near 270 KB of JSON.
 
 The taps are designed for one sample rate, so a preset carries that rate
 and ``eq-curvegen send`` refuses a daemon running at another. Taps do not
@@ -40,8 +46,11 @@ from typing import List, Sequence
 
 import numpy as np
 
-#: Longest FIR the daemon takes: EqState::kMaxFirTaps (daemon/eq_state.h).
-MAX_FIR_TAPS = 4096
+#: Longest FIR the engine takes: EqState::kMaxFirTaps (daemon/eq_state.h),
+#: and the same number in four other places (CLAUDE.md lists them).
+MAX_FIR_TAPS = 65536
+#: Length ``minimum_phase_fir`` designs when not told otherwise.
+DEFAULT_FIR_TAPS = 16384
 #: Largest |gain| a curve point may have, in dB.
 CURVE_LIMIT_DB = 30.0
 #: Most points a curve may have (an imported measurement-style file is thinned to this).
@@ -96,7 +105,7 @@ def curve_db(points: Sequence[Sequence[float]], freqs: Sequence[float]) -> np.nd
 
 
 def minimum_phase_fir(points: Sequence[Sequence[float]], sample_rate: float,
-                      taps: int = MAX_FIR_TAPS, oversample: int = 16) -> np.ndarray:
+                      taps: int = DEFAULT_FIR_TAPS, oversample: int = 16) -> np.ndarray:
     """Minimum-phase FIR taps whose magnitude follows the curve at `sample_rate`."""
     if not 16 <= taps <= MAX_FIR_TAPS:
         raise ValueError(f"taps must be between 16 and {MAX_FIR_TAPS}, got {taps}")
@@ -119,5 +128,11 @@ def fir_response_db(taps: Sequence[float], freqs: Sequence[float], sample_rate: 
     taps = np.asarray(taps, dtype=float)
     freqs = np.asarray(freqs, dtype=float)
     k = np.arange(len(taps))
-    h = np.exp(-2j * np.pi * np.outer(freqs / sample_rate, k)) @ taps
+    # The DFT at arbitrary frequencies, a block of them at a time: one
+    # freqs x taps matrix at 65536 taps and 2000 points would be 2 GB.
+    step = max(1, (1 << 22) // max(1, len(taps)))
+    h = np.empty(len(freqs), dtype=complex)
+    for i in range(0, len(freqs), step):
+        f = freqs[i:i + step] / sample_rate
+        h[i:i + step] = np.exp(-2j * np.pi * np.outer(f, k)) @ taps
     return 20 * np.log10(np.maximum(np.abs(h), 1e-12))

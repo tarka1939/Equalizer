@@ -234,7 +234,7 @@ void EqState_ConsumePendingIrReturnsTrueOnceThenFalse() {
     std::array<float, 2> taps{ 0.9f, -0.3f };
     state.SetImpulseResponse(taps.data(), static_cast<uint32_t>(taps.size()));
 
-    std::array<float, eq::EqState::kMaxFirTaps> out{};
+    std::vector<float> out(eq::EqState::kMaxFirTaps, 0.0f);
     uint32_t outLength = 0;
     bool first = state.ConsumePendingIr(out, outLength);
     CHECK(first == true);
@@ -243,8 +243,7 @@ void EqState_ConsumePendingIrReturnsTrueOnceThenFalse() {
     CHECK(out[1] == -0.3f);
     CHECK(state.pending_ir_dirty.load() == false);
 
-    std::array<float, eq::EqState::kMaxFirTaps> out2{};
-    out2.fill(-99.0f);
+    std::vector<float> out2(eq::EqState::kMaxFirTaps, -99.0f);
     uint32_t outLength2 = 12345;
     bool second = state.ConsumePendingIr(out2, outLength2);
     CHECK(second == false);
@@ -258,7 +257,7 @@ void EqState_ClearImpulseResponsePublishesZeroLength() {
     std::array<float, 3> taps{ 1.0f, 2.0f, 3.0f };
     state.SetImpulseResponse(taps.data(), static_cast<uint32_t>(taps.size()));
 
-    std::array<float, eq::EqState::kMaxFirTaps> drained{};
+    std::vector<float> drained;   // ConsumePendingIr grows it
     uint32_t drainedLength = 0;
     CHECK(state.ConsumePendingIr(drained, drainedLength) == true);
     CHECK(drainedLength == 3u);
@@ -267,7 +266,7 @@ void EqState_ClearImpulseResponsePublishesZeroLength() {
     CHECK(state.pending_ir_dirty.load() == true);
     CHECK(state.pending_ir_length == 0u);
 
-    std::array<float, eq::EqState::kMaxFirTaps> out{};
+    std::vector<float> out;
     uint32_t outLength = 999;
     CHECK(state.ConsumePendingIr(out, outLength) == true);
     CHECK(outLength == 0u);  // 0 == "clear FIR", per ConsumePendingIr's contract
@@ -283,6 +282,7 @@ void EqState_SetImpulseResponseTruncatesOversizedInput() {
     // is expected to reject this before it gets here, but EqState itself
     // must not overrun pending_ir's fixed capacity either way.
     CHECK(state.pending_ir_length == eq::EqState::kMaxFirTaps);
+    CHECK(state.pending_ir.size() == eq::EqState::kMaxFirTaps);
 }
 
 }  // namespace
