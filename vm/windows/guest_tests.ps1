@@ -17,7 +17,7 @@
     baseline          [L2.1]  loopback of the bare endpoint is flat
     eqapo_attach      [L2.2 precondition]  Device Selector, through UIA
     eqapo_check       Equalizer APO's registration landed on the endpoint
-    eqapo -Variant synthetic|param|perch|leak|fullscale   [L2.2-L2.4]
+    eqapo -Variant synthetic|param|perch|leak|fullscale|graphiceq|graphiceq_steep|autoeq_fir   [L2.2-L2.5]
     inrepo_register   [L4 section 1]  regsvr32, COM + APO catalog entries
     inrepo -Variant sfx|sfx_mfx|csfx   [L4]  see set_fx.ps1; append _dpadg0 or
                       _dpadg1 to force DisableProtectedAudioDG for that run
@@ -144,7 +144,7 @@ switch ($Step) {
         # APO. The FIR is designed in inrepo_preset itself, at the endpoint's
         # mix rate, which this step does not know.
         'GraphicEQ: 20 0; 80 0; 300 4; 1000 -3; 4000 2; 12000 0; 20000 0' | Set-Content curve_in.txt
-        # L2.4: the same curve layer through Equalizer APO itself, as the
+        # L2.5: the same curve layer through Equalizer APO itself, as the
         # GraphicEQ line `layers` writes (rate-independent, so made here), and
         # a steep one where the interpolation between points decides the
         # answer: octave-apart swings of 12 dB in the bass, a 16 dB step
@@ -159,6 +159,16 @@ switch ($Step) {
             Native $curvegen @('import', '--input', $c[0], '--project', "$($c[1])_project.json")
             Native $curvegen @('layers', '--project', "$($c[1])_project.json", '--eqapo', "$($c[1]).txt")
         }
+        # L2.5, auto-EQ as FIR (ARCHITECTURE.md 6.4 step 2): a room with narrow
+        # modes fitted in fir mode (a few wide bells, the rest as a GraphicEQ
+        # line), plus a small curve layer, so the config has two GraphicEQ lines
+        # that Equalizer APO must sum as parse_eqapo does.
+        '20 0', '300 3', '1000 -2', '4000 1', '20000 0' | Set-Content autoeq_fir_curve.txt
+        Remove-Item autoeq_fir_project.json -ErrorAction SilentlyContinue
+        Native $curvegen @('autoeq', '--ir', 'room_modes.wav', '--project', 'autoeq_fir_project.json',
+            '--mode', 'fir', '--fir-max-hz', '500')
+        Native $curvegen @('layers', '--project', 'autoeq_fir_project.json', '--curve', 'autoeq_fir_curve.txt',
+            '--eqapo', 'autoeq_fir.txt')
         # L2.3 negative control: drop the trailing "Channel: all" and append a
         # filter; Equalizer APO should apply it to the last channel block only.
         $perch = Get-Content perch.txt
@@ -242,7 +252,8 @@ switch ($Step) {
     $cfgDir = (Get-ItemProperty 'HKLM:\SOFTWARE\EqualizerAPO').ConfigPath
     $file = @{ synthetic = 'synthetic_config.txt'; param = 'param.txt'; perch = 'perch.txt'
                leak = 'leak.txt'; fullscale = 'synthetic_config.txt'
-               graphiceq = 'graphiceq.txt'; graphiceq_steep = 'graphiceq_steep.txt' }[$Variant]
+               graphiceq = 'graphiceq.txt'; graphiceq_steep = 'graphiceq_steep.txt'
+               autoeq_fir = 'autoeq_fir.txt' }[$Variant]
     if (-not $file) { throw "unknown eqapo variant '$Variant'" }
     Copy-Item "$work\$file" "$cfgDir\live_test.txt" -Force
     Start-Sleep 3   # Equalizer APO reloads on change

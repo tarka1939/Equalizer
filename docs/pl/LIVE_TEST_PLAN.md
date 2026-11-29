@@ -119,6 +119,7 @@ jeszcze, że APO tam działa.
 | L2.2 | Equalizer APO dokładnie stosuje krzywą CurveGen | ty → agent | ✅ zaliczone w VM `eq-win`, 0,000 dB (`TEST_RESULTS.md`, przebieg 4); ✅ zaliczone na DC04U hosta, 0,000 dB (przebieg 5) |
 | L2.3 | Konfiguracje parametryczne i osobne dla kanałów, w działającym silniku | agent | ✅ zaliczone w `eq-win`, 0,000 dB każda — po naprawie F20 (wcześniej cisza); tak samo na hoście (przebieg 5) |
 | L2.4 | Automatyczny preamp zapobiega przesterowaniu w działającym silniku | agent + ty | ✅ zaliczone w `eq-win`, 0,135 dB przy pełnej skali — kryterium szczytu zastąpione (F22); host też 0,135 dB (przebieg 5) |
+| L2.5 | `GraphicEQ:` (warstwa krzywej, auto-EQ jako FIR) w działającym silniku | agent, w VM `eq-win` | ⏳ kroki w zestawie `eqapo`, jeszcze nieuruchomione |
 | L3 | Pętla akustyczna z obecnymi solverami | ty + agent | ⛔ po L2.2 (F1, F2, F4 naprawione) |
 | L4 | **Repozytoryjny `Equalizer.dll` przetwarza dźwięk na żywo** | agent, w VM `eq-win` | ✅ zaliczone w `eq-win` z przestarzałym kluczem `,5`, 0,014 dB — po naprawie F15–F17 (przebieg 4); sam klucz złożony — nie załadowane; ✅ **zaliczone na DC04U hosta, 0,014 dB** (przebieg 6) |
 | L5 | Demon linuksowy: pierwsza kompilacja, potem działający graf PipeWire | agent, w VM `eq-linux` | ✅ zaliczone — po naprawie F8–F10 (`TEST_RESULTS.md`, przebieg 3) |
@@ -307,6 +308,28 @@ loopback na −0,1 dBFS nawet po usunięciu preampu i przy +4,84 dB podbicia.
 Brak preampu widać zamiast tego jako ogranicznik zmieniający kształt
 odpowiedzi, więc testem jest próg odpowiedzi; szczyt jest zapisywany, a nie
 oceniany.
+
+#### L2.5 `GraphicEQ:` w działającym silniku [agent, `eq-win`]
+
+Warstwa krzywej i precyzyjna część `autoeq --mode fir` trafiają do
+Equalizer APO jako linie `GraphicEQ:`. `loopback.parse_eqapo` modeluje je
+przez `fir.curve_db` (dB liniowo w log-f, końce trzymane, kilka linii
+sumowanych), odczytane ze źródeł Equalizer APO, ale nigdy niezmierzone.
+Trzy kroki w zestawie `eqapo` VM `eq-win` (`vm/windows/run_tests.py`):
+
+- `graphiceq` — łagodna warstwa krzywej (`import`, potem `layers`).
+  **Zaliczone:** ≤ 0,25 dB, jak L2.2.
+- `graphiceq_steep` — wahania o 12 dB co oktawę w basie, skok o 16 dB w
+  obrębie kwinty, półka −10 dB: tam, gdzie o wyniku decyduje interpolacja.
+  Informacyjny, dopóki nie zobaczymy, że się trzyma.
+- `autoeq_fir` — `autoeq --mode fir --fir-max-hz 500` na `room_modes.wav`
+  (szeroki garb i spadek plus trzy mody, Q 6–10, 65536 próbek;
+  `make_rooms.py`), potem mała warstwa krzywej, więc konfiguracja ma
+  szerokie dzwony i dwie linie `GraphicEQ:`, jedną z 223 punktów. Na
+  początku informacyjny. Jeśli chybi, prawdopodobną przyczyną jest długość
+  FIR, który Equalizer APO sam buduje z linii `GraphicEQ:`, za krótka dla
+  modu szerokiego na kilka Hz; zanim zmienisz model, porównaj błąd w
+  funkcji częstotliwości.
 
 ### L3 — Pętla akustyczna na działającym systemie [ty + agent]
 

@@ -112,6 +112,7 @@ Equalizer APO does run there.
 | L2.2 | Equalizer APO applies a CurveGen curve exactly | you → agent | ✅ pass in the `eq-win` VM, 0.000 dB (`TEST_RESULTS.md` Run 4); ✅ pass on the host DC04U, 0.000 dB (Run 5) |
 | L2.3 | Parametric and per-channel configs, in the live engine | agent | ✅ pass in `eq-win`, 0.000 dB each — after fixing F20 (silence before); same on the host (Run 5) |
 | L2.4 | Auto-preamp prevents clipping in the live engine | agent + you | ✅ pass in `eq-win`, 0.135 dB at full scale — peak criterion replaced (F22); host 0.135 dB too (Run 5) |
+| L2.5 | `GraphicEQ:` (curve layer, auto-EQ as FIR) in the live engine | agent, in the `eq-win` VM | ⏳ steps in the `eqapo` suite, not yet run |
 | L3 | Acoustic loop with the current solvers | you + agent | ⛔ after L2.2 (F1, F2, F4 fixed) |
 | L4 | **In-repo `Equalizer.dll` processes live audio** | agent, in the `eq-win` VM | ✅ pass in `eq-win` with the legacy `,5` key, 0.014 dB — after fixing F15–F17 (Run 4); composite key alone not loaded; ✅ **pass on the host DC04U, 0.014 dB** (Run 6) |
 | L5 | Linux daemon: first compile, then a live PipeWire graph | agent, in the `eq-linux` VM | ✅ pass — after fixing F8–F10 (`TEST_RESULTS.md` Run 3) |
@@ -291,6 +292,27 @@ engine's output limiter holds the loopback at −0.1 dBFS even with the preamp
 removed and +4.84 dB of boost. A missing preamp shows instead as the limiter
 reshaping the response, so the response bar is the test; the peak is
 recorded, not judged.
+
+#### L2.5 `GraphicEQ:` in the live engine [agent, `eq-win`]
+
+The curve layer, and the precise part of `autoeq --mode fir`, reach
+Equalizer APO as `GraphicEQ:` lines. `loopback.parse_eqapo` models them by
+`fir.curve_db` (dB linear in log-f, ends held, several lines summed), read
+from Equalizer APO's source but never measured. Three steps in the `eq-win`
+VM's `eqapo` suite (`vm/windows/run_tests.py`):
+
+- `graphiceq` — a gentle curve layer (`import` then `layers`). **Pass:**
+  ≤ 0.25 dB, like L2.2.
+- `graphiceq_steep` — octave-apart 12 dB swings in the bass, a 16 dB step
+  across a fifth, a −10 dB shelf: where the interpolation decides the
+  answer. Informational until it has been seen to hold.
+- `autoeq_fir` — `autoeq --mode fir --fir-max-hz 500` on `room_modes.wav`
+  (a broad hump and dip plus three modes, Q 6–10, 65536 samples;
+  `make_rooms.py`), then a small curve layer, so the config has wide bells
+  and two `GraphicEQ:` lines, one of 223 points. Informational at first.
+  If it misses, the likely cause is Equalizer APO's own FIR length for a
+  `GraphicEQ:` line, too short for a mode a few Hz wide; compare the error
+  against frequency before changing the model.
 
 ### L3 — Acoustic loop on the live system [you + agent]
 

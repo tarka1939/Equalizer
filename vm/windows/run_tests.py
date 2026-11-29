@@ -7,7 +7,7 @@ Each suite restores snapshot "provisioned" first, so the two never see each
 other's registry changes:
 
   eqapo   Equalizer APO applying CurveGen output in the live engine
-          (LIVE_TEST_PLAN.md L2.1-L2.4): attach through Device Selector,
+          (LIVE_TEST_PLAN.md L2.1-L2.5): attach through Device Selector,
           reboot, then measure each config by WASAPI loopback.
   inrepo  This repo's Equalizer.dll in the live engine (L4), one FxProperties
           layout per variant, each measured against "bypass", "the curve
@@ -49,10 +49,13 @@ SUITES = {
         ("inventory", "", True), ("eqapo_check", "", False),
         ("eqapo", "synthetic", False), ("eqapo", "param", False), ("eqapo", "perch", False),
         ("eqapo", "leak", False), ("eqapo", "fullscale", False),
-        # L2.4: GraphicEQ (the curve layer) against fir.curve_db's model of
+        # L2.5: GraphicEQ (the curve layer) against fir.curve_db's model of
         # Equalizer APO's interpolation; the steep one is informational until
         # it has been seen to hold.
         ("eqapo", "graphiceq", False), ("eqapo", "graphiceq_steep", True),
+        # L2.5: autoeq --mode fir (wide bells + a dense GraphicEQ line, plus a
+        # curve layer's line); informational until it has been seen to hold.
+        ("eqapo", "autoeq_fir", True),
     ],
     "inrepo": [
         ("setup", "", False), ("inventory", "", True), ("baseline", "", False),
