@@ -455,9 +455,9 @@ English paths below; every file has a Polish twin under `docs/pl/`.
   CMake/Ninja directories. This entry previously claimed the opposite, and
   that claim caused real bugs to sit unnoticed — the whole Windows build was
   broken and nobody could see it. Verified working: the full CMake build and
-  `ctest` (9 tests; 10 on Linux, where `ipc_server_tests` builds),
+  `ctest` (10 tests; 11 on Linux, where `ipc_server_tests` builds),
   `Equalizer.vcxproj` → `Equalizer.dll`, and both Windows-only test projects
-  (`EqualizerRegistryUtilTests` 42 checks, `EqualizerComExportsTests` 222
+  (`EqualizerRegistryUtilTests` 42 checks, `EqualizerComExportsTests` 236
   checks, 0 failures). `Equalizer.vcxproj` and `EqualizerComExportsTests.vcxproj`
   compile the DSP sources directly (`FilterBank`, `EqPipeline`, `PartitionedConvolver`,
   `PresetFile`, kissfft) — add any new DSP source the APO uses to both. PipeWire dev headers
