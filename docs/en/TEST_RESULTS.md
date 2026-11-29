@@ -981,6 +981,40 @@ rate and checks the refusal on purpose (`wrongrate`).
 
 ---
 
+## Run 12 — 2026-11-29, the partitioned FIR stage and the 65536-tap limit: build tests, L5 in `eq-linux`
+
+**What changed:** `EqPipeline`'s FIR stage is `DSP::PartitionedConvolver`
+(uniform partitions, was `OverlapAdd`), the FIR limit is 65536 taps in all
+five places, the IPC line limit 4 MiB, and CurveGen designs 16384 taps
+(`ARCHITECTURE.md` §2.3, §6.4 step 1). **Commits:** `73d7279` to
+`b3b37d2` (VM snapshot `75e5399`). **VM run:**
+`D:\VMs\results\linux-20261129-164053`.
+**Outcome:** all green. The PipeWire backend ran the new FIR stage in a live
+graph for the first time: the curve layer as a 16384-tap FIR (L5.4k), sent
+with `layers --preset` + `send`, matched the project to 0.042 dB, and the
+44.1 kHz preset was refused at 48 kHz as before.
+
+| Suite | Where | Result |
+|---|---|---|
+| `ctest` | `eq-linux` (GCC) | ✅ 11/11, `partitioned_convolver_tests` included |
+| CurveGen `pytest` | `eq-linux` | ✅ 437 passed |
+| CurveGen `pytest` | host | ✅ 431 passed, 6 skipped (Unix-socket cases) |
+| `ctest` | host (MSVC) | ✅ 10/10 |
+| `EqualizerComExportsTests` | host (MSVC) | ✅ 236 checks, 0 failures (a 20000-tap FIR from `apo_preset.json` equals direct convolution to 1e-7) |
+| `GUI.Tests` | host | ✅ 67 passed |
+| `gui_build` | `eq-linux` | ✅ |
+| L5 live graph | `eq-linux` | ✅ 18/18 scenarios, 0 xruns |
+
+### Not run
+
+- L4.5 with the longer FIR in `eq-win`: the in-repo APO's FIR stage changed
+  too, and only the COM tests have run it.
+- `autoeq --mode fir` (§6.4 step 2, committed after this run) has not met a
+  live engine or a room: `pytest` (446 passed) and `GUI.Tests` (69 passed)
+  only.
+
+---
+
 ## Appendix — capture tooling
 
 Written for this run and **now part of the repo**, at

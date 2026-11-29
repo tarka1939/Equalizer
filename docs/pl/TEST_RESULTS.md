@@ -1032,6 +1032,42 @@ odrzucenie (`wrongrate`).
 
 ---
 
+## Przebieg 12 — 2026-11-29, partycjonowany etap FIR i limit 65536 współczynników: testy kompilacji, L5 w `eq-linux`
+
+**Co się zmieniło:** etapem FIR w `EqPipeline` jest
+`DSP::PartitionedConvolver` (jednolite partycje, wcześniej `OverlapAdd`),
+limit FIR to 65536 współczynników we wszystkich pięciu miejscach, limit
+linii IPC 4 MiB, a CurveGen projektuje 16384 współczynniki
+(`ARCHITECTURE.md` §2.3, §6.4 krok 1). **Commity:** `73d7279` do
+`b3b37d2` (migawka dla VM `75e5399`). **Przebieg VM:**
+`D:\VMs\results\linux-20261129-164053`.
+**Wynik:** wszystko zielone. Backend PipeWire po raz pierwszy uruchomił nowy
+etap FIR w działającym grafie: warstwa krzywej jako FIR o 16384
+współczynnikach (L5.4k), wysłana przez `layers --preset` + `send`, zgodna z
+projektem do 0,042 dB, a preset 44,1 kHz został jak wcześniej odrzucony przy
+48 kHz.
+
+| Zestaw | Gdzie | Wynik |
+|---|---|---|
+| `ctest` | `eq-linux` (GCC) | ✅ 11/11, w tym `partitioned_convolver_tests` |
+| CurveGen `pytest` | `eq-linux` | ✅ 437 zaliczonych |
+| CurveGen `pytest` | host | ✅ 431 zaliczonych, 6 pominiętych (przypadki gniazd Unix) |
+| `ctest` | host (MSVC) | ✅ 10/10 |
+| `EqualizerComExportsTests` | host (MSVC) | ✅ 236 sprawdzeń, 0 błędów (FIR o 20000 współczynnikach z `apo_preset.json` równy splotowi bezpośredniemu do 1e-7) |
+| `GUI.Tests` | host | ✅ 67 zaliczonych |
+| `gui_build` | `eq-linux` | ✅ |
+| L5 działający graf | `eq-linux` | ✅ 18/18 scenariuszy, 0 xrunów |
+
+### Nie uruchomiono
+
+- L4.5 z dłuższym FIR w `eq-win`: etap FIR repozytoryjnego APO też się
+  zmienił, a uruchomiły go tylko testy COM.
+- `autoeq --mode fir` (§6.4 krok 2, zatwierdzone po tym przebiegu) nie
+  spotkało jeszcze działającego silnika ani pomieszczenia: tylko `pytest`
+  (446 zaliczonych) i `GUI.Tests` (69 zaliczonych).
+
+---
+
 ## Załącznik — narzędzia przechwytywania
 
 Napisane na potrzeby tego przebiegu i **teraz część repozytorium**, w
