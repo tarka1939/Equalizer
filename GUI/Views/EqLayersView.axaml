@@ -76,6 +76,13 @@
                         <NumericUpDown Value="{Binding AutoFilterCount}" Minimum="1" Maximum="30" Increment="1" FormatString="0" Width="110"/>
                         <Button Content="Auto-EQ from this IR" Command="{Binding AutoEqCommand}"/>
                     </StackPanel>
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                        <CheckBox IsChecked="{Binding AutoFirMode}" Content="Precise part as FIR"
+                                  ToolTip.Tip="A few wide bells (Q up to 1.4) for the broad shape; the room modes as an FIR (eq-daemon / the in-repo APO) or a GraphicEQ line (Equalizer APO). Not yet measured in a room."/>
+                        <TextBlock Text="up to (Hz, 0 = all)" VerticalAlignment="Center" IsEnabled="{Binding AutoFirMode}"/>
+                        <NumericUpDown Value="{Binding AutoFirMaxHz}" Minimum="0" Maximum="20000" Increment="50" FormatString="0"
+                                       Width="120" IsEnabled="{Binding AutoFirMode}"/>
+                    </StackPanel>
                     <ItemsControl ItemsSource="{Binding AutoFilters}">
                         <ItemsControl.ItemTemplate>
                             <DataTemplate x:DataType="vm:AutoFilterRow">

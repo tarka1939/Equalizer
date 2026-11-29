@@ -93,6 +93,11 @@ Niczego nie odtwarza.
     **Auto-EQ from this IR**.
   - Filtry są tylko do odczytu. Każdy ma pole włącz/wyłącz.
   - Ponowne dopasowanie zastępuje tylko tę warstwę.
+  - **Precise part as FIR** (domyślnie wyłączone) dopasowuje najwyżej cztery
+    szerokie dzwony, a mody pomieszczenia kładzie w FIR, do częstotliwości
+    z pola obok (0 = cały zakres). Equalizer APO dostaje je jako drugą linię
+    `GraphicEQ`. Nie zostało to jeszcze zmierzone w pomieszczeniu: przed
+    zostawieniem zmierz AFTER (krok 10) z tym i z domyślnym dopasowaniem.
 - **Warstwa 2: Korektor graficzny.**
   - Pasma ISO, 10, 15 lub 31 (domyślnie 31). Każdy suwak obejmuje ±12 dB.
   - Zmiana zestawu pasm zachowuje kształt krzywej. **Flat** zeruje warstwę.

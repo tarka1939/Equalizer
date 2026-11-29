@@ -231,6 +231,35 @@ public class EqLayersTests : IDisposable
     }
 
     [Fact]
+    public async Task AutoEq_IsParametricUnlessFirModeIsChosen()
+    {
+        var vm = Vm();
+        vm.Eq.IrPath = Ir();
+        await vm.Eq.AutoEqAsync();
+        var call = Assert.Single(_runner.Calls);
+        Assert.Equal("parametric", FakeRunner.Arg(call, "--mode"));
+        Assert.DoesNotContain("--fir-max-hz", call.Arguments);
+
+        _runner.Calls.Clear();
+        vm.Eq.AutoFirMode = true;
+        Assert.Equal(4, vm.Eq.AutoFilterCount);
+        vm.Eq.AutoFirMaxHz = 300;
+        await vm.Eq.AutoEqAsync();
+        call = Assert.Single(_runner.Calls);
+        Assert.Equal("fir", FakeRunner.Arg(call, "--mode"));
+        Assert.Equal("4", FakeRunner.Arg(call, "--filters"));
+        Assert.Equal("300", FakeRunner.Arg(call, "--fir-max-hz"));
+
+        _runner.Calls.Clear();
+        vm.Eq.AutoFirMaxHz = 0;
+        await vm.Eq.AutoEqAsync();
+        Assert.DoesNotContain("--fir-max-hz", Assert.Single(_runner.Calls).Arguments);
+
+        vm.Eq.AutoFirMode = false;
+        Assert.Equal(10, vm.Eq.AutoFilterCount);
+    }
+
+    [Fact]
     public async Task AutoEq_PassesTheTargetCurveFromTheMeasureTab()
     {
         var vm = Vm();
@@ -751,6 +780,35 @@ public class EqLayersTests : IDisposable
     /// Runs only when EQGUI_PYTHON names the repo's .venv python and
     /// EQGUI_CURVEGEN the CurveGen folder; otherwise it returns at once.
     /// </summary>
+    /// <summary>The real eq-curvegen in fir mode: the precise part reaches Equalizer
+    /// APO's config as its own GraphicEQ line and the daemon as the FIR. Same
+    /// opt-in as the test below.</summary>
+    [Fact]
+    public async Task RealCurveGen_FirMode_SendsThePrecisePartAsTheFir_WhenConfigured()
+    {
+        var py = Environment.GetEnvironmentVariable("EQGUI_PYTHON");
+        var cg = Environment.GetEnvironmentVariable("EQGUI_CURVEGEN");
+        if (string.IsNullOrEmpty(py) || string.IsNullOrEmpty(cg)) return;
+        new LiveTestSettings { PythonPath = py, CurveGenDir = cg, ResultsRoot = _results, EqApoConfigDir = _apo }.Save(SettingsPath);
+        var vm = new MeasureViewModel(_dialogs, new ProcessRunner(), a => a(), SettingsPath) { ReloadDelay = TimeSpan.Zero };
+        vm.Eq.AutoRenderDelay = null;
+
+        vm.Eq.IrPath = WriteImpulseWav(Path.Combine(_t.Sub("irs"), "impulse.wav"));
+        vm.Eq.AutoFirMode = true;
+        vm.Eq.AutoFirMaxHz = 400;
+        await vm.Eq.AutoEqAsync();
+        Assert.True(vm.Eq.HasProject, vm.Eq.Status + "\n" + vm.Eq.Summary);
+        Assert.True(vm.Eq.AutoFilters.Count <= 4);
+        Assert.True(vm.Eq.ConfigText.Contains("precise part"), vm.Eq.ConfigText);
+
+        var daemon = new FakeDaemon();
+        vm.Eq.DaemonFactory = () => daemon;
+        _dialogs.Answer = true;
+        await vm.Eq.ApplyToDaemonAsync();
+        Assert.True(daemon.Fir is not null, vm.Eq.Status + "\n" + vm.Eq.Summary);
+        Assert.Equal(16384, daemon.Fir!.Count);
+    }
+
     [Fact]
     public async Task RealCurveGen_ReadsWhatTheGuiWrites_WhenConfigured()
     {

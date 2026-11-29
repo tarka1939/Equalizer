@@ -89,6 +89,11 @@ plays nothing.
     **Auto-EQ from this IR**.
   - The filters are read-only. Each one has an on/off box.
   - Fitting again replaces only this layer.
+  - **Precise part as FIR** (off by default) fits at most four wide bells
+    and puts the room modes in an FIR, up to the frequency in the box next
+    to it (0 = the whole range). Equalizer APO gets them as a second
+    `GraphicEQ` line. This has not been measured in a room yet: measure
+    AFTER (step 10) with it and with the default fit before keeping it.
 - **Layer 2: Graphic EQ.**
   - ISO bands, 10, 15 or 31 of them (31 by default). Each slider covers
     ±12 dB.

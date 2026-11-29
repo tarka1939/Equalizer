@@ -276,6 +276,25 @@ public sealed class EqLayersViewModel : ReactiveObject
     private int _autoFilterCount = 10;
     public int AutoFilterCount { get => _autoFilterCount; set => this.RaiseAndSetIfChanged(ref _autoFilterCount, Math.Clamp(value, 1, 30)); }
 
+    /// <summary>Wide filters + the precise rest as an FIR (autoeq --mode fir).
+    /// Not the default: it has not been measured in a room yet (ARCHITECTURE.md
+    /// section 6.4). Turning it on or off moves the filter count to that mode's
+    /// default (4 / 10); the operator can still change it.</summary>
+    private bool _autoFirMode;
+    public bool AutoFirMode
+    {
+        get => _autoFirMode;
+        set
+        {
+            if (value == _autoFirMode) return;
+            this.RaiseAndSetIfChanged(ref _autoFirMode, value);
+            AutoFilterCount = value ? 4 : 10;
+        }
+    }
+    /// <summary>Highest frequency the FIR part corrects; 0 = the whole fit range.</summary>
+    private double _autoFirMaxHz;
+    public double AutoFirMaxHz { get => _autoFirMaxHz; set => this.RaiseAndSetIfChanged(ref _autoFirMaxHz, Math.Clamp(value, 0, 20000)); }
+
     private void RefreshIrOptions()
     {
         IrOptions.Clear();
@@ -303,7 +322,8 @@ public sealed class EqLayersViewModel : ReactiveObject
             return;
         }
         var run = await _host.Service.AutoEqAsync(ir, path, BandSet, AutoFilterCount, _host.MaxGainDb, _host.Harman,
-                                                  _host.MicCal, null, ct, _host.Target);
+                                                  _host.MicCal, null, ct, _host.Target,
+                                                  AutoFirMode, AutoFirMaxHz > 0 ? AutoFirMaxHz : null);
         _host.AddRun(run);
         if (run.Report.IsError) { Show(run); return; }
         _project = EqProject.Load(path);
