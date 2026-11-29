@@ -19,17 +19,17 @@ namespace DSP
 
         m_channels = channels;
 
-        // FIR always resets to inactive here: OverlapAdd::Prepare() always
+        // FIR always resets to inactive here: PartitionedConvolver::Prepare() always
         // reinstalls an identity impulse response internally as part of
         // (re)allocating its FFT buffers for the new blockSize/fftSize (see
-        // OverlapAdd::Prepare's contract) -- there is no way to Prepare()
+        // PartitionedConvolver::Prepare's contract) -- there is no way to Prepare()
         // it without losing whatever FIR taps were configured before, so
         // this flag must follow suit or it would claim FIR is still doing
         // real filtering when it's actually just identity again.
         m_firActive.store(false, std::memory_order_release);
 
         // IIR's active/inactive state is deliberately left untouched here.
-        // Unlike OverlapAdd, FilterBank::Prepare() keeps the configured
+        // Unlike PartitionedConvolver, FilterBank::Prepare() keeps the configured
         // filter specs and redesigns them for the new rate, so a curve
         // survives a Prepare() call (the PipeWire backend re-Prepares on
         // every sample-rate change); resetting m_iirActive here would
@@ -114,7 +114,7 @@ namespace DSP
         {
             // Channel count doesn't match what Prepare() was given. Previously
             // this fell straight through to the stage dispatch below, where
-            // OverlapAdd::Process()'s own `channels != m_channels` guard made
+            // PartitionedConvolver::Process()'s own `channels != m_channels` guard made
             // it return without writing anything -- leaving `output`
             // untouched, i.e. holding whatever stale or uninitialised data the
             // caller's buffer had. That is the one degenerate case in this

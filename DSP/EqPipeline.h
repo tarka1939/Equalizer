@@ -2,14 +2,14 @@
 
 #include "Equalizer10Band.h"
 #include "FilterBank.h"
-#include "OverlapAdd.h"
+#include "PartitionedConvolver.h"
 
 #include <atomic>
 #include <cstdint>
 
 namespace DSP
 {
-    // Combines the FIR engine (OverlapAdd) and the IIR engine
+    // Combines the FIR engine (PartitionedConvolver) and the IIR engine
     // (FilterBank: any list of PK/LSC/HSC/LP/HP/BP/NO/AP biquads) into the single execution pipeline that actually
     // processes audio, deciding at runtime which stage(s) to run:
     //
@@ -27,11 +27,11 @@ namespace DSP
     //     doesn't pay for biquad evaluations it didn't ask for.
     //   - FIR is "active" iff SetImpulseResponse() has been called
     //     successfully and ClearImpulseResponse() hasn't been called since.
-    //     OverlapAdd itself defaults to an identity impulse response after
-    //     Prepare() (see OverlapAdd::Prepare), but this class does NOT
+    //     PartitionedConvolver itself defaults to an identity impulse response after
+    //     Prepare() (see PartitionedConvolver::Prepare), but this class does NOT
     //     treat that internal default as "active" -- FIR starts inactive
     //     and stays that way until a real impulse response is installed,
-    //     so nothing pays OverlapAdd's block latency
+    //     so nothing pays PartitionedConvolver's block latency
     //     (GetLatencySamples() == blockSize - 1) unless FIR was actually
     //     requested.
     //
@@ -45,11 +45,11 @@ namespace DSP
     //
     // RT-safety: Prepare(), SetBandsPeaking(), SetFilters(),
     // SetImpulseResponse(), and ClearImpulseResponse() are non-RT (they
-    // configure FilterBank/OverlapAdd,
+    // configure FilterBank/PartitionedConvolver,
     // which themselves allocate/compute FFTs on their own non-RT paths).
     // Process() is RT-safe: no allocation, no locks -- it only loads two
     // atomic<bool> flags and forwards to the appropriate sub-engine(s),
-    // each of which is independently RT-safe (see FilterBank.h, OverlapAdd.h).
+    // each of which is independently RT-safe (see FilterBank.h, PartitionedConvolver.h).
     class EqPipeline
     {
     public:
@@ -58,16 +58,16 @@ namespace DSP
         // Non-RT. Prepares both sub-engines.
         //   sampleRate        - passed through to FilterBank::Prepare().
         //   channels          - interleaved channel count, shared by both engines.
-        //   blockSize         - OverlapAdd's internal analysis block size, in
-        //                       frames (see OverlapAdd::Prepare). Does not
+        //   blockSize         - PartitionedConvolver's internal analysis block size, in
+        //                       frames (see PartitionedConvolver::Prepare). Does not
         //                       need to match the audio callback's own block
-        //                       size -- OverlapAdd absorbs the difference.
+        //                       size -- PartitionedConvolver absorbs the difference.
         //   maxImpulseLength  - largest FIR length SetImpulseResponse() will
-        //                       ever be given; fixes OverlapAdd's internal
+        //                       ever be given; fixes PartitionedConvolver's internal
         //                       FFT size for the lifetime of this instance.
-        // FIR always resets to inactive after Prepare() -- OverlapAdd
+        // FIR always resets to inactive after Prepare() -- PartitionedConvolver
         // itself always reinstalls an identity impulse response when
-        // (re)Prepare()'d (see OverlapAdd::Prepare), so there is no
+        // (re)Prepare()'d (see PartitionedConvolver::Prepare), so there is no
         // configured FIR left to keep active across this call. The IIR
         // curve, by contrast, survives Prepare(): FilterBank keeps the filter
         // specs and redesigns every filter for the new sample rate, so a
@@ -76,13 +76,13 @@ namespace DSP
         // PipeWire backend had to re-send the bands itself.) On a freshly
         // constructed instance both are simply inactive because neither has
         // been configured at all yet.
-        // Returns false if OverlapAdd::Prepare() rejects blockSize/
-        // maxImpulseLength/channels (see OverlapAdd::Prepare's contract);
+        // Returns false if PartitionedConvolver::Prepare() rejects blockSize/
+        // maxImpulseLength/channels (see PartitionedConvolver::Prepare's contract);
         // FilterBank::Prepare() cannot fail.
         bool Prepare(float sampleRate, uint32_t channels, uint32_t blockSize, uint32_t maxImpulseLength) noexcept;
 
         // RT-safe. Clears buffered state in both sub-engines (see
-        // Biquad::Reset()/OverlapAdd::Reset()) without changing which
+        // Biquad::Reset()/PartitionedConvolver::Reset()) without changing which
         // stage(s) are active or their configured coefficients/taps.
         void Reset() noexcept;
 
@@ -116,15 +116,15 @@ namespace DSP
 
         // Non-RT -- runs a full FFT; call from a control thread, never from
         // an audio callback. Installs a new FIR impulse response and marks
-        // FIR active. See OverlapAdd::SetImpulseResponse() for the length and
+        // FIR active. See PartitionedConvolver::SetImpulseResponse() for the length and
         // finiteness contract. Returns false (and leaves FIR's
-        // active/inactive state unchanged) if OverlapAdd rejects the taps.
+        // active/inactive state unchanged) if PartitionedConvolver rejects the taps.
         // Safe to call concurrently with Process().
         bool SetImpulseResponse(const float* taps, uint32_t length) noexcept;
 
         // Non-RT. Marks FIR inactive -- Process() stops calling into
-        // OverlapAdd until SetImpulseResponse() is called again. Resets
-        // OverlapAdd's installed filter to identity so it stays internally
+        // PartitionedConvolver until SetImpulseResponse() is called again. Resets
+        // PartitionedConvolver's installed filter to identity so it stays internally
         // well-defined even though nothing will call it meanwhile.
         void ClearImpulseResponse() noexcept;
 
@@ -134,7 +134,7 @@ namespace DSP
         // copy rather than leaving `output` unwritten.
         //
         // NOT safe to call concurrently with Prepare(), which reallocates
-        // OverlapAdd's buffers underneath it. The other configuration methods
+        // PartitionedConvolver's buffers underneath it. The other configuration methods
         // (SetBandsPeaking/SetImpulseResponse/ClearImpulseResponse) *are*
         // safe to call concurrently -- they publish through atomics. Callers
         // that can re-Prepare() on a format change must fence the RT thread
@@ -144,14 +144,14 @@ namespace DSP
         bool IsFirActive() const noexcept { return m_firActive.load(std::memory_order_acquire); }
         bool IsIirActive() const noexcept { return m_iirActive.load(std::memory_order_acquire); }
 
-        // Algorithmic latency in samples: OverlapAdd's block latency while
+        // Algorithmic latency in samples: PartitionedConvolver's block latency while
         // FIR is active, 0 otherwise (the biquads introduce no
         // algorithmic latency of its own).
         uint32_t GetLatencySamples() const noexcept;
 
     private:
         FilterBank m_iir;
-        OverlapAdd m_fir;
+        PartitionedConvolver m_fir;
         std::atomic<bool> m_firActive{false};
         std::atomic<bool> m_iirActive{false};
         uint32_t m_channels = 0;

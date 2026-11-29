@@ -226,8 +226,8 @@ int main(int argc, char** argv)
     const uint32_t frames = channels ? static_cast<uint32_t>(in.size() / channels) : 0;
 
     // Optional FIR impulse response, loaded as a plain float32 WAV. Only
-    // channel 0 is used as the tap sequence -- OverlapAdd applies one FIR
-    // uniformly to every output channel (see DSP/OverlapAdd.h), it does not
+    // channel 0 is used as the tap sequence -- PartitionedConvolver applies one FIR
+    // uniformly to every output channel (see DSP/PartitionedConvolver.h), it does not
     // support a per-channel filter.
     std::vector<float> irTaps;
     if (irPath)

@@ -300,7 +300,7 @@ bool JsonGetFilters(const std::string& json, float sampleRate,
 }
 
 /// True if every element is finite. A NaN or Inf arriving over IPC otherwise
-/// reaches Biquad/OverlapAdd and permanently poisons the filter state -- see
+/// reaches Biquad/PartitionedConvolver and permanently poisons the filter state -- see
 /// DSP/Biquad.h's note on SetCoefficients. Those layers reject non-finite
 /// values themselves as a backstop; rejecting here means the client gets a
 /// real error instead of a silently-ignored command.

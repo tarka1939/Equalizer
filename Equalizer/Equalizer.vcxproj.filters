@@ -42,7 +42,7 @@
     <ClCompile Include="..\DSP\EqPipeline.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
-    <ClCompile Include="..\DSP\OverlapAdd.cpp">
+    <ClCompile Include="..\DSP\PartitionedConvolver.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
     <ClCompile Include="..\DSP\PresetFile.cpp">
@@ -82,7 +82,7 @@
     <ClInclude Include="..\DSP\EqPipeline.h">
       <Filter>Header Files</Filter>
     </ClInclude>
-    <ClInclude Include="..\DSP\OverlapAdd.h">
+    <ClInclude Include="..\DSP\PartitionedConvolver.h">
       <Filter>Header Files</Filter>
     </ClInclude>
     <ClInclude Include="..\DSP\PresetFile.h">

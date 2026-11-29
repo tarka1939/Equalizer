@@ -34,9 +34,9 @@
 
 namespace eq {
 
-// FIR engine's internal analysis block size (see DSP::OverlapAdd::Prepare) --
-// independent of PipeWire's own callback block size, which OverlapAdd absorbs
-// regardless (DSP/OverlapAdd.h). maxImpulseLength is deliberately the *same*
+// FIR engine's internal analysis block size (see DSP::PartitionedConvolver::Prepare) --
+// independent of PipeWire's own callback block size, which PartitionedConvolver absorbs
+// regardless (DSP/PartitionedConvolver.h). maxImpulseLength is deliberately the *same*
 // constant as eq::EqState::kMaxFirTaps (daemon/eq_state.h), not a separately
 // chosen number that happens to match: that is the largest impulse response
 // the IPC layer will ever hand this engine (see ipc_server.cpp's set_fir
@@ -49,7 +49,7 @@ static constexpr uint32_t kFirMaxImpulseLength = EqState::kMaxFirTaps;
 // so the interleaved buffer it builds is always stereo. Previously Prepare()
 // was called with the channel count parsed out of the negotiated format while
 // Process() was hardcoded to 2: whenever those disagreed,
-// OverlapAdd::Process()'s `channels != m_channels` guard fired and the FIR
+// PartitionedConvolver::Process()'s `channels != m_channels` guard fired and the FIR
 // stage silently did nothing at all. One constant now drives both. The sample
 // rate comes from the graph clock in OnProcess(); see the note there.
 static constexpr uint32_t kFilterChannels = 2;
@@ -92,7 +92,7 @@ struct PipeWireBackend::EqCore {
     std::vector<float> interleaved;
 
     // Last impulse response the control thread installed. EqPipeline::Prepare()
-    // resets FIR to inactive (OverlapAdd has to reallocate its FFT buffers, so
+    // resets FIR to inactive (PartitionedConvolver has to reallocate its FFT buffers, so
     // the installed taps cannot survive), and the IIR curve does survive -- so
     // after a format change only the FIR needs replaying, and this is where it
     // is kept to replay it from.
@@ -205,7 +205,7 @@ void PipeWireBackend::ControlLoop() {
                 // inside the fence: doing it after EndReconfigure() would
                 // leave a window where the RT thread runs IIR-only audio
                 // despite a FIR being configured. SetImpulseResponse() does
-                // not allocate (OverlapAdd::Prepare preallocates its padding
+                // not allocate (PartitionedConvolver::Prepare preallocates its padding
                 // scratch), so this doesn't lengthen the fence meaningfully.
                 if (!m_eq->lastIr.empty()) {
                     m_eq->eq.SetImpulseResponse(
@@ -257,7 +257,7 @@ void PipeWireBackend::ControlLoop() {
             }
         }
 
-        // 3. FIR impulse response. Same story: OverlapAdd publishes the new
+        // 3. FIR impulse response. Same story: PartitionedConvolver publishes the new
         //    spectrum through its own atomic slot swap. This is the call that
         //    used to run inside the audio callback, FFT and all.
         uint32_t irLen = 0;
@@ -505,7 +505,7 @@ void PipeWireBackend::OnProcess(void* userdata, struct spa_io_position* position
     }
 
     // Interleave → preamp → process → clamp → deinterleave.
-    // (EqPipeline/Equalizer10Band/OverlapAdd all expect interleaved float.)
+    // (EqPipeline/Equalizer10Band/PartitionedConvolver all expect interleaved float.)
     float* interleaved = core->interleaved.data();
     for (uint32_t i = 0; i < frames; ++i) {
         interleaved[i * kFilterChannels]     = inL[i];
@@ -557,7 +557,7 @@ void PipeWireBackend::OnParamChanged(void* userdata, void* /*port_data*/, uint32
     // whose format has no rate, so in practice OnProcess()'s graph-clock check
     // is what tracks the rate; this stays for a raw negotiation, should one
     // ever happen. Either way the control thread does the actual re-Prepare()
-    // (never inline here: that would reallocate OverlapAdd's buffers under a
+    // (never inline here: that would reallocate PartitionedConvolver's buffers under a
     // running RT callback) and publishes the applied rate to EqState.
     self->m_pendingRate.store(rate);
     self->m_formatChanged.store(true);

@@ -1,6 +1,6 @@
 /*
  * test_eq_pipeline.cpp — Unit tests for DSP::EqPipeline, the combined
- * FIR (OverlapAdd) + IIR (FilterBank) execution pipeline.
+ * FIR (PartitionedConvolver) + IIR (FilterBank) execution pipeline.
  *
  * Central correctness strategy throughout: EqPipeline must produce
  * bit-identical output to manually driving the same two sub-engines
@@ -16,13 +16,13 @@
  *   g++ -std=c++17 -Wall -Wextra -O2 -I.. -I../../Equalizer/kissfft-131.2.0 \
  *       -c ../EqPipeline.cpp -o EqPipeline.o
  *   g++ -std=c++17 -Wall -Wextra -O2 -I.. -I../../Equalizer/kissfft-131.2.0 \
- *       -c ../OverlapAdd.cpp -o OverlapAdd.o
+ *       -c ../PartitionedConvolver.cpp -o PartitionedConvolver.o
  *   g++ -std=c++17 -O2 -I../../Equalizer/kissfft-131.2.0 \
  *       -c ../../Equalizer/kissfft-131.2.0/kiss_fft.c -o kiss_fft.o
  *   g++ -std=c++17 -O2 -I../../Equalizer/kissfft-131.2.0 \
  *       -c ../../Equalizer/kissfft-131.2.0/kiss_fftr.c -o kiss_fftr.o
  *   g++ -std=c++17 -Wall -Wextra -O2 -I.. -c test_eq_pipeline.cpp -o test_eq_pipeline.o
- *   g++ EqPipeline.o OverlapAdd.o kiss_fft.o kiss_fftr.o test_eq_pipeline.o -o test_eq_pipeline
+ *   g++ EqPipeline.o PartitionedConvolver.o kiss_fft.o kiss_fftr.o test_eq_pipeline.o -o test_eq_pipeline
  *   ./test_eq_pipeline
  */
 #include "../EqPipeline.h"
@@ -172,7 +172,7 @@ void EqPipeline_IirOnlyMatchesStandaloneEqualizer10Band() {
         CHECK(actual[i] == expected[i]);
 }
 
-void EqPipeline_FirOnlyMatchesStandaloneOverlapAdd() {
+void EqPipeline_FirOnlyMatchesStandalonePartitionedConvolver() {
     DSP::EqPipeline pipeline;
     CHECK(pipeline.Prepare(kSampleRate, kChannels, kFirBlockSize, kMaxImpulse));
     auto taps = SampleTaps();
@@ -181,7 +181,7 @@ void EqPipeline_FirOnlyMatchesStandaloneOverlapAdd() {
     CHECK(pipeline.IsIirActive() == false);  // untouched by SetImpulseResponse
     CHECK(pipeline.GetLatencySamples() == kFirBlockSize - 1);
 
-    DSP::OverlapAdd reference;
+    DSP::PartitionedConvolver reference;
     CHECK(reference.Prepare(kFirBlockSize, kMaxImpulse, kChannels));
     CHECK(reference.SetImpulseResponse(taps.data(), static_cast<uint32_t>(taps.size())));
 
@@ -210,7 +210,7 @@ void EqPipeline_BothActiveRunsFirThenIir() {
     // EqPipeline.h claims. If the implementation ever ran IIR first, or
     // ran them on separate copies of the input instead of cascading, this
     // comparison would diverge.
-    DSP::OverlapAdd referenceFir;
+    DSP::PartitionedConvolver referenceFir;
     CHECK(referenceFir.Prepare(kFirBlockSize, kMaxImpulse, kChannels));
     CHECK(referenceFir.SetImpulseResponse(taps.data(), static_cast<uint32_t>(taps.size())));
 
@@ -297,7 +297,7 @@ void EqPipeline_SetImpulseResponseRejectsOversizedTaps() {
 
 void EqPipeline_RePrepareResetsFirAndRedesignsIir() {
     // Regression test for a real behavioral difference between the two
-    // sub-engines: OverlapAdd::Prepare() always reinstalls an identity
+    // sub-engines: PartitionedConvolver::Prepare() always reinstalls an identity
     // filter (so FIR necessarily goes inactive on re-Prepare), but
     // Equalizer10Band::Prepare() (-> Biquad::Prepare()) only resizes
     // per-channel filter history and never touches configured
@@ -343,7 +343,7 @@ void EqPipeline_RePrepareResetsFirAndRedesignsIir() {
 
 // A Process() call whose `channels` disagrees with what Prepare() was given
 // must pass audio through, not leave the output buffer alone. Previously the
-// call fell through to the stage dispatch, where OverlapAdd::Process()'s own
+// call fell through to the stage dispatch, where PartitionedConvolver::Process()'s own
 // channel guard returned without writing anything -- so with FIR active the
 // caller got back whatever uninitialised or stale data its buffer held, while
 // every other degenerate case in this class degrades to passthrough.
@@ -477,7 +477,7 @@ int main() {
     RUN_TEST(EqPipeline_AllZeroGainsLeavesIirInactive);
     RUN_TEST(EqPipeline_NonZeroGainActivatesIir);
     RUN_TEST(EqPipeline_IirOnlyMatchesStandaloneEqualizer10Band);
-    RUN_TEST(EqPipeline_FirOnlyMatchesStandaloneOverlapAdd);
+    RUN_TEST(EqPipeline_FirOnlyMatchesStandalonePartitionedConvolver);
     RUN_TEST(EqPipeline_BothActiveRunsFirThenIir);
     RUN_TEST(EqPipeline_ClearImpulseResponseFallsBackToIirOnly);
     RUN_TEST(EqPipeline_ResetPreservesActiveFlagsAndConfiguration);
