@@ -39,6 +39,7 @@
 #include <atomic>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <string>
 #include <thread>
 #include <vector>
@@ -735,6 +736,62 @@ void PresetFile_Fir_RunsAtItsRate_AndIsRefusedAtAnother() {
     DeleteFileW(path.c_str());
 }
 
+// The FIR stage is a partitioned convolver, so a filter far longer than one
+// block plays: 20000 taps (79 partitions of 256) from the preset file, judged
+// against direct convolution over eight consecutive APOProcess() calls.
+void PresetFile_LongFir_20000Taps_IsDirectConvolution() {
+    const std::wstring path = TempPresetPath(L"long_fir");
+    const size_t taps = 20000;
+    std::vector<float> h(taps);
+    uint32_t seed = 12345;
+    for (size_t i = 0; i < taps; ++i) {
+        seed = seed * 1664525u + 1013904223u;
+        const float r = static_cast<float>(seed >> 8) / 16777216.0f - 0.5f;
+        h[i] = 0.01f * r * std::exp(-4.0f * static_cast<float>(i) / static_cast<float>(taps));
+    }
+    h[0] = 0.5f;
+    std::string json = "{\"version\":2,\"name\":\"long fir\",\"preamp_db\":0,\"filters\":[],"
+                       "\"fir\":{\"sample_rate\":48000,\"taps\":[";
+    char num[32];
+    for (size_t i = 0; i < taps; ++i) {
+        std::snprintf(num, sizeof num, "%s%.9g", i ? "," : "", h[i]);
+        json += num;
+    }
+    WriteText(path, json + "]}}");
+    // The taps as the APO read them: the same %.9g text, back to float.
+    for (size_t i = 0; i < taps; ++i) {
+        std::snprintf(num, sizeof num, "%.9g", h[i]);
+        h[i] = std::strtof(num, nullptr);
+    }
+
+    LockedApo a(1, path);
+    CHECK(a.Lock());
+    CHECK(a.apo.GetCurveSource() == Equalizer::CurveSource::PresetFile);
+    const UINT32 delay = 255;
+    const int blocks = 8;
+    const auto chirp = Chirp(1, LockedApo::kFrames * blocks);
+    std::vector<float> out;
+    for (int b = 0; b < blocks; ++b) {
+        const std::vector<float> in(chirp.begin() + static_cast<size_t>(b) * LockedApo::kFrames,
+                                    chirp.begin() + static_cast<size_t>(b + 1) * LockedApo::kFrames);
+        const auto o = a.Run(in);
+        out.insert(out.end(), o.begin(), o.end());
+    }
+    double worst = 0.0, peak = 1e-9;
+    for (size_t n = delay; n < out.size(); ++n) {
+        const size_t m = n - delay;
+        double want = 0.0;
+        for (size_t k = 0; k < taps && k <= m; ++k) want += static_cast<double>(h[k]) * chirp[m - k];
+        peak = std::fmax(peak, std::fabs(want));
+        worst = std::fmax(worst, std::fabs(out[n] - want));
+    }
+    std::printf("  20000-tap FIR through the APO: worst error %.3g (peak %.3g)\n", worst, peak);
+    CHECK(peak < 0.9);          // below the APO's [-1, 1] clamp, so the clamp plays no part
+    CHECK(worst < 1e-5);
+    a.apo.UnlockForProcess();
+    DeleteFileW(path.c_str());
+}
+
 void PresetFile_ReloadsWhileAudioRuns_StayBounded() {
     // The fencing claim, exercised: one thread runs APOProcess() back to back
     // (the audio engine's role) while this one rewrites the file 40 times.
@@ -848,6 +905,7 @@ int main() {
     RUN_TEST(PresetFile_PerChannelFiltersAndGains);
     RUN_TEST(PresetFile_Version1Bands);
     RUN_TEST(PresetFile_Fir_RunsAtItsRate_AndIsRefusedAtAnother);
+    RUN_TEST(PresetFile_LongFir_20000Taps_IsDirectConvolution);
     RUN_TEST(PresetFile_ReloadsWhileAudioRuns_StayBounded);
     RemoveDirectoryW(g_tempRoot.c_str());   // empty by now: each test deletes its file
 
