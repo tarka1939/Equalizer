@@ -144,6 +144,21 @@ switch ($Step) {
         # APO. The FIR is designed in inrepo_preset itself, at the endpoint's
         # mix rate, which this step does not know.
         'GraphicEQ: 20 0; 80 0; 300 4; 1000 -3; 4000 2; 12000 0; 20000 0' | Set-Content curve_in.txt
+        # L2.4: the same curve layer through Equalizer APO itself, as the
+        # GraphicEQ line `layers` writes (rate-independent, so made here), and
+        # a steep one where the interpolation between points decides the
+        # answer: octave-apart swings of 12 dB in the bass, a 16 dB step
+        # across a fifth at 1.2-1.5 kHz, a -10 dB shelf from 10 kHz.
+        foreach ($c in @(@('curve_in.txt', 'graphiceq'),
+                         @('curve_steep_in.txt', 'graphiceq_steep'))) {
+            if ($c[1] -eq 'graphiceq_steep') {
+                'GraphicEQ: 25 -6; 40 6; 63 -6; 100 6; 160 0; 1000 0; 1200 8; 1500 -8; 2000 0; 8000 0; 10000 -10; 20000 -10' |
+                    Set-Content $c[0]
+            }
+            Remove-Item "$($c[1])_project.json" -ErrorAction SilentlyContinue
+            Native $curvegen @('import', '--input', $c[0], '--project', "$($c[1])_project.json")
+            Native $curvegen @('layers', '--project', "$($c[1])_project.json", '--eqapo', "$($c[1]).txt")
+        }
         # L2.3 negative control: drop the trailing "Channel: all" and append a
         # filter; Equalizer APO should apply it to the last channel block only.
         $perch = Get-Content perch.txt
@@ -226,7 +241,8 @@ switch ($Step) {
 'eqapo' {
     $cfgDir = (Get-ItemProperty 'HKLM:\SOFTWARE\EqualizerAPO').ConfigPath
     $file = @{ synthetic = 'synthetic_config.txt'; param = 'param.txt'; perch = 'perch.txt'
-               leak = 'leak.txt'; fullscale = 'synthetic_config.txt' }[$Variant]
+               leak = 'leak.txt'; fullscale = 'synthetic_config.txt'
+               graphiceq = 'graphiceq.txt'; graphiceq_steep = 'graphiceq_steep.txt' }[$Variant]
     if (-not $file) { throw "unknown eqapo variant '$Variant'" }
     Copy-Item "$work\$file" "$cfgDir\live_test.txt" -Force
     Start-Sleep 3   # Equalizer APO reloads on change

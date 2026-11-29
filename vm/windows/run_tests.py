@@ -49,6 +49,10 @@ SUITES = {
         ("inventory", "", True), ("eqapo_check", "", False),
         ("eqapo", "synthetic", False), ("eqapo", "param", False), ("eqapo", "perch", False),
         ("eqapo", "leak", False), ("eqapo", "fullscale", False),
+        # L2.4: GraphicEQ (the curve layer) against fir.curve_db's model of
+        # Equalizer APO's interpolation; the steep one is informational until
+        # it has been seen to hold.
+        ("eqapo", "graphiceq", False), ("eqapo", "graphiceq_steep", True),
     ],
     "inrepo": [
         ("setup", "", False), ("inventory", "", True), ("baseline", "", False),
