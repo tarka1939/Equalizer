@@ -195,6 +195,8 @@ public sealed class EqLayersViewModel : ReactiveObject
         RenderCommand = ReactiveCommand.CreateFromTask(() => RenderAsync(), hasProject);
         ApplyCommand = ReactiveCommand.CreateFromTask(ApplyAsync, idleWithProject);
         ApplyToDaemonCommand = ReactiveCommand.CreateFromTask(ApplyToDaemonAsync, idleWithProject);
+        ApplyToApoCommand = ReactiveCommand.CreateFromTask(ApplyToApoAsync, idleWithProject);
+        RemoveFromApoCommand = ReactiveCommand.CreateFromTask(RemoveFromApoAsync, idle);
         AddUserFilterCommand = ReactiveCommand.Create(AddUserFilter, hasProject);
         RemoveUserFilterCommand = ReactiveCommand.Create<UserFilterRow>(RemoveUserFilter);
         ResetGraphicCommand = ReactiveCommand.Create(ResetGraphic, hasProject);
@@ -690,9 +692,122 @@ public sealed class EqLayersViewModel : ReactiveObject
                              : $" (curve '{state.Curve}', {state.Filters.Length} filters, FIR {state.FirLength} taps).");
     });
 
+    // ── Apply to the Windows APO (in-repo Equalizer.dll) ─────────────────────
+
+    /// <summary>Whether Equalizer.dll is in the APO catalog; tests swap in a fake.</summary>
+    public Func<bool?> ApoRegistered { get; set; } = ApoPresetFile.IsApoRegistered;
+
+    /// <summary>
+    /// Give the same chain to this repo's own Windows APO: render it as a
+    /// version-2 filter preset (<c>layers --preset</c>) into a new run folder,
+    /// confirm, then put it where the APO reads it (<see cref="ApoPresetFile"/>),
+    /// which applies it within about a second with no audio restart. A file
+    /// already there is kept in the run folder. With a curve layer (a FIR) the
+    /// selected output's mix rate must be known and equal the project's,
+    /// because the APO refuses a FIR at any other rate and then plays its
+    /// built-in curve. Equalizer APO's files are not touched.
+    /// </summary>
+    public Task ApplyToApoAsync() => _host.RunBusy("Apply to Windows APO", async ct =>
+    {
+        if (_project is null) return;
+        SaveProject();
+        var run = await _host.Service.RenderLayersAsync(ProjectPath, _host.Service.Store.CreateRunDir("eq-winapo"),
+                                                        null, null, ct, enginePreset: true);
+        _host.AddRun(run);
+        Show(run);
+        if (run.Report.IsError || run.Report.FilePath("preset") is not { } path) return;
+        EnginePreset preset;
+        try { preset = EnginePreset.Load(path); }
+        catch (Exception ex) when (ex is IOException or InvalidDataException) { Status = $"Cannot read {path}: {ex.Message}"; return; }
+        if (preset.Filters.Count > IpcClient.MaxFilters)
+        {
+            Status = $"{preset.Filters.Count} filters: the APO takes at most {IpcClient.MaxFilters}.";
+            return;
+        }
+        if (preset.Fir is { } fir)
+        {
+            int mix = _host.OutputMixRate;
+            if (mix <= 0)
+            {
+                Status = "The curve layer is a FIR, which is only right at the device's mix rate, and that is not known yet: " +
+                         "press 'Refresh devices' in the Measure & Test tab and pick the output. Nothing written.";
+                return;
+            }
+            if (mix != fir.SampleRate)
+            {
+                Status = $"{_host.OutputName} mixes at {mix} Hz; the curve's FIR is designed for {fir.SampleRate} Hz, " +
+                         "so the APO would refuse it and play its built-in curve. Nothing written. Make the EQ project's " +
+                         "sample rate match (Auto-EQ on a measurement at that rate sets it), or switch the curve layer off.";
+                return;
+            }
+        }
+        var target = _host.ApoPreset;
+        var registered = ApoRegistered();
+        var note = registered switch
+        {
+            false => "\n\nEqualizer.dll is NOT registered on this machine, so the file does nothing until it is " +
+                     "(LIVE_TEST_PLAN.md L4).",
+            null => "\n\nWhether Equalizer.dll is registered could not be read.",
+            _ => "",
+        };
+        if (!await _host.Dialogs.ConfirmAsync("Apply to Windows APO",
+                $"Write the combined EQ to the in-repo APO's preset file?\n\n  {preset.Describe()}\n  {target.Path}" +
+                (target.Exists ? "\n\nThe file there now is kept in the run folder." : "") +
+                "\n\nThe APO applies it within a second to everything the device it is installed on plays. " +
+                "Equalizer APO's config is not touched. Nothing is played now." + note, "Apply"))
+        {
+            Status = "Not written.";
+            return;
+        }
+        string? previous;
+        try { previous = target.Install(path, Path.GetDirectoryName(path)!); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            Status = $"Cannot write {target.Path}: {ex.Message}";
+            return;
+        }
+        Status = $"Wrote {target.Path} ({preset.Describe()})." +
+                 (previous is null ? "" : $" The previous file is in {Path.GetFileName(Path.GetDirectoryName(path))}.") +
+                 (registered == false ? " Equalizer.dll is not registered, so nothing plays it yet." : "");
+    });
+
+    /// <summary>
+    /// Take the APO's preset file away so it plays its built-in curve again.
+    /// The file is moved into a new run folder, not deleted.
+    /// </summary>
+    public Task RemoveFromApoAsync() => _host.RunBusy("Windows APO: built-in curve", async ct =>
+    {
+        var target = _host.ApoPreset;
+        if (!target.Exists)
+        {
+            Status = $"No preset file at {target.Path}; the APO already plays its built-in curve.";
+            return;
+        }
+        if (!await _host.Dialogs.ConfirmAsync("Windows APO: built-in curve",
+                $"Remove the in-repo APO's preset file so it plays its built-in curve again?\n\n  {target.Path}\n\n" +
+                "The file is moved to a new run folder, not deleted.", "Remove"))
+        {
+            Status = "Not removed.";
+            return;
+        }
+        var dir = _host.Service.Store.CreateRunDir("eq-winapo-off");
+        try
+        {
+            var kept = target.Remove(dir);
+            Status = $"Removed; the APO plays its built-in curve. The file is in {kept}.";
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            Status = $"Cannot move {target.Path}: {ex.Message}";
+        }
+        await Task.CompletedTask;
+    });
+
     // ── Plumbing ────────────────────────────────────────────────────────────
 
     public ReactiveCommand<Unit, Unit> ApplyToDaemonCommand { get; }
+    public ReactiveCommand<Unit, Unit> ApplyToApoCommand { get; }
+    public ReactiveCommand<Unit, Unit> RemoveFromApoCommand { get; }
     public ReactiveCommand<Unit, Unit> NewProjectCommand { get; }
     public ReactiveCommand<Unit, Unit> OpenProjectCommand { get; }
     public ReactiveCommand<Unit, Unit> AutoEqCommand { get; }

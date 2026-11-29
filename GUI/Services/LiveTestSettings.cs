@@ -21,6 +21,9 @@ public sealed class LiveTestSettings
     public string LoopbackDevice { get; set; } = "";
     public string MicCalPath { get; set; } = "";
     public string TargetCurvePath { get; set; } = "";
+    /// <summary>The in-repo APO's preset file; empty means where the APO looks
+    /// (<see cref="ApoPresetFile.DefaultPath"/>). Tests point it at a temp folder.</summary>
+    public string ApoPresetPath { get; set; } = "";
     public int Takes { get; set; } = 3;
     public int SmoothingIndex { get; set; } = 3;
 

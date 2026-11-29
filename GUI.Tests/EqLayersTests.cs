@@ -39,6 +39,7 @@ public class EqLayersTests : IDisposable
         {
             PythonPath = "py.exe", CurveGenDir = _t.Sub("CurveGen"), ResultsRoot = _results, EqApoConfigDir = _apo,
             OutputDevice = "Spk", InputDevice = "Mic", LoopbackDevice = "Spk",
+            ApoPresetPath = ApoPresetPath,
         }.Save(SettingsPath);
         _runner.Behaviour = FakeCurveGen;
     }
@@ -430,6 +431,139 @@ public class EqLayersTests : IDisposable
         await vm.Eq.ApplyToDaemonAsync();
         Assert.Equal(new[] { "set_preamp", "set_filters" }, daemon.Sent);
         Assert.Contains("refused the filter list", vm.Eq.Status);
+    }
+
+    // ── Apply to the Windows APO ────────────────────────────────────────────
+
+    private string ApoPresetPath => Path.Combine(_t.Path, "programdata", "SystemEqualizer", "apo_preset.json");
+
+    private static void PickOutput(MeasureViewModel vm, int mixRate)
+    {
+        var d = new AudioDevice("Spk", "output", 2, mixRate);
+        vm.OutputDevices.Add(d);
+        vm.SelectedOutput = d;
+    }
+
+    [Fact]
+    public async Task ApplyToApo_RendersAPreset_Confirms_AndWritesTheAposFile_KeepingTheOneBefore()
+    {
+        var vm = Vm();
+        vm.Eq.ApoRegistered = () => true;
+        await vm.Eq.NewProjectAsync();
+        _runner.Calls.Clear();
+
+        _dialogs.Answer = false;
+        await vm.Eq.ApplyToApoAsync();
+        var call = Assert.Single(_runner.Calls);
+        Assert.Equal("layers", Sub(call));
+        Assert.Contains("eq-winapo", FakeRunner.Arg(call, "--preset"));
+        Assert.Equal("Apply to Windows APO", _dialogs.Asked.Last().Title);
+        Assert.Contains("preamp -3.00 dB, 3 filter(s), 2 active", _dialogs.Asked.Last().Message);
+        Assert.Contains(ApoPresetPath, _dialogs.Asked.Last().Message);
+        Assert.DoesNotContain("NOT registered", _dialogs.Asked.Last().Message);
+        Assert.False(File.Exists(ApoPresetPath));        // declined: nothing written, no folder made
+        Assert.False(Directory.Exists(Path.GetDirectoryName(ApoPresetPath)));
+        Assert.Equal("Not written.", vm.Eq.Status);
+
+        _dialogs.Answer = true;
+        await vm.Eq.ApplyToApoAsync();
+        var rendered = FakeRunner.Arg(_runner.Calls.Last(), "--preset")!;
+        Assert.Equal(File.ReadAllText(rendered), File.ReadAllText(ApoPresetPath));
+        Assert.False(File.Exists(ApoPresetPath + ".part"));
+        Assert.StartsWith("Wrote ", vm.Eq.Status);
+        Assert.Equal("ORIGINAL\n", File.ReadAllText(Path.Combine(_apo, "config.txt")));   // Equalizer APO untouched
+        Assert.False(File.Exists(Path.Combine(_apo, EqApoSession.TestName)));
+
+        // Again: the file that was there is kept in the new run folder.
+        File.WriteAllText(ApoPresetPath, "{\"hand\": \"edited\"}");
+        await vm.Eq.ApplyToApoAsync();
+        Assert.Contains("kept in the run folder", _dialogs.Asked.Last().Message);
+        var second = FakeRunner.Arg(_runner.Calls.Last(), "--preset")!;
+        var kept = Path.Combine(Path.GetDirectoryName(second)!, ApoPresetFile.PreviousName);
+        Assert.Equal("{\"hand\": \"edited\"}", File.ReadAllText(kept));
+        Assert.Equal(File.ReadAllText(second), File.ReadAllText(ApoPresetPath));
+        Assert.Contains("previous file", vm.Eq.Status);
+    }
+
+    [Fact]
+    public async Task ApplyToApo_WithACurveLayer_NeedsTheOutputsMixRate_AndRefusesAnother()
+    {
+        var vm = Vm();
+        vm.Eq.ApoRegistered = () => true;
+        await vm.Eq.NewProjectAsync();
+        vm.Eq.AddCurvePointCommand.Execute().Subscribe();
+        vm.Eq.CurvePoints[0].Db = 3;
+        _dialogs.Answer = true;
+
+        await vm.Eq.ApplyToApoAsync();                   // the remembered device: no rate read yet
+        Assert.Empty(_dialogs.Asked);
+        Assert.False(File.Exists(ApoPresetPath));
+        Assert.Contains("Refresh devices", vm.Eq.Status);
+
+        PickOutput(vm, 44100);
+        await vm.Eq.ApplyToApoAsync();
+        Assert.Empty(_dialogs.Asked);
+        Assert.False(File.Exists(ApoPresetPath));
+        Assert.Contains("mixes at 44100 Hz", vm.Eq.Status);
+
+        PickOutput(vm, 48000);
+        await vm.Eq.ApplyToApoAsync();
+        Assert.Contains("curve as a 3-tap FIR at 48000 Hz", _dialogs.Asked.Last().Message);
+        Assert.True(File.Exists(ApoPresetPath));
+
+        // Without a curve layer the rate does not matter: biquads are designed at the stream's.
+        vm.Eq.CurveEnabled = false;
+        PickOutput(vm, 44100);
+        await vm.Eq.ApplyToApoAsync();
+        Assert.StartsWith("Wrote ", vm.Eq.Status);
+        Assert.DoesNotContain("\"fir\"", File.ReadAllText(ApoPresetPath));
+    }
+
+    [Fact]
+    public async Task ApplyToApo_SaysSoWhenTheApoIsNotRegistered()
+    {
+        var vm = Vm();
+        vm.Eq.ApoRegistered = () => false;
+        await vm.Eq.NewProjectAsync();
+        _dialogs.Answer = true;
+        await vm.Eq.ApplyToApoAsync();
+        Assert.Contains("NOT registered", _dialogs.Asked.Last().Message);
+        Assert.True(File.Exists(ApoPresetPath));
+        Assert.Contains("not registered", vm.Eq.Status);
+    }
+
+    [Fact]
+    public async Task RemoveFromApo_MovesTheFileIntoARunFolder_NeverDeletesIt()
+    {
+        var vm = Vm();
+        await vm.Eq.NewProjectAsync();
+        _dialogs.Answer = true;
+        await vm.Eq.RemoveFromApoAsync();
+        Assert.Empty(_dialogs.Asked);
+        Assert.Contains("already plays its built-in curve", vm.Eq.Status);
+
+        Directory.CreateDirectory(Path.GetDirectoryName(ApoPresetPath)!);
+        File.WriteAllText(ApoPresetPath, "{\"mine\": 1}");
+        _dialogs.Answer = false;
+        await vm.Eq.RemoveFromApoAsync();
+        Assert.True(File.Exists(ApoPresetPath));
+        Assert.Equal("Not removed.", vm.Eq.Status);
+
+        _dialogs.Answer = true;
+        await vm.Eq.RemoveFromApoAsync();
+        Assert.False(File.Exists(ApoPresetPath));
+        var kept = Directory.GetFiles(_results, ApoPresetFile.PreviousName, SearchOption.AllDirectories);
+        Assert.Equal("{\"mine\": 1}", File.ReadAllText(Assert.Single(kept)));
+        Assert.Contains("built-in curve", vm.Eq.Status);
+    }
+
+    [Fact]
+    public void ApoPresetFile_DefaultPath_IsWhereTheApoLooks()
+    {
+        // Equalizer::DefaultPresetPath(): %ProgramData%\SystemEqualizer\apo_preset.json.
+        Assert.EndsWith(Path.Combine("SystemEqualizer", "apo_preset.json"), ApoPresetFile.DefaultPath());
+        // Never the default in these tests.
+        Assert.Equal(ApoPresetPath, Vm().ApoPresetForTests.Path);
     }
 
     // ── Layer 4: curve ──────────────────────────────────────────────────────

@@ -37,7 +37,7 @@
     <Grid RowDefinitions="Auto,*,Auto">
 
         <!-- ── Project bar ──────────────────────────────────────────────── -->
-        <Grid ColumnDefinitions="*,Auto,Auto,Auto,Auto,Auto">
+        <Grid ColumnDefinitions="*,Auto,Auto,Auto,Auto,Auto,Auto,Auto">
             <TextBlock Text="{Binding ProjectStatus}" Classes="Note" VerticalAlignment="Center"/>
             <Button Grid.Column="1" Content="New empty project" Command="{Binding NewProjectCommand}" Margin="4,2"/>
             <Button Grid.Column="2" Content="Open project..." Command="{Binding OpenProjectCommand}" Margin="4,2"/>
@@ -47,6 +47,11 @@
             <Button Grid.Column="5" Content="Apply to eq-daemon" Command="{Binding ApplyToDaemonCommand}" Margin="4,2"
                     Background="#2B3D4E"
                     ToolTip.Tip="Send the same chain to this project's own engine (eq-daemon, Linux / PipeWire): the filters (set_filters) and the curve layer as a FIR (set_fir). Not available on Windows yet: the daemon has no named pipe."/>
+            <Button Grid.Column="6" Content="Apply to Windows APO" Command="{Binding ApplyToApoCommand}" Margin="4,2"
+                    Background="#2B4E3D"
+                    ToolTip.Tip="Write the same chain to this repo's own Windows APO (Equalizer.dll), which reads %ProgramData%\SystemEqualizer\apo_preset.json and applies it within a second. A curve layer (FIR) needs the output's mix rate: press Refresh devices in Measure &amp; Test first. Does nothing until Equalizer.dll is registered on the device."/>
+            <Button Grid.Column="7" Content="APO: built-in curve" Command="{Binding RemoveFromApoCommand}" Margin="4,2"
+                    ToolTip.Tip="Move the Windows APO's preset file into a run folder, so the APO plays its built-in curve again."/>
         </Grid>
 
         <Grid Grid.Row="1" ColumnDefinitions="420,6,*" Margin="0,6,0,0">

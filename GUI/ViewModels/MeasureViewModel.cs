@@ -635,6 +635,12 @@ public sealed class MeasureViewModel : ReactiveObject
     internal string? MicCal => MicCalOrNull;
     internal string? Target => TargetOrNull;
     internal bool SessionActive => Session.IsActive;
+    internal ApoPresetFile ApoPreset =>
+        new(!string.IsNullOrWhiteSpace(_settings.ApoPresetPath) ? _settings.ApoPresetPath : ApoPresetFile.DefaultPath());
+    public ApoPresetFile ApoPresetForTests => ApoPreset;
+    /// <summary>The selected output's shared-mode mix rate; 0 until Refresh devices has read it.</summary>
+    internal int OutputMixRate => SelectedOutput?.MixRate ?? 0;
+    internal string OutputName => SelectedOutput?.Name ?? "";
     internal Task RunBusy(string what, Func<CancellationToken, Task> body) => Busy(what, body);
     internal void AddRun(RunEntry run) => Add(run);
 
