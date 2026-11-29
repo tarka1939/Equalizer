@@ -1167,7 +1167,14 @@ default. Moving towards the intended default, in order:
    five bells, three of them narrow modes (Q 6 to 10), the engine's
    delivered response is within 0.09 dB of flat (RMS 0.009) from 30 Hz to
    10 kHz; the same four wide bells without the FIR leave 4.55 dB
-   (`tests/test_autoeq_fir.py`). That room is built of biquads, so the
+   (`tests/test_autoeq_fir.py`). Through a WAV (`autoeq --ir`, 65536
+   samples) it is 0.87 dB worst from 30 to 400 Hz. A 16384-sample IR's
+   2.9 Hz bins under-read the 45 Hz mode by 3.4 dB, and there the bells,
+   while they were fitted to the same 1/12-octave data as the residual,
+   chased the modes as a cancelling -11 / +12 dB pair at 120 Hz; they are
+   fitted to a 1/3-octave smoothing of it now
+   (`test_autoeq_mode_fir_bells_do_not_cancel_on_a_short_ir`). Measure
+   long: a mode a few Hz wide needs a few hundred ms of IR. That room is built of biquads, so the
    default parametric fit inverts it exactly; the case for `--mode fir` is
    a real room, whose detail is not a handful of biquads, and that needs L3.
    *Changed from the plan:* Equalizer APO gets the precise part as a second

@@ -112,6 +112,12 @@ FIR_MODE_Q_RANGE = (0.4, 1.4)
 #: Smoothing the "fir" mode fits to: a precise FIR fitted to a 1/3-octave
 #: smoothed measurement could only be as precise as the smoothing.
 FIR_MODE_SMOOTHING = 1 / 12
+#: What the wide bells are fitted to in "fir" mode: that measurement smoothed
+#: again to 1/3 octave. Fitted to the 1/12-octave data they chase the narrow
+#: modes the FIR is there for, as opposing pairs (a -11 dB and a +12 dB bell
+#: at the same 120 Hz on test_autoeq_fir's room), spending headroom on
+#: nothing.
+FIR_MODE_BROAD_SMOOTHING = 1 / 3
 #: Spacing of the residual's points, and the log-f taper (octaves) that
 #: brings it to 0 dB at the ends of its range so nothing is held past them.
 RESIDUAL_POINTS_PER_OCTAVE = 48
@@ -423,8 +429,9 @@ def fit_auto(project: Dict, freqs: np.ndarray, magnitude_db: np.ndarray, **setti
 
     `mode` is "parametric" (the default: every correction is a biquad) or
     "fir": the filters are a few wide bells (FIR_MODE_FILTERS, Q within
-    FIR_MODE_Q_RANGE unless `filters` / `q_range` say otherwise) for the
-    broad shape, and what they leave -- the wanted correction minus their
+    FIR_MODE_Q_RANGE unless `filters` / `q_range` say otherwise) fitted to
+    the response smoothed again to FIR_MODE_BROAD_SMOOTHING, the broad
+    shape, and what they leave of the unsmoothed one -- the wanted correction minus their
     response, level removed, limited to +/-max_gain, tapered to 0 dB at the
     ends of `freq_range` (or of `fir_max_hz`, when lower) -- becomes
     ``auto.residual``: points 1/48 octave apart that the engine runs as part
@@ -445,8 +452,13 @@ def fit_auto(project: Dict, freqs: np.ndarray, magnitude_db: np.ndarray, **setti
          "fir_max_hz": None}
     s.update({k: v for k, v in settings.items() if v is not None})
     s["target"] = target.to_dict() if target is not None else None
+    broad_db = magnitude_db
+    if fir_mode:
+        _, broad_db = measurement.smooth_octave(np.asarray(freqs, dtype=float),
+                                                np.asarray(magnitude_db, dtype=float),
+                                                fraction=FIR_MODE_BROAD_SMOOTHING)
     curve = parametric.compute_parametric_correction(
-        freqs, magnitude_db, n_filters=int(s["filters"]),
+        freqs, broad_db, n_filters=int(s["filters"]),
         q_range=tuple(s["q_range"]), freq_range=tuple(s["freq_range"]),
         max_gain_db=float(s["max_gain"]), use_harman_target=bool(s["harman"]),
         harman_blend=float(s["harman_blend"]), auto_preamp=False,

@@ -1240,6 +1240,14 @@ jeszcze nie domyślny. Kroki w stronę zamierzonego ustawienia, po kolei:
    wąskich modów (Q 6 do 10), odpowiedź dostarczana przez silnik mieści się
    w 0,09 dB od płaskiej (RMS 0,009) od 30 Hz do 10 kHz; te same cztery
    szerokie dzwony bez FIR zostawiają 4,55 dB (`tests/test_autoeq_fir.py`).
+   Przez plik WAV (`autoeq --ir`, 65536 próbek) najgorzej 0,87 dB od 30 do
+   400 Hz. Prążki 2,9 Hz odpowiedzi impulsowej o 16384 próbkach zaniżają mod
+   45 Hz o 3,4 dB, a tam dzwony, dopóki były dopasowywane do tych samych
+   danych 1/12 oktawy co reszta, goniły mody jako znoszącą się parę
+   -11 / +12 dB przy 120 Hz; teraz są dopasowywane do ich wygładzenia 1/3
+   oktawy (`test_autoeq_mode_fir_bells_do_not_cancel_on_a_short_ir`).
+   Mierz długo: mod szeroki na kilka Hz wymaga kilkuset ms odpowiedzi
+   impulsowej.
    To pomieszczenie jest zbudowane z biquadów, więc domyślne dopasowanie
    parametryczne odwraca je dokładnie; argumentem za `--mode fir` jest
    prawdziwe pomieszczenie, którego szczegóły nie są garścią biquadów, a to

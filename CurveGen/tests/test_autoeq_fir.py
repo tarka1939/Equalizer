@@ -212,6 +212,43 @@ def test_autoeq_mode_fir_writes_project_config_and_preset(tmp_path, capsys):
     assert cfg.read_text().count("GraphicEQ:") == 1
 
 
+def test_autoeq_mode_fir_from_a_wav_corrects_the_modes(tmp_path):
+    """The whole CLI path (IR -> FFT -> 1/12-octave smoothing -> fit) on the
+    mode room: the engine's delivered response, judged against the true room."""
+    ir = write_ir(tmp_path / "room.wav")
+    proj = tmp_path / "p.json"
+    assert run(["autoeq", "--ir", ir, "--project", str(proj), "--mode", "fir",
+                "--fir-max-hz", "500"]) == 0
+    p = layers.load_project(str(proj))
+    rms, worst = flatness(p, 30.0, 400.0)
+    print(f"wav path, 30-400 Hz: rms {rms:.3f} worst {worst:.3f}")
+    assert worst < 1.5 and rms < 0.4
+    assert_no_cancelling_bells(p["auto"]["filters"])
+
+
+def test_autoeq_mode_fir_bells_do_not_cancel_on_a_short_ir(tmp_path):
+    """A 16384-sample IR (2.9 Hz bins, what vm/windows/make_rooms.py wrote)
+    is where the bells, fitted to the 1/12-octave data, became the pair."""
+    ir = write_ir(tmp_path / "room.wav", n=16384)
+    proj = tmp_path / "p.json"
+    assert run(["autoeq", "--ir", ir, "--project", str(proj), "--mode", "fir",
+                "--fir-max-hz", "500"]) == 0
+    assert_no_cancelling_bells(layers.load_project(str(proj))["auto"]["filters"])
+
+
+def assert_no_cancelling_bells(flt):
+    """Fitted to the 1/12-octave data from a WAV, the bells once chased the
+    modes as a cancelling pair (-11 dB Q 0.7 and +12 dB Q 1.4, both at
+    120 Hz), spending 23 dB of headroom on nothing; worst 3.4 dB from 30 to
+    400 Hz. Fitted to a 1/3-octave smoothing they follow the broad shape. Two
+    of opposite sign within an octave may still follow a dip next to a peak,
+    but together they stay under 10 dB."""
+    for a in flt:
+        for b in flt:
+            if a["gain_db"] * b["gain_db"] < 0 and abs(np.log2(a["fc"] / b["fc"])) <= 1.0:
+                assert abs(a["gain_db"]) + abs(b["gain_db"]) <= 10.0, flt
+
+
 def test_autoeq_default_is_still_parametric(tmp_path):
     ir = write_ir(tmp_path / "room.wav")
     proj = tmp_path / "p.json"
