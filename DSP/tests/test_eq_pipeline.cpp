@@ -1,6 +1,6 @@
 /*
  * test_eq_pipeline.cpp — Unit tests for DSP::EqPipeline, the combined
- * FIR (OverlapAdd) + IIR (Equalizer10Band) execution pipeline.
+ * FIR (PartitionedConvolver) + IIR (FilterBank) execution pipeline.
  *
  * Central correctness strategy throughout: EqPipeline must produce
  * bit-identical output to manually driving the same two sub-engines
@@ -16,13 +16,13 @@
  *   g++ -std=c++17 -Wall -Wextra -O2 -I.. -I../../Equalizer/kissfft-131.2.0 \
  *       -c ../EqPipeline.cpp -o EqPipeline.o
  *   g++ -std=c++17 -Wall -Wextra -O2 -I.. -I../../Equalizer/kissfft-131.2.0 \
- *       -c ../OverlapAdd.cpp -o OverlapAdd.o
+ *       -c ../PartitionedConvolver.cpp -o PartitionedConvolver.o
  *   g++ -std=c++17 -O2 -I../../Equalizer/kissfft-131.2.0 \
  *       -c ../../Equalizer/kissfft-131.2.0/kiss_fft.c -o kiss_fft.o
  *   g++ -std=c++17 -O2 -I../../Equalizer/kissfft-131.2.0 \
  *       -c ../../Equalizer/kissfft-131.2.0/kiss_fftr.c -o kiss_fftr.o
  *   g++ -std=c++17 -Wall -Wextra -O2 -I.. -c test_eq_pipeline.cpp -o test_eq_pipeline.o
- *   g++ EqPipeline.o OverlapAdd.o kiss_fft.o kiss_fftr.o test_eq_pipeline.o -o test_eq_pipeline
+ *   g++ EqPipeline.o PartitionedConvolver.o kiss_fft.o kiss_fftr.o test_eq_pipeline.o -o test_eq_pipeline
  *   ./test_eq_pipeline
  */
 #include "../EqPipeline.h"
@@ -86,6 +86,22 @@ std::array<float, DSP::Equalizer10Band::BandCount> SampleGains() {
     return g;
 }
 
+// The pipeline's IIR stage on its own: a FilterBank driven the way
+// EqPipeline::SetBandsPeaking drives it, with Equalizer10Band's call shape so
+// the references below read as before. (They used to be Equalizer10Band
+// itself, which FilterBank matched bit for bit until it went to double.)
+struct IirReference {
+    DSP::FilterBank bank;
+    void Prepare(float sampleRate, uint32_t channels) { bank.Prepare(sampleRate, channels); }
+    void SetBandsPeaking(const std::array<float, DSP::Equalizer10Band::BandCount>& centres,
+                         const std::array<float, DSP::Equalizer10Band::BandCount>& gains, float q) {
+        bank.SetPeakingBands(centres.data(), gains.data(), DSP::Equalizer10Band::BandCount, q);
+    }
+    void Process(const float* in, float* out, uint32_t frames, uint32_t channels) {
+        bank.Process(in, out, frames, channels);
+    }
+};
+
 std::vector<float> SampleTaps() {
     // An arbitrary, non-trivial (not identity, not symmetric) short FIR.
     return { 0.6f, 0.25f, -0.1f, 0.05f, -0.02f };
@@ -141,7 +157,7 @@ void EqPipeline_IirOnlyMatchesStandaloneEqualizer10Band() {
     CHECK(pipeline.Prepare(kSampleRate, kChannels, kFirBlockSize, kMaxImpulse));
     pipeline.SetBandsPeaking(DefaultCenters(), SampleGains(), 0.9f);
 
-    DSP::Equalizer10Band reference;
+    IirReference reference;
     reference.Prepare(kSampleRate, kChannels);
     reference.SetBandsPeaking(DefaultCenters(), SampleGains(), 0.9f);
 
@@ -156,7 +172,7 @@ void EqPipeline_IirOnlyMatchesStandaloneEqualizer10Band() {
         CHECK(actual[i] == expected[i]);
 }
 
-void EqPipeline_FirOnlyMatchesStandaloneOverlapAdd() {
+void EqPipeline_FirOnlyMatchesStandalonePartitionedConvolver() {
     DSP::EqPipeline pipeline;
     CHECK(pipeline.Prepare(kSampleRate, kChannels, kFirBlockSize, kMaxImpulse));
     auto taps = SampleTaps();
@@ -165,7 +181,7 @@ void EqPipeline_FirOnlyMatchesStandaloneOverlapAdd() {
     CHECK(pipeline.IsIirActive() == false);  // untouched by SetImpulseResponse
     CHECK(pipeline.GetLatencySamples() == kFirBlockSize - 1);
 
-    DSP::OverlapAdd reference;
+    DSP::PartitionedConvolver reference;
     CHECK(reference.Prepare(kFirBlockSize, kMaxImpulse, kChannels));
     CHECK(reference.SetImpulseResponse(taps.data(), static_cast<uint32_t>(taps.size())));
 
@@ -194,11 +210,11 @@ void EqPipeline_BothActiveRunsFirThenIir() {
     // EqPipeline.h claims. If the implementation ever ran IIR first, or
     // ran them on separate copies of the input instead of cascading, this
     // comparison would diverge.
-    DSP::OverlapAdd referenceFir;
+    DSP::PartitionedConvolver referenceFir;
     CHECK(referenceFir.Prepare(kFirBlockSize, kMaxImpulse, kChannels));
     CHECK(referenceFir.SetImpulseResponse(taps.data(), static_cast<uint32_t>(taps.size())));
 
-    DSP::Equalizer10Band referenceIir;
+    IirReference referenceIir;
     referenceIir.Prepare(kSampleRate, kChannels);
     referenceIir.SetBandsPeaking(DefaultCenters(), SampleGains(), 0.9f);
 
@@ -218,7 +234,7 @@ void EqPipeline_BothActiveRunsFirThenIir() {
     // alone on the same input (otherwise this test could pass vacuously,
     // e.g. if FIR were silently skipped).
     std::vector<float> iirOnly(input.size());
-    DSP::Equalizer10Band iirOnlyRef;
+    IirReference iirOnlyRef;
     iirOnlyRef.Prepare(kSampleRate, kChannels);
     iirOnlyRef.SetBandsPeaking(DefaultCenters(), SampleGains(), 0.9f);
     iirOnlyRef.Process(input.data(), iirOnly.data(), 500, kChannels);
@@ -243,7 +259,7 @@ void EqPipeline_ClearImpulseResponseFallsBackToIirOnly() {
     CHECK(pipeline.IsIirActive() == true);  // untouched by ClearImpulseResponse
     CHECK(pipeline.GetLatencySamples() == 0u);
 
-    DSP::Equalizer10Band reference;
+    IirReference reference;
     reference.Prepare(kSampleRate, kChannels);
     reference.SetBandsPeaking(DefaultCenters(), SampleGains(), 0.9f);
 
@@ -279,9 +295,9 @@ void EqPipeline_SetImpulseResponseRejectsOversizedTaps() {
     CHECK(pipeline.IsFirActive() == false);
 }
 
-void EqPipeline_RePrepareResetsFirButPreservesIir() {
+void EqPipeline_RePrepareResetsFirAndRedesignsIir() {
     // Regression test for a real behavioral difference between the two
-    // sub-engines: OverlapAdd::Prepare() always reinstalls an identity
+    // sub-engines: PartitionedConvolver::Prepare() always reinstalls an identity
     // filter (so FIR necessarily goes inactive on re-Prepare), but
     // Equalizer10Band::Prepare() (-> Biquad::Prepare()) only resizes
     // per-channel filter history and never touches configured
@@ -306,24 +322,15 @@ void EqPipeline_RePrepareResetsFirButPreservesIir() {
     CHECK(pipeline.IsFirActive() == false);   // FIR: necessarily reset
     CHECK(pipeline.IsIirActive() == true);    // IIR: must survive
 
-    // And IIR must still actually apply the previously-configured
-    // coefficients, not just report itself active -- compare against a
-    // reference engine driven through the exact same sequence (Prepare at
-    // the original rate, SetBandsPeaking, then re-Prepare at the new rate
-    // *without* re-calling SetBandsPeaking). This reference is NOT
-    // "SetBandsPeaking recomputed for 44100 Hz": Biquad's coefficients are
-    // computed once, at SetPeaking() time, from whatever sample rate was
-    // active *then* (see DSP/Biquad.cpp's omega = 2*pi*centerHz/sr), and
-    // Prepare() never recomputes them. So the correct expectation after a
-    // sample-rate-only re-Prepare is "still filtering with the *old*
-    // rate's coefficients", exactly matching pre-existing
-    // Equalizer10Band behavior (and pipewire_backend.cpp's
-    // OnParamChanged(), which never re-sends set_bands on a format
-    // change) -- not "coefficients magically re-tuned to the new rate".
-    DSP::Equalizer10Band reference;
-    reference.Prepare(kSampleRate, kChannels);
-    reference.SetBandsPeaking(DefaultCenters(), SampleGains(), 0.9f);
+    // And IIR must still apply the configured curve -- redesigned for the
+    // new rate. FilterBank keeps the specs and redesigns them in Prepare(),
+    // so the reference is the same curve designed at 44.1 kHz. (Before
+    // FilterBank, Biquad kept the old rate's coefficients and this test
+    // pinned that; the PipeWire backend then had to redesign by hand, which
+    // its first live run found missing -- F9.)
+    IirReference reference;
     reference.Prepare(44100.0f, kChannels);
+    reference.SetBandsPeaking(DefaultCenters(), SampleGains(), 0.9f);
 
     auto input = GenerateTestSignal(200, kChannels, 7);
     std::vector<float> actual(input.size());
@@ -336,7 +343,7 @@ void EqPipeline_RePrepareResetsFirButPreservesIir() {
 
 // A Process() call whose `channels` disagrees with what Prepare() was given
 // must pass audio through, not leave the output buffer alone. Previously the
-// call fell through to the stage dispatch, where OverlapAdd::Process()'s own
+// call fell through to the stage dispatch, where PartitionedConvolver::Process()'s own
 // channel guard returned without writing anything -- so with FIR active the
 // caller got back whatever uninitialised or stale data its buffer held, while
 // every other degenerate case in this class degrades to passthrough.
@@ -429,22 +436,58 @@ void EqPipeline_NonFiniteTapsAreRejected() {
 
 }  // namespace
 
+// A list of filters that take no gain (here a lone low-pass) is a real
+// curve: it used to leave the IIR stage inactive, i.e. passthrough.
+void EqPipeline_GainlessFiltersAndChannelGainsActivateIir() {
+    DSP::EqPipeline pipeline;
+    CHECK(pipeline.Prepare(kSampleRate, kChannels, kFirBlockSize, kMaxImpulse));
+    DSP::FilterSpec lp;
+    lp.type = DSP::FilterType::LowPass;
+    lp.fc = 1000.0f;
+    lp.q = 0.7071f;
+    CHECK(pipeline.SetFilters(&lp, 1));
+    CHECK(pipeline.IsIirActive());
+
+    DSP::FilterBank ref;
+    ref.Prepare(kSampleRate, kChannels);
+    CHECK(ref.SetFilters(&lp, 1));
+    auto input = GenerateTestSignal(256, kChannels, 11);
+    std::vector<float> a(input.size()), b(input.size());
+    pipeline.Process(input.data(), a.data(), 256, kChannels);
+    ref.Process(input.data(), b.data(), 256, kChannels);
+    CHECK(a == b);
+    CHECK(a != input);
+
+    // A zero-gain peaking filter is still nothing; a channel gain is not.
+    DSP::FilterSpec pk;
+    pk.gainDb = 0.0f;
+    CHECK(pipeline.SetFilters(&pk, 1));
+    CHECK(!pipeline.IsIirActive());
+    const float gains[2] = { 0.0f, -2.0f };
+    CHECK(pipeline.SetFilters(&pk, 1, gains, 2));
+    CHECK(pipeline.IsIirActive());
+    lp.enabled = false;
+    CHECK(pipeline.SetFilters(&lp, 1));
+    CHECK(!pipeline.IsIirActive());
+}
+
 int main() {
     RUN_TEST(EqPipeline_DefaultsToPassthrough);
     RUN_TEST(EqPipeline_UnpreparedIsPassthrough);
     RUN_TEST(EqPipeline_AllZeroGainsLeavesIirInactive);
     RUN_TEST(EqPipeline_NonZeroGainActivatesIir);
     RUN_TEST(EqPipeline_IirOnlyMatchesStandaloneEqualizer10Band);
-    RUN_TEST(EqPipeline_FirOnlyMatchesStandaloneOverlapAdd);
+    RUN_TEST(EqPipeline_FirOnlyMatchesStandalonePartitionedConvolver);
     RUN_TEST(EqPipeline_BothActiveRunsFirThenIir);
     RUN_TEST(EqPipeline_ClearImpulseResponseFallsBackToIirOnly);
     RUN_TEST(EqPipeline_ResetPreservesActiveFlagsAndConfiguration);
     RUN_TEST(EqPipeline_SetImpulseResponseRejectsOversizedTaps);
-    RUN_TEST(EqPipeline_RePrepareResetsFirButPreservesIir);
+    RUN_TEST(EqPipeline_RePrepareResetsFirAndRedesignsIir);
     RUN_TEST(EqPipeline_ChannelMismatchIsPassthroughNotUntouched);
     RUN_TEST(EqPipeline_ChannelMismatchInPlaceLeavesDataIntact);
     RUN_TEST(EqPipeline_NullBuffersAreIgnored);
     RUN_TEST(EqPipeline_NonFiniteTapsAreRejected);
+    RUN_TEST(EqPipeline_GainlessFiltersAndChannelGainsActivateIir);
 
     std::printf("\n%d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;

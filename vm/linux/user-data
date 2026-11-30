@@ -1,0 +1,17 @@
+#cloud-config
+# Seeded by create_vm.py. Kept minimal on purpose: provisioning runs over SSH
+# (provision.sh) so its output is visible and it can be re-run.
+hostname: eq-linux
+timezone: UTC
+ssh_pwauth: false
+disable_root: true
+users:
+  - name: eq
+    gecos: Equalizer test runner
+    groups: [sudo, audio]
+    shell: /bin/bash
+    sudo: "ALL=(ALL) NOPASSWD:ALL"
+    lock_passwd: true
+    ssh_authorized_keys:
+      - @SSH_PUBKEY@
+package_update: false

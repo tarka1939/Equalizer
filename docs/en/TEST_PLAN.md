@@ -1,5 +1,7 @@
 # Test plan
 
+*English · [Polski](../pl/TEST_PLAN.md)*
+
 End-to-end verification plan for System Equalizer, from a cold checkout through
 a real acoustic room-correction loop.
 
@@ -15,6 +17,9 @@ Related documents:
 - [`README.md`](README.md) — build overview.
 - [`TEST_RESULTS.md`](TEST_RESULTS.md) — what actually happened when this
   plan was executed, including the Phase 3 numbers.
+- [`LIVE_TEST_PLAN.md`](LIVE_TEST_PLAN.md) — verification against the running
+  audio engine. Phases 0–2 here are its gate; its digital loopback checks give
+  Phases 3 and 4 an exact pass criterion.
 
 ---
 
@@ -39,7 +44,7 @@ deliverable. Phase 4 is optional and mutates machine-global registry state.
 | `daemon/pipewire_backend.cpp` | Never compiled — no `libpipewire-0.3-dev` on any machine used so far. Unproven. |
 | Windows daemon audio | `wasapi_backend.h` is a stub; `Open()` logs and returns `false`. |
 | Windows IPC (daemon ↔ GUI) | Unimplemented on both ends (`ARCHITECTURE.md` §7.2). The GUI's **Connect** button cannot succeed on Windows — this is expected, not a defect. |
-| FIR / convolution path | `set_fir` exists in the daemon, but nothing in CurveGen or the GUI generates taps, so it has no producer. |
+| FIR / convolution path | Its one producer is an EQ project's curve layer (`curvegen/fir.py`, minimum phase, 16384 taps by default, at most 65536), sent by `eq-curvegen send` and the GUI's **Apply to eq-daemon**. The taps are designed for one sample rate. Room correction itself still goes through filters, not FIR. |
 | Sweep deconvolution | Not implemented. See the warning in Phase 3. |
 
 ---
@@ -143,7 +148,7 @@ for %C in (Release Debug) do for %P in (x64 Win32) do msbuild Equalizer\Equalize
 > header in `<ClCompile>` produced an `Equalizer.obj` that collided with the
 > real one and made the link fail **intermittently**. And both `.vcxproj` files
 > need `<LanguageStandard>stdcpp17</LanguageStandard>` plus `runtimeobject.lib`.
-> See the gotchas in [`CLAUDE.md`](CLAUDE.md).
+> See the gotchas in [`CLAUDE.md`](../../CLAUDE.md).
 
 ### 1.3 Windows-only test suites
 
@@ -182,12 +187,14 @@ pointless.
 **Expected:**
 
 ```
-88 passed, 1 warning
+188 passed, 2 warnings
 ```
 
-The single warning is expected: `test_output_length_matches_bands` deliberately
-requests a 20 Hz band from a measurement that starts at 23.4 Hz, exercising the
-out-of-range warning. A warning here is the feature working.
+Both warnings are expected, and both are the feature working:
+`test_output_length_matches_bands` deliberately requests a 20 Hz band from a
+measurement that starts at 23.4 Hz, exercising the out-of-range warning; and
+`test_parametric.py` feeds the parametric solver an already-flat response,
+exercising its "placed no filters" warning.
 
 ### 1.5 GUI
 
@@ -263,7 +270,7 @@ print("wrote synthetic_ir.wav")
 ### 2.2 Run the pipeline against it
 
 ```cmd
-.venv\Scripts\eq-curvegen.exe eqapo --input synthetic_ir.wav --ir --output synthetic_config.txt
+.venv\Scripts\eq-curvegen.exe eqapo --input synthetic_ir.wav --ir --mode graphic --output synthetic_config.txt
 ```
 
 **Expected — these are measured values, tolerance ±0.3 dB:**
@@ -379,22 +386,23 @@ installed on that machine.
 
 ```cmd
 pip install sounddevice
-python -c "import sounddevice; print(sounddevice.query_devices())"
+python capture.py --list
 ```
 
-Set `OUT_DEV` / `IN_DEV` at the top of `CurveGen/tools/capture.py` from that
-listing, then, **from that directory** (`capture.py` imports `sweep` as a
-sibling):
+Run both **from `CurveGen/tools`** (`capture.py` imports `sweep` as a
+sibling). Pick the playback device and microphone from that listing by any
+unique part of their names (defaults: `OUT_DEV` / `IN_DEV` at the top of
+`capture.py`):
 
 ```cmd
-python capture.py room_before.wav 0.10
+python capture.py room_before.wav 0.10 --out-dev DC04U --in-dev "Zestaw mikrofonów"
 ```
 
 The second argument is playback amplitude. `capture.py` prints input peak and
 SNR per take and flags clipping — aim for a peak near −6 dBFS. Run a short
 ladder (0.06 / 0.10 / 0.13) and keep the best. If nothing gives both adequate
 peak and SNR, the room is too noisy; measure later rather than pushing the
-level. See [`CurveGen/tools/README.md`](CurveGen/tools/README.md).
+level. See [`curvegen-tools.md`](curvegen-tools.md).
 
 **Expected (either option):** a WAV whose peak is clearly visible near the
 start. Any peak position is fine — the loader centres it internally before
@@ -410,8 +418,12 @@ windowing.
 ### 3.2 Generate the correction curve
 
 ```cmd
-.venv\Scripts\eq-curvegen.exe eqapo --input room_before.wav --ir --harman --output room_curve.txt
+.venv\Scripts\eq-curvegen.exe eqapo --input room_before.wav --ir --harman --mode graphic --output room_curve.txt
 ```
+
+(`--mode graphic` because this procedure, and every run recorded against it,
+uses the fixed 10-band grid. Since 2026-11-28 `eqapo`'s default is
+`parametric`, the best-fit auto-EQ described below.)
 
 **Expected:** a per-band table plus `room_curve.txt`. Sanity-check it before
 listening:
@@ -428,11 +440,11 @@ Add `--max-gain 6` for a gentler first attempt, and `--q <value>` if you intend
 to change Q — it feeds both the solved gains and the headroom calculation, so
 they stay consistent.
 
-#### Optional: parametric mode
+#### Parametric mode (best-fit auto-EQ, `eqapo`'s default)
 
 The command above fits ten filters to the fixed ISO band centres at one shared
-Q. `--mode parametric` lets the solver choose each filter's centre frequency
-and Q instead:
+Q. `--mode parametric` -- the default when `--mode` is left out -- lets the
+solver choose each filter's centre frequency and Q instead:
 
 ```cmd
 .venv\Scripts\eq-curvegen.exe eqapo --input room_before.wav --ir --mode parametric --output room_curve.txt
@@ -443,10 +455,14 @@ Fc and Q — and a config whose `Filter` lines carry differing `Q` values. This
 fits real rooms considerably better, especially narrow low-frequency modes,
 which the fixed grid cannot place a filter on at all.
 
-**It only works through Equalizer APO.** The JSON preset schema and this
-project's own `DSP::Equalizer10Band` are both fixed at ten bands with a single
-shared Q, so `measure` has no parametric mode and a parametric curve cannot be
-loaded into the GUI or the daemon. See `ARCHITECTURE.md` §6.
+**Equalizer APO applies it, and so does the daemon.** `measure`'s preset
+(schema version 1) is ten bands at one shared Q, so `measure` has no
+parametric mode. To put a parametric curve on this project's own engine, go
+through an EQ project: `eq-curvegen autoeq --ir ... --project eq.json
+--preset engine.json` writes the fitted chain as a version-2 filter preset,
+and `eq-curvegen send --preset engine.json` loads it with `set_filters`
+(`DSP::FilterBank`). A per-channel correction gets there too: see the
+next section. See `ARCHITECTURE.md` §6.
 
 #### Optional: per-channel (left/right) correction
 
@@ -554,11 +570,16 @@ endpoint) → §3 (verify loaded) → §4/§5 (disable and uninstall).
 
 **Expected audibly:** the built-in default curve is a "smiley" — +5 dB at
 31 Hz, +3 at 62, +2 at 125, flat mids, +2 at 4 kHz, +3 at 8 kHz, +5 at 16 kHz.
-Bass and treble should lift noticeably versus bypass.
+Bass and treble should lift noticeably versus bypass. That is a weak test;
+[`LIVE_TEST_PLAN.md`](LIVE_TEST_PLAN.md) L4 measures the curve through the
+endpoint's loopback and holds it to ±0.25 dB.
 
 **If audio goes silent**, unlock the endpoint and restore per §4 immediately.
-There is no IPC to the APO on Windows, so the curve is compiled-in — it is not
-adjustable at runtime.
+There is no IPC to the APO on Windows. Without a preset file the curve is
+the compiled-in one; to change it at runtime, put a version-1/2 preset in
+`%ProgramData%\SystemEqualizer\apo_preset.json` (`ARCHITECTURE.md` §3), which
+the APO picks up within about a second. Delete the file to get the
+compiled-in curve back.
 
 ### 4.3 Known limitations
 
@@ -612,10 +633,10 @@ sudo apt install cmake libpipewire-0.3-dev && cmake -B build -DCMAKE_BUILD_TYPE=
 [ ] 1.2  Equalizer.dll .......... all 4 configurations build
 [ ] 1.3  RegistryUtilTests ...... 28 checks, 0 failures
 [ ] 1.3  ComExportsTests ........ 42 checks, 0 failures
-[ ] 1.4  pytest ................. 88 passed, 1 expected warning
+[ ] 1.4  pytest ................. 188 passed, 2 expected warnings
 [ ] 1.5  GUI .................... 0 warnings, 0 errors
 [ ] 1.6  eq-daemon ............ starts, exits 1 on the IPC stub
-[ ] 2.2  Synthetic curve ........ 125 Hz ≈ -9.6, 2 kHz ≈ +4.1
+[ ] 2.2  Synthetic curve ........ 125 Hz ≈ -9.0, 2 kHz ≈ +4.8, preamp -4.07
 [ ] 3.1  "Before" IR captured from REW
 [ ] 3.2  Curve generated, no bands pinned at the clip limit
 [ ] 3.3  Curve applied in Equalizer APO, no clipping

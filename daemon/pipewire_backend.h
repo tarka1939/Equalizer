@@ -30,43 +30,55 @@
  * BeginReconfigure()/EndReconfigure() fence it off; see the .cpp for the
  * handshake and why it is correct.
  *
- * !! UNVERIFIED AGAINST A REAL BUILD !!
+ * BUILD AND RUN HISTORY
  *
- * No machine that has touched this repo so far has had libpipewire-0.3 dev
- * headers, so this backend has never been compiled, let alone run. Reviewing
- * it against the PipeWire API turned up two things that mean it cannot have
- * been:
+ * For a long time no machine that touched this repo had libpipewire-0.3 dev
+ * headers, so this file was reviewed against the PipeWire API but never
+ * compiled. That review fixed both event-callback signatures and a mix-up
+ * between pw_filter_get_dsp_buffer() and the pw_filter_dequeue_buffer() API.
  *
- *   - Both event callbacks had the wrong signatures. pw_filter_events::process
- *     is `void (*)(void *data, struct spa_io_position *position)` and
- *     ::param_changed is `void (*)(void *data, void *port_data, uint32_t id,
- *     const struct spa_pod *param)`; they were declared with one and three
- *     parameters respectively. Assigning those into the events struct is a
- *     function-pointer type mismatch, i.e. a compile error.
+ * The first real compile (Ubuntu 24.04, PipeWire 1.0.5, GCC 13, in the
+ * eq-linux test VM -- see docs/en/vm.md) still failed, on three things a
+ * reading had missed:
+ *   - `struct spa_pod` was forward-declared *inside* namespace eq, which
+ *     declares a new type eq::spa_pod, so OnParamChanged's signature matched
+ *     nothing PipeWire declares;
+ *   - designated initializers for pw_filter_events out of declaration order
+ *     (an error in C++; and C++17 has no designated initializers at all);
+ *   - spa_format_audio_raw_build() takes a non-const info in 1.0.x.
  *
- *   - The RT callback mixed two different buffer APIs: it called
- *     pw_filter_get_dsp_buffer() (which returns the sample array for a
- *     MAP_BUFFERS DSP port) and cast the result to `struct pw_buffer *`, then
- *     dereferenced `->buffer->datas[0]`. That is the shape of the
- *     pw_filter_dequeue_buffer() API, not this one.
+ * Its first run then showed the daemon never learned the graph's sample
+ * rate: the DSP ports' format carries none, so OnParamChanged() never fired
+ * with one, and the curve stayed designed for 48 kHz on any graph (0.9 dB of
+ * error at 44.1 kHz). OnProcess() now reads position->clock.rate instead,
+ * and the control thread redesigns the bands after re-preparing.
  *
- * Both are corrected here from the documented API, but corrected *by reading*,
- * not by building. Treat the PipeWire-facing parts of this file as unproven
- * until someone compiles and runs it on a Linux host with
- * `libpipewire-0.3-dev` installed. The threading structure above is
- * independent of that and stands on its own.
+ * And it crashed on the way out (SIGSEGV, about every second run).
+ * Close() runs pw_main_loop_quit() on the main thread, which executes code
+ * inside the SPA loop plugin; the loop thread could wake on that quit, tear
+ * down and pw_deinit() -- unloading the plugin -- before the main thread had
+ * returned through it. Close() and TearDown() now share m_lifecycleMutex.
+ *
+ * LIVE_TEST_PLAN.md L5.3/L5.4 are the regression test: bypass bit-exact, and
+ * the IIR, preamp, FIR and rate-change paths within 0.05 dB of CurveGen's
+ * model in a live graph. Proven on PipeWire 1.0.5 only.
  */
 #include "audio_backend.h"
 
 #include <atomic>
 #include <cstdint>
+#include <mutex>
 #include <thread>
 
-// forward-declare PipeWire types so the header stays lean
+// Forward-declare PipeWire types so the header stays lean. These must stay at
+// global scope: declared inside `namespace eq` they would name new types
+// (`eq::spa_pod`), and the callback signatures below would then match nothing
+// PipeWire declares -- which is how this file first failed to compile.
 struct pw_main_loop;
 struct pw_filter;
 struct pw_stream;
 struct spa_io_position;
+struct spa_pod;
 
 namespace eq {
 
@@ -81,8 +93,15 @@ public:
 
 private:
     // PipeWire opaque handles
-    pw_main_loop* m_loop   = nullptr;
+    pw_main_loop* m_loop   = nullptr;   // written under m_lifecycleMutex
     pw_filter*    m_filter = nullptr;
+
+    // Serialises Close() (main thread) against Open()'s teardown (loop
+    // thread). Close() calls pw_main_loop_quit(), which executes code inside
+    // the SPA loop plugin on the caller's thread; teardown ends in
+    // pw_deinit(), which unloads that plugin. See Close().
+    std::mutex m_lifecycleMutex;
+    void TearDown();
 
     // Audio ports (stereo in + out)
     void* m_in_L  = nullptr;
@@ -114,7 +133,12 @@ private:
     void BeginReconfigure();
     void EndReconfigure();
 
-    // ── Pending format change, published by OnParamChanged ────────────────
+    // ── Pending rate change ───────────────────────────────────────────────
+    // Published by OnProcess() from position->clock.rate (the graph rate),
+    // consumed by ControlLoop(). Atomics only: the RT side may not lock, so it
+    // does not wake the control thread either -- ControlLoop()'s 200 ms wait
+    // backstop picks the change up. m_pendingRate starts at the rate Open()
+    // prepares for, so a graph already running at 48 kHz causes no re-Prepare.
     std::atomic<bool>     m_formatChanged{false};
     std::atomic<uint32_t> m_pendingRate{48000};
 

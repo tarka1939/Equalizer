@@ -8,8 +8,8 @@
         x:Class="EqualizerGUI.Views.MainWindow"
         x:DataType="vm:MainViewModel"
         Title="System Equalizer"
-        Width="900" Height="600"
-        MinWidth="700" MinHeight="480"
+        Width="1200" Height="800"
+        MinWidth="900" MinHeight="560"
         Background="#1A1A2E">
 
     <Window.Styles>
@@ -33,7 +33,9 @@
         </Style>
     </Window.Styles>
 
-    <Grid RowDefinitions="Auto,*,Auto,Auto" Margin="16">
+    <TabControl Margin="8,4,8,8">
+    <TabItem Header="Equalizer">
+    <Grid RowDefinitions="Auto,*,Auto,Auto" Margin="8">
 
         <!-- ── Toolbar ───────────────────────────────────────────────────── -->
         <StackPanel Grid.Row="0" Orientation="Horizontal" Spacing="8" Margin="0,0,0,12">
@@ -105,4 +107,19 @@
         </Grid>
 
     </Grid>
+    </TabItem>
+
+    <!-- Live tests (LIVE_TEST_PLAN.md L2/L3), see GUI_LIVE_TESTS.md. Nothing
+         on this tab plays audio without a button press and a confirmation. -->
+    <TabItem Header="Measure &amp; Test">
+        <views:MeasureView DataContext="{Binding Measure}" Margin="8"/>
+    </TabItem>
+
+    <!-- EQ layers: auto-EQ + ISO graphic + user parametric, one combined
+         Equalizer APO config. Plays nothing; Apply goes through the
+         Measure & Test tab's test session. -->
+    <TabItem Header="EQ">
+        <views:EqLayersView DataContext="{Binding Measure.Eq}" Margin="8"/>
+    </TabItem>
+    </TabControl>
 </Window>

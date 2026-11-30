@@ -1,0 +1,240 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:EqualizerGUI.ViewModels"
+             xmlns:views="using:EqualizerGUI.Views"
+             xmlns:models="using:EqualizerGUI.Models"
+             xmlns:services="using:EqualizerGUI.Services"
+             x:Class="EqualizerGUI.Views.MeasureView"
+             x:DataType="vm:MeasureViewModel">
+
+    <UserControl.Styles>
+        <Style Selector="TextBlock">
+            <Setter Property="Foreground" Value="#D0D0E8"/>
+            <Setter Property="FontSize" Value="12"/>
+        </Style>
+        <Style Selector="TextBlock.Head">
+            <Setter Property="FontSize" Value="13"/>
+            <Setter Property="FontWeight" Value="Bold"/>
+            <Setter Property="Foreground" Value="#C8B8FF"/>
+            <Setter Property="Margin" Value="0,6,0,2"/>
+        </Style>
+        <Style Selector="TextBlock.Note">
+            <Setter Property="Foreground" Value="#9090B0"/>
+            <Setter Property="FontSize" Value="11"/>
+            <Setter Property="TextWrapping" Value="Wrap"/>
+        </Style>
+        <Style Selector="Expander">
+            <Setter Property="HorizontalAlignment" Value="Stretch"/>
+        </Style>
+        <Style Selector="Button">
+            <Setter Property="Margin" Value="0,2"/>
+        </Style>
+        <Style Selector="Button.Play">
+            <Setter Property="Background" Value="#3D2B4E"/>
+        </Style>
+    </UserControl.Styles>
+
+    <Grid ColumnDefinitions="360,6,*" RowDefinitions="*,Auto">
+
+        <!-- ── Left: controls, in test order ─────────────────────────────── -->
+        <ScrollViewer Grid.Column="0" Grid.Row="0" HorizontalScrollBarVisibility="Disabled">
+            <StackPanel Spacing="4" Margin="0,0,10,0">
+
+                <Expander Header="0. Setup (tool paths)" IsExpanded="False">
+                    <StackPanel Spacing="3">
+                        <TextBlock Text="Python (the repo's .venv\Scripts\python.exe)"/>
+                        <Grid ColumnDefinitions="*,Auto">
+                            <TextBox Text="{Binding PythonPath}"/>
+                            <Button Grid.Column="1" Content="..." Command="{Binding BrowsePythonCommand}"/>
+                        </Grid>
+                        <TextBlock Text="CurveGen folder"/>
+                        <Grid ColumnDefinitions="*,Auto">
+                            <TextBox Text="{Binding CurveGenDir}"/>
+                            <Button Grid.Column="1" Content="..." Command="{Binding BrowseCurveGenCommand}"/>
+                        </Grid>
+                        <TextBlock Text="Results folder"/>
+                        <Grid ColumnDefinitions="*,Auto">
+                            <TextBox Text="{Binding ResultsRoot}"/>
+                            <Button Grid.Column="1" Content="..." Command="{Binding BrowseResultsCommand}"/>
+                        </Grid>
+                        <TextBlock Text="Equalizer APO config folder"/>
+                        <Grid ColumnDefinitions="*,Auto">
+                            <TextBox Text="{Binding EqApoConfigDir}"/>
+                            <Button Grid.Column="1" Content="..." Command="{Binding BrowseEqApoCommand}"/>
+                        </Grid>
+                    </StackPanel>
+                </Expander>
+
+                <TextBlock Classes="Head" Text="1. Devices"/>
+                <Button Content="Refresh devices (silent)" Command="{Binding RefreshDevicesCommand}"/>
+                <TextBlock Text="Playback (speaker)"/>
+                <ComboBox ItemsSource="{Binding OutputDevices}" SelectedItem="{Binding SelectedOutput}" HorizontalAlignment="Stretch"/>
+                <TextBlock Text="Microphone"/>
+                <ComboBox ItemsSource="{Binding InputDevices}" SelectedItem="{Binding SelectedInput}" HorizontalAlignment="Stretch"/>
+                <TextBlock Classes="Note" Text="Mix rates are shown in brackets; playback and microphone should match (the tools resample nothing)."/>
+
+                <TextBlock Classes="Head" Text="2. Microphone calibration"/>
+                <Grid ColumnDefinitions="*,Auto,Auto">
+                    <TextBox Text="{Binding MicCalPath}" Watermark="(none) .txt / .frd, 'Hz dB' per line"/>
+                    <Button Grid.Column="1" Content="..." Command="{Binding BrowseMicCalCommand}"/>
+                    <Button Grid.Column="2" Content="Clear" Command="{Binding ClearMicCalCommand}"/>
+                </Grid>
+                <TextBlock Classes="Note" Text="{Binding MicCalStatus}"/>
+                <TextBlock Classes="Note" Text="{Binding AnechoicNote}" Foreground="#C0A060"/>
+
+                <TextBlock Classes="Head" Text="3. Level and channel"/>
+                <Slider Minimum="{Binding MinLevelDb}" Maximum="{Binding MaxLevelDb}"
+                        Value="{Binding LevelDb}" SmallChange="1" LargeChange="3"
+                        TickFrequency="1" IsSnapToTickEnabled="True"/>
+                <TextBlock Text="{Binding LevelText}" FontWeight="Bold"/>
+                <TextBlock Classes="Note" Text="Starts at -30 dBFS every time the GUI opens; capped at -6 dBFS. Every sweep asks for confirmation first."/>
+                <Grid ColumnDefinitions="Auto,*" Margin="0,2">
+                    <TextBlock Text="Channel " VerticalAlignment="Center"/>
+                    <ComboBox Grid.Column="1" ItemsSource="{Binding ChannelOptions}" SelectedIndex="{Binding ChannelIndex}" HorizontalAlignment="Stretch"/>
+                </Grid>
+                <Button Classes="Play" Content="Level check (one quiet sweep)" Command="{Binding LevelCheckCommand}"/>
+
+                <TextBlock Classes="Head" Text="4. Acoustic measurement (L3)"/>
+                <Grid ColumnDefinitions="Auto,*" Margin="0,2">
+                    <TextBlock Text="Method " VerticalAlignment="Center"/>
+                    <ComboBox Grid.Column="1" ItemsSource="{Binding MethodNames}" SelectedIndex="{Binding MethodIndex}" HorizontalAlignment="Stretch"/>
+                </Grid>
+                <Grid ColumnDefinitions="Auto,*,Auto,*" Margin="0,2" IsVisible="{Binding IsNoise}">
+                    <TextBlock Text="Noise " VerticalAlignment="Center"/>
+                    <ComboBox Grid.Column="1" ItemsSource="{Binding NoiseNames}" SelectedIndex="{Binding NoiseIndex}" HorizontalAlignment="Stretch"/>
+                    <TextBlock Grid.Column="2" Text="  seconds " VerticalAlignment="Center"/>
+                    <NumericUpDown Grid.Column="3" Value="{Binding NoiseDur}" Minimum="1" Maximum="60" Increment="1"/>
+                </Grid>
+                <Expander Header="Compare methods (one take each, overlaid)">
+                    <StackPanel Spacing="2">
+                        <WrapPanel>
+                            <CheckBox Content="Sweep" IsChecked="{Binding CompareSweep}" Margin="0,0,10,0"/>
+                            <CheckBox Content="MLS" IsChecked="{Binding CompareMls}" Margin="0,0,10,0"/>
+                            <CheckBox Content="Noise" IsChecked="{Binding CompareNoise}"/>
+                        </WrapPanel>
+                        <Grid ColumnDefinitions="Auto,*">
+                            <TextBlock Text="MLS order " VerticalAlignment="Center"/>
+                            <NumericUpDown Grid.Column="1" Value="{Binding MlsOrder}" Minimum="10" Maximum="20" Increment="1" FormatString="0"/>
+                        </Grid>
+                        <TextBlock Classes="Note" Text="Uses the noise colour and duration above, and the first selected channel. Plots each response, the difference from the sweep, and the noise coherence."/>
+                        <Button Classes="Play" Content="Compare methods" Command="{Binding CompareMethodsCommand}"/>
+                    </StackPanel>
+                </Expander>
+                <Grid ColumnDefinitions="Auto,*,Auto,*" Margin="0,2">
+                    <TextBlock Text="Takes " VerticalAlignment="Center"/>
+                    <NumericUpDown Grid.Column="1" Value="{Binding Takes}" Minimum="1" Maximum="10" Increment="1" FormatString="0"/>
+                    <TextBlock Grid.Column="2" Text="  Smoothing " VerticalAlignment="Center"/>
+                    <ComboBox Grid.Column="3" ItemsSource="{Binding SmoothingOptions}" SelectedIndex="{Binding SmoothingIndex}" HorizontalAlignment="Stretch"/>
+                </Grid>
+                <TextBlock Classes="Note" Text="3 or more takes give the L3.1 repeatability check (spread &lt;= 0.1 dB above 100 Hz)."/>
+                <Button Classes="Play" Content="Measure BEFORE (bypass)" Command="{Binding MeasureBeforeCommand}"/>
+                <TextBlock Classes="Note" Text="{Binding BeforeStatus}"/>
+
+                <TextBlock Classes="Head" Text="5. Correction"/>
+                <Grid ColumnDefinitions="Auto,*" Margin="0,2">
+                    <TextBlock Text="Mode " VerticalAlignment="Center"/>
+                    <ComboBox Grid.Column="1" ItemsSource="{Binding Modes}" SelectedIndex="{Binding ModeIndex}" HorizontalAlignment="Stretch"/>
+                </Grid>
+                <TextBlock Classes="Note" Text="Auto-EQ picks each filter's frequency, Q and gain (Equalizer APO only). L3.4 compares it with a graphic run: generate, apply and measure a graphic curve once first if you want that criterion judged."/>
+                <Grid ColumnDefinitions="Auto,*" Margin="0,2">
+                    <TextBlock Text="Max boost (dB) " VerticalAlignment="Center"/>
+                    <NumericUpDown Grid.Column="1" Value="{Binding MaxGainDb}" Minimum="1" Maximum="20" Increment="1"/>
+                </Grid>
+                <CheckBox Content="Harman target (off = flat; L3 criteria assume flat)" IsChecked="{Binding Harman}"/>
+                <TextBlock Text="Target / house curve file (instead of flat or Harman)"/>
+                <Grid ColumnDefinitions="*,Auto,Auto">
+                    <TextBox Text="{Binding TargetPath}" Watermark="(none) .txt / .frd, 'Hz dB' per line (REW format)"/>
+                    <Button Grid.Column="1" Content="..." Command="{Binding BrowseTargetCommand}"/>
+                    <Button Grid.Column="2" Content="Clear" Command="{Binding ClearTargetCommand}"/>
+                </Grid>
+                <TextBlock Classes="Note" Text="{Binding TargetStatus}"/>
+                <CheckBox Content="Match channel levels (L+R only)" IsChecked="{Binding MatchChannels}"/>
+                <Button Content="Generate curve + predicted response" Command="{Binding GenerateCurveCommand}"/>
+                <TextBlock Classes="Note" Text="{Binding CurveStatus}"/>
+
+                <TextBlock Classes="Head" Text="6. Equalizer APO (L2.2 pattern)"/>
+                <TextBlock Classes="Note" Text="{Binding SessionStatus}"/>
+                <WrapPanel>
+                    <Button Content="Start test session (bypass)" Command="{Binding StartSessionCommand}" Margin="0,2,4,2"/>
+                    <Button Content="Apply curve" Command="{Binding ApplyCurveCommand}" Margin="0,2,4,2"/>
+                    <Button Content="Bypass" Command="{Binding BypassCommand}" Margin="0,2,4,2"/>
+                    <Button Content="Restore config.txt" Command="{Binding RestoreCommand}" Background="#4E2B2B" Margin="0,2,4,2"/>
+                </WrapPanel>
+                <Button Classes="Play" Content="Measure AFTER + compare (L3.2-L3.5)" Command="{Binding MeasureAfterCommand}"/>
+
+                <TextBlock Classes="Head" Text="7. Digital loopback (L2)"/>
+                <TextBlock Text="Render device whose loopback is recorded"/>
+                <ComboBox ItemsSource="{Binding OutputDevices}" SelectedItem="{Binding SelectedLoopback}" HorizontalAlignment="Stretch"/>
+                <TextBlock Classes="Note" Text="Needs a test session. Each check writes live_test.txt, waits 3 s for Equalizer APO to reload, plays a sweep and records the endpoint's loopback. The sweep is audible on anything connected."/>
+                <WrapPanel>
+                    <Button Classes="Play" Content="L2.1 bypass" Command="{Binding LoopbackCommand}" CommandParameter="L2.1" Margin="0,2,4,2"/>
+                    <Button Classes="Play" Content="L2.2 10-band" Command="{Binding LoopbackCommand}" CommandParameter="L2.2" Margin="0,2,4,2"/>
+                    <Button Classes="Play" Content="L2.3 parametric" Command="{Binding LoopbackCommand}" CommandParameter="L2.3p" Margin="0,2,4,2"/>
+                    <Button Classes="Play" Content="L2.3 per-channel" Command="{Binding LoopbackCommand}" CommandParameter="L2.3c" Margin="0,2,4,2"/>
+                    <Button Classes="Play" Content="L2.3 negative control" Command="{Binding LoopbackCommand}" CommandParameter="L2.3n" Margin="0,2,4,2"/>
+                    <Button Classes="Play" Content="Generated curve" Command="{Binding LoopbackCommand}" CommandParameter="curve" Margin="0,2,4,2"/>
+                    <Button Content="L2.4 full scale" Command="{Binding LoopbackCommand}" CommandParameter="L2.4" Background="#6A1F2B" Margin="0,2,4,2"/>
+                </WrapPanel>
+                <TextBlock Classes="Note" Text="The negative control is expected to FAIL (the leaked Channel: selection is the point). L2.4 runs at 0 dBFS: disconnect the speaker first."/>
+            </StackPanel>
+        </ScrollViewer>
+
+        <!-- ── Right: results ────────────────────────────────────────────── -->
+        <Grid Grid.Column="2" Grid.Row="0" RowDefinitions="Auto,140,*">
+            <Grid ColumnDefinitions="*,Auto,Auto,Auto,Auto">
+                <TextBlock Text="{Binding SessionFolder, StringFormat='Results: {0}'}" Classes="Note" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                <Button Grid.Column="1" Content="New session" Command="{Binding NewSessionCommand}" Margin="4,2"/>
+                <Button Grid.Column="2" Content="Open past session..." Command="{Binding OpenSessionCommand}" Margin="4,2"/>
+                <Button Grid.Column="3" Content="Export PNG" Command="{Binding ExportPngCommand}" Margin="4,2"/>
+                <Button Grid.Column="4" Content="Folder" Command="{Binding OpenRunFolderCommand}" Margin="4,2"/>
+            </Grid>
+            <ListBox Grid.Row="1" ItemsSource="{Binding Runs}" SelectedItem="{Binding SelectedRun}" Background="#14142A">
+                <ListBox.ItemTemplate>
+                    <DataTemplate x:DataType="services:RunEntry">
+                        <TextBlock Text="{Binding Display}" FontFamily="Consolas,Menlo,monospace"/>
+                    </DataTemplate>
+                </ListBox.ItemTemplate>
+            </ListBox>
+            <ScrollViewer Grid.Row="2" Margin="0,6,0,0">
+                <StackPanel Spacing="6">
+                    <StackPanel Orientation="Horizontal" Spacing="10">
+                        <Border Background="#2D2D44" CornerRadius="4" Padding="8,2">
+                            <TextBlock Text="{Binding SelectedVerdict}" FontWeight="Bold" FontSize="16"/>
+                        </Border>
+                        <TextBlock Text="{Binding SelectedTitle}" FontSize="15" VerticalAlignment="Center"/>
+                    </StackPanel>
+                    <ItemsControl ItemsSource="{Binding SelectedCriteria}">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate x:DataType="models:Criterion">
+                                <Grid ColumnDefinitions="50,*,Auto" Margin="0,1">
+                                    <TextBlock Text="{Binding Badge}" FontWeight="Bold"/>
+                                    <TextBlock Grid.Column="1" Text="{Binding Text}" TextWrapping="Wrap"/>
+                                    <TextBlock Grid.Column="2" Text="{Binding ValueText}" Margin="8,0,0,0"/>
+                                </Grid>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                    <ItemsControl ItemsSource="{Binding SelectedPlots}">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate x:DataType="models:PlotSpec">
+                                <views:PlotView Spec="{Binding}" Height="320" Margin="0,4"/>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                    <SelectableTextBlock Text="{Binding SelectedSummary}" TextWrapping="Wrap"
+                                         FontFamily="Consolas,Menlo,monospace" FontSize="11" Foreground="#B0B0D0"/>
+                </StackPanel>
+            </ScrollViewer>
+        </Grid>
+
+        <!-- ── Bottom: progress / cancel ─────────────────────────────────── -->
+        <Grid Grid.Row="1" Grid.ColumnSpan="3" ColumnDefinitions="*,Auto,Auto" Margin="0,8,0,0">
+            <TextBlock Text="{Binding StatusLine}" Foreground="#9090C0" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+            <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" IsVisible="{Binding IsBusy}" VerticalAlignment="Center">
+                <ProgressBar IsIndeterminate="True" Width="120"/>
+                <TextBlock Text="{Binding ProgressText}" VerticalAlignment="Center"/>
+            </StackPanel>
+            <Button Grid.Column="2" Content="Cancel / stop" Command="{Binding CancelCommand}" Margin="8,0,0,0" Background="#6A1F2B"/>
+        </Grid>
+    </Grid>
+</UserControl>

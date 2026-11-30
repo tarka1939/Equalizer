@@ -59,31 +59,49 @@ namespace RegistryUtil
     }
 
     HRESULT RegisterApoCatalogEntry(HKEY root, const wchar_t* catalogKeyPrefix, const wchar_t* clsidStr,
-                                     const wchar_t* friendlyName, const wchar_t* copyrightInfo,
-                                     DWORD majorVersion, DWORD minorVersion, DWORD flags) noexcept
+                                     const ApoCatalogEntry& e) noexcept
     {
-        if (!catalogKeyPrefix || !clsidStr)
+        if (!catalogKeyPrefix || !clsidStr || (e.numApoInterfaces && !e.apoInterfaces))
             return E_INVALIDARG;
 
         wchar_t apoKey[512]{};
         HRESULT hr = StringCchPrintfW(apoKey, _countof(apoKey), L"%s\\%s", catalogKeyPrefix, clsidStr);
         if (FAILED(hr)) return hr;
 
-        hr = SetStringValue(root, apoKey, L"FriendlyName", friendlyName ? friendlyName : L"Equalizer");
+        hr = SetStringValue(root, apoKey, L"FriendlyName", e.friendlyName ? e.friendlyName : L"Equalizer");
+        if (FAILED(hr)) return hr;
+        hr = SetStringValue(root, apoKey, L"Copyright", e.copyright ? e.copyright : L"");
         if (FAILED(hr)) return hr;
 
-        hr = SetStringValue(root, apoKey, L"Copyright", copyrightInfo ? copyrightInfo : L"");
-        if (FAILED(hr)) return hr;
+        const struct { const wchar_t* name; DWORD value; } dwords[] = {
+            { L"MajorVersion", e.majorVersion },
+            { L"MinorVersion", e.minorVersion },
+            { L"Flags", e.flags },
+            { L"MinInputConnections", e.minInputConnections },
+            { L"MaxInputConnections", e.maxInputConnections },
+            { L"MinOutputConnections", e.minOutputConnections },
+            { L"MaxOutputConnections", e.maxOutputConnections },
+            { L"MaxInstances", e.maxInstances },
+            { L"NumAPOInterfaces", e.numApoInterfaces },
+        };
+        for (const auto& d : dwords)
+        {
+            hr = SetDwordValue(root, apoKey, d.name, d.value);
+            if (FAILED(hr)) return hr;
+        }
 
-        hr = SetDwordValue(root, apoKey, L"MajorVersion", majorVersion);
-        if (FAILED(hr)) return hr;
-
-        hr = SetDwordValue(root, apoKey, L"MinorVersion", minorVersion);
-        if (FAILED(hr)) return hr;
-
-        // Optional but commonly present.
-        hr = SetDwordValue(root, apoKey, L"Flags", flags);
-        return hr;
+        for (DWORD i = 0; i < e.numApoInterfaces; ++i)
+        {
+            wchar_t name[32]{};
+            wchar_t iid[64]{};
+            hr = StringCchPrintfW(name, _countof(name), L"APOInterface%lu", i);
+            if (FAILED(hr)) return hr;
+            hr = GuidToString(e.apoInterfaces[i], iid, _countof(iid));
+            if (FAILED(hr)) return hr;
+            hr = SetStringValue(root, apoKey, name, iid);
+            if (FAILED(hr)) return hr;
+        }
+        return S_OK;
     }
 
     HRESULT UnregisterApoCatalogEntry(HKEY root, const wchar_t* catalogKeyPrefix, const wchar_t* clsidStr) noexcept

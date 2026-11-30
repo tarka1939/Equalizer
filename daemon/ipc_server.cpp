@@ -190,8 +190,117 @@ bool JsonGetFloatArray(const std::string& json, const std::string& key,
     return true;
 }
 
+/// True if `key` appears in `json` as a quoted key followed by ':'.
+bool JsonHasKey(const std::string& json, const std::string& key) {
+    const std::string needle = "\"" + key + "\"";
+    auto pos = json.find(needle);
+    if (pos == std::string::npos) return false;
+    pos += needle.size();
+    while (pos < json.size() && (json[pos] == ' ' || json[pos] == '\t')) ++pos;
+    return pos < json.size() && json[pos] == ':';
+}
+
+/// set_filters' type names, indexed by FilterKind.
+const char* const kFilterKindNames[] = { "PK", "LSC", "HSC", "LP", "HP", "BP", "NO", "AP" };
+
+const char* FilterKindName(FilterKind k) {
+    const auto i = static_cast<size_t>(k);
+    return i < sizeof(kFilterKindNames) / sizeof(kFilterKindNames[0]) ? kFilterKindNames[i] : "PK";
+}
+
+/// Parse set_filters' "filters": [ {...}, ... ] into `out`. Each object needs
+/// "type" (PK, LSC, HSC, LP, HP, BP, NO or AP), "fc", "q" and "gain_db"
+/// (which only PK, LSC and HSC use); "enabled" is
+/// optional (default true), and so is "channels", a non-empty array of
+/// 0-based channel indices below 32 the filter is limited to (default: all
+/// channels -- Equalizer APO's Channel: scoping). Values are range-checked against what
+/// DSP::FilterBank and CurveGen (curvegen/layers.py::validate_filter) accept:
+/// 0 < fc < Nyquist of `sampleRate`, 0 < q <= kMaxFilterQ, |gain_db| <=
+/// kMaxFilterGainDb. On failure `error` says which filter and why. Objects
+/// must be flat (no nested braces) -- the filter format has none; the
+/// "channels" array holds numbers only, so the first '}' still ends one.
+bool JsonGetFilters(const std::string& json, float sampleRate,
+                    std::vector<Filter>& out, std::string& error) {
+    out.clear();
+    auto pos = json.find("\"filters\"");
+    if (pos == std::string::npos) { error = "missing filters array"; return false; }
+    pos = json.find('[', pos);
+    if (pos == std::string::npos) { error = "missing filters array"; return false; }
+    ++pos;
+    const float nyquist = sampleRate * 0.5f;
+    while (true) {
+        while (pos < json.size() && (json[pos] == ' ' || json[pos] == ',' || json[pos] == '\t')) ++pos;
+        if (pos >= json.size()) { error = "unterminated filters array"; return false; }
+        if (json[pos] == ']') break;
+        if (json[pos] != '{') { error = "filters must be an array of objects"; return false; }
+        const auto end = json.find('}', pos);
+        if (end == std::string::npos) { error = "unterminated filter object"; return false; }
+        const std::string obj = json.substr(pos, end - pos + 1);
+        if (obj.find('{', 1) != std::string::npos) { error = "nested object in filters"; return false; }
+        const std::string idx = "filter " + std::to_string(out.size()) + ": ";
+        if (out.size() >= kMaxFilters) {
+            error = "too many filters (max " + std::to_string(kMaxFilters) + ")";
+            return false;
+        }
+
+        Filter f;
+        const std::string type = JsonGetString(obj, "type");
+        bool known = false;
+        for (size_t k = 0; k < sizeof(kFilterKindNames) / sizeof(kFilterKindNames[0]); ++k) {
+            if (type == kFilterKindNames[k]) {
+                f.type = static_cast<FilterKind>(k);
+                known = true;
+                break;
+            }
+        }
+        if (!known) { error = idx + "type must be PK, LSC, HSC, LP, HP, BP, NO or AP"; return false; }
+        for (const char* key : { "fc", "q", "gain_db" }) {
+            if (!JsonHasKey(obj, key)) { error = idx + "missing " + key; return false; }
+        }
+        const float nan = std::nanf("");
+        f.fc = JsonGetFloat(obj, "fc", nan);
+        f.q = JsonGetFloat(obj, "q", nan);
+        f.gain_db = JsonGetFloat(obj, "gain_db", nan);
+        f.enabled = JsonGetBool(obj, "enabled", true);
+        if (JsonHasKey(obj, "channels")) {
+            std::vector<float> chans;
+            if (!JsonGetFloatArray(obj, "channels", chans, 32) || chans.empty() || chans.size() > 32) {
+                error = idx + "channels must be a non-empty array of channel indices";
+                return false;
+            }
+            f.channels = 0;
+            for (float c : chans) {
+                if (!(c >= 0.f && c < 32.f) || c != std::floor(c)) {
+                    error = idx + "channels must hold whole numbers from 0 to 31";
+                    return false;
+                }
+                f.channels |= 1u << static_cast<uint32_t>(c);
+            }
+        }
+        if (!std::isfinite(f.fc) || !std::isfinite(f.q) || !std::isfinite(f.gain_db)) {
+            error = idx + "fc, q and gain_db must be finite numbers";
+            return false;
+        }
+        if (!(f.fc > 0.f && f.fc < nyquist)) {
+            error = idx + "fc must be between 0 and Nyquist (" + std::to_string(static_cast<int>(nyquist)) + " Hz)";
+            return false;
+        }
+        if (!(f.q > 0.f && f.q <= IpcServer::kMaxFilterQ)) {
+            error = idx + "q must be in (0, " + std::to_string(static_cast<int>(IpcServer::kMaxFilterQ)) + "]";
+            return false;
+        }
+        if (std::fabs(f.gain_db) > IpcServer::kMaxFilterGainDb) {
+            error = idx + "gain_db must be within +/-" + std::to_string(static_cast<int>(IpcServer::kMaxFilterGainDb)) + " dB";
+            return false;
+        }
+        out.push_back(f);
+        pos = end + 1;
+    }
+    return true;
+}
+
 /// True if every element is finite. A NaN or Inf arriving over IPC otherwise
-/// reaches Biquad/OverlapAdd and permanently poisons the filter state -- see
+/// reaches Biquad/PartitionedConvolver and permanently poisons the filter state -- see
 /// DSP/Biquad.h's note on SetCoefficients. Those layers reject non-finite
 /// values themselves as a backstop; rejecting here means the client gets a
 /// real error instead of a silently-ignored command.
@@ -467,7 +576,36 @@ std::string IpcServer::ProcessCommand(const std::string& line) {
             return ErrResponse("gains_db contains a non-finite value");
         m_state->SetGains(gains);
         m_state->current_gains = gains;
+        m_state->current_is_filters = false;
         std::cout << "[IPC] set_bands applied\n";
+        return OkResponse();
+    }
+
+    if (cmd == "set_filters") {
+        std::vector<Filter> filters;
+        std::string error;
+        if (!JsonGetFilters(line, m_state->sample_rate.load(), filters, error))
+            return ErrResponse(error);
+        std::vector<float> gains;
+        if (JsonHasKey(line, "channel_gains_db")) {
+            if (!JsonGetFloatArray(line, "channel_gains_db", gains, kMaxChannelGains)
+                || gains.size() > kMaxChannelGains)
+                return ErrResponse("channel_gains_db must be an array of at most "
+                                   + std::to_string(kMaxChannelGains) + " numbers");
+            for (float g : gains)
+                if (!std::isfinite(g) || std::fabs(g) > kMaxChannelGainDb)
+                    return ErrResponse("channel_gains_db values must be finite and within +/-"
+                                       + std::to_string(static_cast<int>(kMaxChannelGainDb)) + " dB");
+        }
+        const uint32_t n = static_cast<uint32_t>(filters.size());
+        const uint32_t g = static_cast<uint32_t>(gains.size());
+        m_state->SetFilters(filters.data(), n, gains.data(), g);
+        std::copy(filters.begin(), filters.end(), m_state->current_filters.begin());
+        m_state->current_filter_count = n;
+        std::copy(gains.begin(), gains.end(), m_state->current_channel_gains.begin());
+        m_state->current_channel_gain_count = g;
+        m_state->current_is_filters = true;
+        std::cout << "[IPC] set_filters applied (" << n << " filters)\n";
         return OkResponse();
     }
 
@@ -530,7 +668,38 @@ std::string IpcServer::ProcessCommand(const std::string& line) {
            << ",\"sample_rate\":" << m_state->sample_rate.load()
            << ",\"channels\":"  << m_state->channels.load()
            << ",\"fir_length\":" << m_state->current_fir_length
-           << "}\n";
+           << ",\"curve\":\"" << (m_state->current_is_filters ? "filters" : "bands") << "\""
+           << ",\"filters\":[";
+        if (m_state->current_is_filters) {
+            for (uint32_t i = 0; i < m_state->current_filter_count; ++i) {
+                const Filter& f = m_state->current_filters[i];
+                if (i) ss << ",";
+                ss << "{\"type\":\"" << FilterKindName(f.type) << "\""
+                   << ",\"fc\":" << f.fc << ",\"q\":" << f.q
+                   << ",\"gain_db\":" << f.gain_db
+                   << ",\"enabled\":" << (f.enabled ? "true" : "false");
+                if (f.channels != kAllChannels) {
+                    ss << ",\"channels\":[";
+                    bool first = true;
+                    for (uint32_t c = 0; c < 32; ++c) {
+                        if (!((f.channels >> c) & 1u)) continue;
+                        if (!first) ss << ",";
+                        ss << c;
+                        first = false;
+                    }
+                    ss << "]";
+                }
+                ss << "}";
+            }
+        }
+        ss << "],\"channel_gains_db\":[";
+        if (m_state->current_is_filters) {
+            for (uint32_t c = 0; c < m_state->current_channel_gain_count; ++c) {
+                if (c) ss << ",";
+                ss << m_state->current_channel_gains[c];
+            }
+        }
+        ss << "]}\n";
         return ss.str();
     }
 

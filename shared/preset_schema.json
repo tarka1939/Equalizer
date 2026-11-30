@@ -2,15 +2,12 @@
   "$schema": "http://json-schema.org/draft-07/schema#",
   "$id": "https://github.com/ktarka/equalizer/preset_schema.json",
   "title": "EQ Preset",
-  "description": "Equalizer preset file format shared between the daemon, GUI, and CurveGen.",
-  "type": "object",
-  "required": ["version", "name", "preamp_db", "bands"],
-  "properties": {
-    "version": {
-      "type": "integer",
-      "const": 1,
-      "description": "Schema version."
-    },
+  "description": "Equalizer preset file format shared between the daemon, GUI, and CurveGen. Version 1 carries exactly 10 graphic bands (the daemon's set_bands); version 2 carries a list of up to 128 biquad filters (PK LSC HSC LP HP BP NO AP, Equalizer APO's), each with its own Fc, Q and gain (the daemon's set_filters; DSP::FilterBank), and optionally a FIR (set_fir).",
+  "oneOf": [
+    { "$ref": "#/definitions/bandsPreset" },
+    { "$ref": "#/definitions/filtersPreset" }
+  ],
+  "definitions": {
     "name": {
       "type": "string",
       "description": "Human-readable preset name."
@@ -23,37 +20,138 @@
       "type": "number",
       "minimum": -30,
       "maximum": 30,
-      "description": "Global preamp gain applied before all band filters (dB)."
+      "description": "Global preamp gain applied before all filters (dB)."
     },
-    "bands": {
-      "type": "array",
-      "minItems": 10,
-      "maxItems": 10,
-      "description": "Exactly 10 EQ bands in ascending centre-frequency order.",
-      "items": {
-        "type": "object",
-        "required": ["hz", "gain_db"],
-        "properties": {
-          "hz": {
-            "type": "number",
-            "exclusiveMinimum": 0,
-            "description": "Band centre frequency in Hz."
-          },
-          "gain_db": {
-            "type": "number",
-            "minimum": -30,
-            "maximum": 30,
-            "description": "Band gain in dB."
-          },
-          "q": {
-            "type": "number",
-            "exclusiveMinimum": 0,
-            "description": "Optional Q factor override for this band (default: 1.0)."
+    "bandsPreset": {
+      "type": "object",
+      "required": ["version", "name", "preamp_db", "bands"],
+      "properties": {
+        "version": {
+          "type": "integer",
+          "const": 1,
+          "description": "Schema version 1: 10 graphic bands."
+        },
+        "name": { "$ref": "#/definitions/name" },
+        "description": { "$ref": "#/definitions/description" },
+        "preamp_db": { "$ref": "#/definitions/preamp_db" },
+        "bands": {
+          "type": "array",
+          "minItems": 10,
+          "maxItems": 10,
+          "description": "Exactly 10 EQ bands in ascending centre-frequency order.",
+          "items": {
+            "type": "object",
+            "required": ["hz", "gain_db"],
+            "properties": {
+              "hz": {
+                "type": "number",
+                "exclusiveMinimum": 0,
+                "description": "Band centre frequency in Hz."
+              },
+              "gain_db": {
+                "type": "number",
+                "minimum": -30,
+                "maximum": 30,
+                "description": "Band gain in dB."
+              },
+              "q": {
+                "type": "number",
+                "exclusiveMinimum": 0,
+                "description": "Optional Q factor override for this band (default: 1.0)."
+              }
+            },
+            "additionalProperties": false
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "filtersPreset": {
+      "type": "object",
+      "required": ["version", "name", "preamp_db", "filters"],
+      "properties": {
+        "version": {
+          "type": "integer",
+          "const": 2,
+          "description": "Schema version 2: a filter list."
+        },
+        "name": { "$ref": "#/definitions/name" },
+        "description": { "$ref": "#/definitions/description" },
+        "preamp_db": { "$ref": "#/definitions/preamp_db" },
+        "filters": {
+          "type": "array",
+          "maxItems": 128,
+          "description": "Filters, applied in order (the order does not change the magnitude). An empty list is a flat curve.",
+          "items": {
+            "type": "object",
+            "required": ["type", "fc", "q", "gain_db"],
+            "properties": {
+              "type": {
+                "enum": ["PK", "LSC", "HSC", "LP", "HP", "BP", "NO", "AP"],
+                "description": "PK = peaking, LSC / HSC = low / high shelf by centre frequency, LP / HP = 12 dB/oct low / high-pass, BP = band-pass (0 dB at Fc), NO = notch, AP = all-pass. Each one biquad, Equalizer APO's formulas with Q; gain_db is used by PK / LSC / HSC only."
+              },
+              "fc": {
+                "type": "number",
+                "exclusiveMinimum": 0,
+                "description": "Centre (PK, LSC/HSC, BP, NO, AP) or cutoff (LP/HP) frequency in Hz; must be below the playback rate's Nyquist."
+              },
+              "q": {
+                "type": "number",
+                "exclusiveMinimum": 0,
+                "maximum": 100,
+                "description": "Quality factor."
+              },
+              "gain_db": {
+                "type": "number",
+                "minimum": -30,
+                "maximum": 30,
+                "description": "Gain in dB."
+              },
+              "enabled": {
+                "type": "boolean",
+                "default": true,
+                "description": "A disabled filter is kept in the file but not applied."
+              },
+              "channels": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 32,
+                "items": { "type": "integer", "minimum": 0, "maximum": 31 },
+                "description": "The 0-based channels (0 = left, 1 = right, then Equalizer APO's order) the filter is limited to: Equalizer APO's Channel: scoping. Absent means every channel."
+              }
+            },
+            "additionalProperties": false
           }
         },
-        "additionalProperties": false
-      }
+        "channel_gains_db": {
+          "type": "array",
+          "maxItems": 8,
+          "items": { "type": "number", "minimum": -60, "maximum": 60 },
+          "description": "Optional gain per channel (index = 0-based channel), applied after the filters: Equalizer APO's Preamp under a Channel: line, e.g. eq-curvegen eqapo --match-channels. Channels past the list get 0 dB. At most 8 (DSP::FilterBank::kMaxChannelGains)."
+        },
+        "fir": {
+          "type": "object",
+          "required": ["sample_rate", "taps"],
+          "description": "Optional FIR stage (the daemon's set_fir), run before the filters: an EQ project's curve layer as a minimum-phase FIR. Only valid at the sample rate it was designed for; eq-curvegen send refuses a daemon running at another rate.",
+          "properties": {
+            "sample_rate": {
+              "type": "integer",
+              "minimum": 8000,
+              "maximum": 768000,
+              "description": "The rate the taps were designed for (Hz)."
+            },
+            "taps": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 65536,
+              "items": { "type": "number" },
+              "description": "FIR coefficients; at most 65536 (EqState::kMaxFirTaps)."
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
     }
-  },
-  "additionalProperties": false
+  }
 }

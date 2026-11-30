@@ -230,6 +230,48 @@ class MultiChannelCurve:
 
 # ── Cross-channel referencing ─────────────────────────────────────────────────
 
+def stream_index(label: str, n_channels: int) -> int:
+    """0-based position in the playback stream of an Equalizer APO channel
+    label: its place in the `n_channels` layout, a 1-based number, or its
+    place in the 7.1 layout (a lone R measured on its own is still channel 1)."""
+    upper = label.upper()
+    layout = layout_for(n_channels)
+    if upper in layout:
+        return layout.index(upper)
+    if label.isdigit() and int(label) >= 1:
+        return int(label) - 1
+    if upper in CHANNEL_LAYOUTS[8]:
+        return CHANNEL_LAYOUTS[8].index(upper)
+    raise ValueError(f"channel {label!r} has no position in the playback stream")
+
+
+def engine_filters(curve: "MultiChannelCurve") -> Tuple[List[dict], List[float]]:
+    """A per-channel correction for this project's engine (a version-2 preset,
+    set_filters): every channel's peaking filters, each limited to its own
+    channel with "channels", and the level trims as per-channel gains (empty
+    if there are none). The shared preamp is `curve.preamp_db`, as in the
+    Equalizer APO config this mirrors."""
+    filters: List[dict] = []
+    trims: Dict[int, float] = {}
+    for ch in curve.curves:
+        idx = stream_index(ch.label, curve.n_channels)
+        if idx > 31:
+            raise ValueError(f"channel {ch.label} is past the engine's 32 channels")
+        for fc, g, q in zip(ch.band_hz, ch.gains_db, ch.q_list()):
+            filters.append({"type": "PK", "fc": float(fc), "q": float(q),
+                            "gain_db": float(g), "channels": [idx]})
+        if abs(ch.level_offset_db) >= 0.005:
+            trims[idx] = float(ch.level_offset_db)
+    if not trims:
+        return filters, []
+    if max(trims) >= 8:
+        raise ValueError("the engine takes channel gains for the first 8 channels only")
+    gains = [0.0] * (max(trims) + 1)
+    for idx, g in trims.items():
+        gains[idx] = g
+    return filters, gains
+
+
 def channel_levels_db(
     measurements: Sequence[Tuple[np.ndarray, np.ndarray]],
     reference_hz: float = 1000.0,

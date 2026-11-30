@@ -49,13 +49,22 @@ public:
     /// never sends a newline would otherwise grow the per-connection buffer
     /// without bound. Sized to comfortably hold the largest legitimate
     /// command -- a set_fir with kMaxFirTaps float literals -- plus slack.
-    static constexpr size_t kMaxLineBytes = 1u << 20;  // 1 MiB
+    /// 65536 taps as CurveGen writes them (9 significant digits) are about
+    /// 1.1 MB; 4 MiB leaves room for any other formatting of the same list.
+    static constexpr size_t kMaxLineBytes = 4u << 20;  // 4 MiB
 
     /// Accepted range for set_preamp, in dB. Bounded because the audio path
     /// turns this into pow(10, db/20): a large enough value overflows to
     /// +Inf, and Inf * 0 (a silent sample) is NaN, which then propagates.
     static constexpr float kMinPreampDb = -60.f;
     static constexpr float kMaxPreampDb =  20.f;
+
+    /// Accepted ranges for each set_filters filter. The gain limit matches
+    /// CurveGen's EQ project (curvegen/layers.py::validate_filter, +/-30 dB).
+    /// Q is capped too: the RBJ design is fine far beyond it, but nothing a
+    /// room or a listener needs is narrower than Q 100.
+    static constexpr float kMaxFilterGainDb = 30.f;
+    static constexpr float kMaxFilterQ      = 100.f;
 
 private:
     void AcceptLoop();

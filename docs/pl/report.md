@@ -1,5 +1,11 @@
-﻿# Raport Techniczny - Equalizer APO
+# Raport Techniczny - Equalizer APO
 ## System equalizera audio dla Windows
+
+*[English](../en/report.md) · Polski*
+
+> Wersja 1.0.0, styczeń 2026. Opisuje projekt w ówczesnym stanie; tam, gdzie
+> późniejsza praca zmieniła jakiś fakt, obecny stan opisują
+> [`ARCHITECTURE.md`](ARCHITECTURE.md) i [`TEST_RESULTS.md`](TEST_RESULTS.md).
 
 ---
 
@@ -81,8 +87,11 @@ HKLM\SOFTWARE\Classes\CLSID\{CLSID}\InprocServer32
 
 #### Rejestracja w katalogu APO
 ```
-HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Audio\AudioEngine\AudioProcessingObjects\{CLSID}
+HKLM\SOFTWARE\Classes\AudioEngine\AudioProcessingObjects\{CLSID}
 ```
+(czyli `HKCR\AudioEngine\AudioProcessingObjects`. Wcześniejsze wersje
+zapisywały ten wpis pod `HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Audio\AudioEngine\…`,
+kluczem, którego Windows nie czyta — `LIVE_TEST_PLAN.md` F15.)
 Właściwości:
 - FriendlyName
 - MajorVersion/MinorVersion
@@ -308,7 +317,7 @@ Get-ItemProperty "HKLM:\SOFTWARE\Classes\CLSID\$clsid\InprocServer32"
 
 #### Krok 4: Weryfikacja katalogu APO
 ```powershell
-Get-ItemProperty "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Audio\AudioEngine\AudioProcessingObjects\$clsid"
+Get-ItemProperty "HKLM:\SOFTWARE\Classes\AudioEngine\AudioProcessingObjects\$clsid"
 ```
 
 ### 5.3 Aktywacja na endpoint audio
@@ -335,6 +344,12 @@ $clsid = "{12345678-9ABC-4DEF-8011-223344556677}"
 Set-ItemProperty $fx -Name "{d04e05a6-594b-4fb6-a80d-01af5eed7d1d},5" -Value $clsid -Type String
 Set-ItemProperty $fx -Name "{d04e05a6-594b-4fb6-a80d-01af5eed7d1d},6" -Value $clsid -Type String
 ```
+
+> Późniejsza praca wykazała, że oba te kroki są błędne: SYSTEM też nie ma
+> prawa zapisu do `FxProperties` (F16; `vm/windows/set_fx.ps1` zapisuje je
+> zamiast tego z uprawnieniami kopii/przywracania), a ustawienie `,5` *i* `,6`
+> sprawia, że silnik tworzy dwie instancje i stosuje krzywą dwa razy
+> (`TEST_RESULTS.md`, przebieg 4). Używaj samego `,5`.
 
 #### Restart audio engine:
 ```cmd
@@ -485,6 +500,11 @@ Na Windows 11 z OEM audio stack (Realtek UAPO + Nahimic APO), standardowe podej�
 {d3993a3f-99c2-4402-b5ec-a92a0367664b},5/6/7/11/12 (MultiString lists)
 {670173E3-78CF-11E5-A837-0800200C9A66} (mode-related GUID groups)
 ```
+
+> Późniejsza praca znalazła inne przyczyny: wpis katalogu był zapisywany do
+> klucza, którego Windows nie czyta (F15), a APO odmawiało agregacji COM, której
+> używa audiodg (F17). Wartości `{d3993a3f…}` wymieniają tryby przetwarzania, a
+> nie APO. Zob. `ARCHITECTURE.md` §7.7.
 
 ### 7.2 Problem: Access Denied przy zapisie do rejestru endpoint
 

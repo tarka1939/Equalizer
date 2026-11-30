@@ -112,6 +112,96 @@ void EqState_SecondSetGainsOverwritesFirstBeforeConsume() {
         CHECK(out[i] == 7.0f);  // only the latest write survives
 }
 
+// ── Filter list (set_filters) ───────────────────────────────────────────
+
+eq::Filter MakeFilter(eq::FilterKind t, float fc, float q, float g, bool on = true) {
+    eq::Filter f;
+    f.type = t; f.fc = fc; f.q = q; f.gain_db = g; f.enabled = on;
+    return f;
+}
+
+void EqState_SetFiltersStoresPendingOnce() {
+    eq::EqState state;
+    const eq::Filter list[] = {
+        MakeFilter(eq::FilterKind::LSC, 80, 0.7f, 4),
+        MakeFilter(eq::FilterKind::PK, 1000, 2, -3, false),
+    };
+    state.SetFilters(list, 2);
+    CHECK(state.pending_filters_dirty.load() == true);
+
+    std::array<eq::Filter, eq::kMaxFilters> out{};
+    uint32_t n = 99;
+    CHECK(state.ConsumePendingFilters(out, n) == true);
+    CHECK(n == 2u);
+    CHECK(out[0].type == eq::FilterKind::LSC);
+    CHECK(out[0].fc == 80.0f);
+    CHECK(out[1].enabled == false);
+    CHECK(out[1].gain_db == -3.0f);
+    CHECK(state.ConsumePendingFilters(out, n) == false);
+    // SetFilters must not touch the get_state mirrors -- the IPC layer does.
+    CHECK(state.current_filter_count == 0u);
+    CHECK(state.current_is_filters == false);
+}
+
+void EqState_ChannelScopingTravelsWithTheFilters() {
+    eq::EqState state;
+    eq::Filter f = MakeFilter(eq::FilterKind::PK, 1000, 2, 6);
+    f.channels = 2u;   // R only
+    const float gains[2] = { -1.5f, 0.0f };
+    state.SetFilters(&f, 1, gains, 2);
+
+    std::array<eq::Filter, eq::kMaxFilters> out{};
+    std::array<float, eq::kMaxChannelGains> g{};
+    uint32_t n = 0, gn = 0;
+    CHECK(state.ConsumePendingFilters(out, n, g, gn));
+    CHECK(n == 1u && out[0].channels == 2u);
+    CHECK(gn == 2u && g[0] == -1.5f && g[1] == 0.0f);
+
+    // The next list without gains has none.
+    state.SetFilters(&f, 1);
+    CHECK(state.ConsumePendingFilters(out, n, g, gn));
+    CHECK(gn == 0u);
+    CHECK(eq::Filter{}.channels == eq::kAllChannels);
+}
+
+void EqState_LastOfBandsAndFiltersWins() {
+    // A curve is either 10 bands or a filter list; whichever was sent last
+    // is the one the control thread sees, and only that one.
+    eq::EqState state;
+    std::array<float, eq::kBandCount> gains{};
+    gains.fill(1.0f);
+    const eq::Filter f = MakeFilter(eq::FilterKind::HSC, 8000, 0.7f, -2);
+    std::array<eq::Filter, eq::kMaxFilters> outF{};
+    std::array<float, eq::kBandCount> outG{};
+    uint32_t n = 0;
+
+    state.SetGains(gains);
+    state.SetFilters(&f, 1);
+    CHECK(state.ConsumePending(outG) == false);
+    CHECK(state.ConsumePendingFilters(outF, n) == true);
+    CHECK(n == 1u);
+
+    state.SetFilters(&f, 1);
+    state.SetGains(gains);
+    CHECK(state.ConsumePendingFilters(outF, n) == false);
+    CHECK(state.ConsumePending(outG) == true);
+    CHECK(outG[0] == 1.0f);
+}
+
+void EqState_SetFiltersClampsAndAcceptsEmpty() {
+    eq::EqState state;
+    std::vector<eq::Filter> many(eq::kMaxFilters + 5, MakeFilter(eq::FilterKind::PK, 500, 1, 1));
+    state.SetFilters(many.data(), static_cast<uint32_t>(many.size()));
+    std::array<eq::Filter, eq::kMaxFilters> out{};
+    uint32_t n = 0;
+    CHECK(state.ConsumePendingFilters(out, n) == true);
+    CHECK(n == eq::kMaxFilters);
+
+    state.SetFilters(nullptr, 0);   // an empty list clears the curve
+    CHECK(state.ConsumePendingFilters(out, n) == true);
+    CHECK(n == 0u);
+}
+
 // ── FIR impulse response state ──────────────────────────────────────────
 
 void EqState_FirDefaultsAreSane() {
@@ -144,7 +234,7 @@ void EqState_ConsumePendingIrReturnsTrueOnceThenFalse() {
     std::array<float, 2> taps{ 0.9f, -0.3f };
     state.SetImpulseResponse(taps.data(), static_cast<uint32_t>(taps.size()));
 
-    std::array<float, eq::EqState::kMaxFirTaps> out{};
+    std::vector<float> out(eq::EqState::kMaxFirTaps, 0.0f);
     uint32_t outLength = 0;
     bool first = state.ConsumePendingIr(out, outLength);
     CHECK(first == true);
@@ -153,8 +243,7 @@ void EqState_ConsumePendingIrReturnsTrueOnceThenFalse() {
     CHECK(out[1] == -0.3f);
     CHECK(state.pending_ir_dirty.load() == false);
 
-    std::array<float, eq::EqState::kMaxFirTaps> out2{};
-    out2.fill(-99.0f);
+    std::vector<float> out2(eq::EqState::kMaxFirTaps, -99.0f);
     uint32_t outLength2 = 12345;
     bool second = state.ConsumePendingIr(out2, outLength2);
     CHECK(second == false);
@@ -168,7 +257,7 @@ void EqState_ClearImpulseResponsePublishesZeroLength() {
     std::array<float, 3> taps{ 1.0f, 2.0f, 3.0f };
     state.SetImpulseResponse(taps.data(), static_cast<uint32_t>(taps.size()));
 
-    std::array<float, eq::EqState::kMaxFirTaps> drained{};
+    std::vector<float> drained;   // ConsumePendingIr grows it
     uint32_t drainedLength = 0;
     CHECK(state.ConsumePendingIr(drained, drainedLength) == true);
     CHECK(drainedLength == 3u);
@@ -177,7 +266,7 @@ void EqState_ClearImpulseResponsePublishesZeroLength() {
     CHECK(state.pending_ir_dirty.load() == true);
     CHECK(state.pending_ir_length == 0u);
 
-    std::array<float, eq::EqState::kMaxFirTaps> out{};
+    std::vector<float> out;
     uint32_t outLength = 999;
     CHECK(state.ConsumePendingIr(out, outLength) == true);
     CHECK(outLength == 0u);  // 0 == "clear FIR", per ConsumePendingIr's contract
@@ -193,6 +282,7 @@ void EqState_SetImpulseResponseTruncatesOversizedInput() {
     // is expected to reject this before it gets here, but EqState itself
     // must not overrun pending_ir's fixed capacity either way.
     CHECK(state.pending_ir_length == eq::EqState::kMaxFirTaps);
+    CHECK(state.pending_ir.size() == eq::EqState::kMaxFirTaps);
 }
 
 }  // namespace
@@ -202,6 +292,10 @@ int main() {
     RUN_TEST(EqState_SetGainsMarksDirtyAndStoresPending);
     RUN_TEST(EqState_ConsumePendingReturnsTrueOnceThenFalse);
     RUN_TEST(EqState_SecondSetGainsOverwritesFirstBeforeConsume);
+    RUN_TEST(EqState_SetFiltersStoresPendingOnce);
+    RUN_TEST(EqState_ChannelScopingTravelsWithTheFilters);
+    RUN_TEST(EqState_LastOfBandsAndFiltersWins);
+    RUN_TEST(EqState_SetFiltersClampsAndAcceptsEmpty);
     RUN_TEST(EqState_FirDefaultsAreSane);
     RUN_TEST(EqState_SetImpulseResponseMarksDirtyAndStoresPending);
     RUN_TEST(EqState_ConsumePendingIrReturnsTrueOnceThenFalse);

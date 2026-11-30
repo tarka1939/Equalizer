@@ -3,7 +3,8 @@
  *
  * Implements a PipeWire "filter" node that:
  *   1. Receives PCM audio from the graph (any application's output).
- *   2. Applies the FIR + 10-band biquad EQ chain (DSP::EqPipeline).
+ *   2. Applies the FIR + biquad EQ chain (DSP::EqPipeline): either the
+ *      10-band set_bands curve or a set_filters list of PK/LSC/HSC/LP/HP/BP/NO/AP filters.
  *   3. Passes the processed audio back out to the hardware sink.
  *
  * See pipewire_backend.h for the three-thread split; the short version is
@@ -33,9 +34,9 @@
 
 namespace eq {
 
-// FIR engine's internal analysis block size (see DSP::OverlapAdd::Prepare) --
-// independent of PipeWire's own callback block size, which OverlapAdd absorbs
-// regardless (DSP/OverlapAdd.h). maxImpulseLength is deliberately the *same*
+// FIR engine's internal analysis block size (see DSP::PartitionedConvolver::Prepare) --
+// independent of PipeWire's own callback block size, which PartitionedConvolver absorbs
+// regardless (DSP/PartitionedConvolver.h). maxImpulseLength is deliberately the *same*
 // constant as eq::EqState::kMaxFirTaps (daemon/eq_state.h), not a separately
 // chosen number that happens to match: that is the largest impulse response
 // the IPC layer will ever hand this engine (see ipc_server.cpp's set_fir
@@ -48,10 +49,30 @@ static constexpr uint32_t kFirMaxImpulseLength = EqState::kMaxFirTaps;
 // so the interleaved buffer it builds is always stereo. Previously Prepare()
 // was called with the channel count parsed out of the negotiated format while
 // Process() was hardcoded to 2: whenever those disagreed,
-// OverlapAdd::Process()'s `channels != m_channels` guard fired and the FIR
-// stage silently did nothing at all. One constant now drives both, and
-// OnParamChanged only takes the sample rate from the negotiated format.
+// PartitionedConvolver::Process()'s `channels != m_channels` guard fired and the FIR
+// stage silently did nothing at all. One constant now drives both. The sample
+// rate comes from the graph clock in OnProcess(); see the note there.
 static constexpr uint32_t kFilterChannels = 2;
+
+// eq_state.h spells the set_filters limit out so it needs no DSP header;
+// it must be the engine's own.
+static_assert(kMaxFilters == DSP::FilterBank::kMaxFilters,
+              "eq::kMaxFilters must equal DSP::FilterBank::kMaxFilters");
+static_assert(kMaxChannelGains == DSP::FilterBank::kMaxChannelGains
+           && kMaxChannelGainDb == DSP::FilterBank::kMaxChannelGainDb
+           && kAllChannels == DSP::kAllChannels,
+              "eq_state.h's channel limits must equal DSP::FilterBank's");
+
+// FilterKind is cast straight to DSP::FilterType below.
+static_assert(static_cast<int>(FilterKind::PK) == static_cast<int>(DSP::FilterType::Peaking)
+           && static_cast<int>(FilterKind::LSC) == static_cast<int>(DSP::FilterType::LowShelf)
+           && static_cast<int>(FilterKind::HSC) == static_cast<int>(DSP::FilterType::HighShelf)
+           && static_cast<int>(FilterKind::LP) == static_cast<int>(DSP::FilterType::LowPass)
+           && static_cast<int>(FilterKind::HP) == static_cast<int>(DSP::FilterType::HighPass)
+           && static_cast<int>(FilterKind::BP) == static_cast<int>(DSP::FilterType::BandPass)
+           && static_cast<int>(FilterKind::NO) == static_cast<int>(DSP::FilterType::Notch)
+           && static_cast<int>(FilterKind::AP) == static_cast<int>(DSP::FilterType::AllPass),
+              "eq::FilterKind must list DSP::FilterType's types in its order");
 
 // Upper bound on frames per callback that the interleave buffer is sized for.
 // The buffer is allocated once (non-RT) at this size and the RT path clamps
@@ -71,7 +92,7 @@ struct PipeWireBackend::EqCore {
     std::vector<float> interleaved;
 
     // Last impulse response the control thread installed. EqPipeline::Prepare()
-    // resets FIR to inactive (OverlapAdd has to reallocate its FFT buffers, so
+    // resets FIR to inactive (PartitionedConvolver has to reallocate its FFT buffers, so
     // the installed taps cannot survive), and the IIR curve does survive -- so
     // after a format change only the FIR needs replaying, and this is where it
     // is kept to replay it from.
@@ -79,11 +100,15 @@ struct PipeWireBackend::EqCore {
 };
 
 // ── Port descriptors ──────────────────────────────────────────────────────────
-static const struct spa_audio_info_raw s_audioInfo = {
-    .format   = SPA_AUDIO_FORMAT_F32P,   // planar float
-    .rate     = 48000,
-    .channels = kFilterChannels,
-};
+// Zero-initialised, then filled: designated initializers are not C++17, and
+// GCC's extension still wants every member named (flags, position).
+static const struct spa_audio_info_raw s_audioInfo = [] {
+    struct spa_audio_info_raw i{};
+    i.format   = SPA_AUDIO_FORMAT_F32P;   // planar float
+    i.rate     = 48000;
+    i.channels = kFilterChannels;
+    return i;
+}();
 
 // ── Constructor / Destructor ──────────────────────────────────────────────────
 PipeWireBackend::PipeWireBackend(EqState* state)
@@ -142,9 +167,17 @@ void PipeWireBackend::StopControlThread() {
     if (m_controlThread.joinable()) m_controlThread.join();
 }
 
+static std::array<float, kBandCount> CentreFrequencies() {
+    std::array<float, kBandCount> centres{};
+    for (int i = 0; i < kBandCount; ++i)
+        centres[i] = kDefaultCentreHz[i];
+    return centres;
+}
+
 void PipeWireBackend::ControlLoop() {
     // Everything in this loop is non-RT: it may allocate, lock, and run FFTs.
-    std::array<float, EqState::kMaxFirTaps> irBuf{};
+    std::vector<float> irBuf(EqState::kMaxFirTaps, 0.0f);   // heap: 256 KB at the limit
+    std::array<Filter, kMaxFilters> filterBuf{};
 
     while (m_controlRunning.load()) {
         // 1. Format change (published by OnParamChanged). Handled here rather
@@ -161,12 +194,18 @@ void PipeWireBackend::ControlLoop() {
                 m_eq->interleaved.assign(
                     static_cast<size_t>(kMaxFramesPerCallback) * kFilterChannels, 0.0f);
 
+                // Prepare() redesigns the IIR curve (bands or filter list)
+                // for the new rate by itself: DSP::FilterBank keeps the
+                // specs. Before it did, the biquads kept the old rate's
+                // coefficients -- a 48 kHz design run at 44.1 kHz lands
+                // every band 8.8% low (F9) -- and this had to re-send them.
+
                 // Prepare() preserves the IIR curve but drops the FIR (see
                 // EqPipeline::Prepare's contract), so replay the taps. Done
                 // inside the fence: doing it after EndReconfigure() would
                 // leave a window where the RT thread runs IIR-only audio
                 // despite a FIR being configured. SetImpulseResponse() does
-                // not allocate (OverlapAdd::Prepare preallocates its padding
+                // not allocate (PartitionedConvolver::Prepare preallocates its padding
                 // scratch), so this doesn't lengthen the fence meaningfully.
                 if (!m_eq->lastIr.empty()) {
                     m_eq->eq.SetImpulseResponse(
@@ -181,24 +220,44 @@ void PipeWireBackend::ControlLoop() {
             } else {
                 m_eq->sample_rate = sr;
                 m_eq->channels    = kFilterChannels;
-                std::cout << "[PipeWire] Format applied: " << sr << " Hz, "
-                          << kFilterChannels << "ch\n";
+                m_state->sample_rate.store(sr);
+                m_state->channels.store(kFilterChannels);
+                std::cout << "[PipeWire] Rate applied: " << sr << " Hz, "
+                          << kFilterChannels << "ch" << std::endl;
             }
         }
 
-        // 2. Band gains. SetBandsPeaking() publishes through Biquad's atomic
-        //    coefficient swap, so it is safe to run while OnProcess() is
-        //    mid-block -- no handshake needed, unlike Prepare() above.
+        // 2. The curve: 10 band gains (set_bands) or a filter list
+        //    (set_filters); EqState hands over whichever came last. Both
+        //    publish through FilterBank's atomic table swap, so they are
+        //    safe to run while OnProcess() is mid-block -- no handshake
+        //    needed, unlike Prepare() above.
         std::array<float, kBandCount> newGains{};
         if (m_state->ConsumePending(newGains)) {
-            std::array<float, kBandCount> centres{};
-            for (int i = 0; i < kBandCount; ++i)
-                centres[i] = kDefaultCentreHz[i];
-            m_eq->eq.SetBandsPeaking(centres, newGains, 1.0f);
+            m_eq->eq.SetBandsPeaking(CentreFrequencies(), newGains, 1.0f);
             m_eq->gains = newGains;
         }
+        uint32_t filterCount = 0;
+        std::array<float, kMaxChannelGains> channelGains{};
+        uint32_t channelGainCount = 0;
+        if (m_state->ConsumePendingFilters(filterBuf, filterCount, channelGains, channelGainCount)) {
+            std::array<DSP::FilterSpec, kMaxFilters> specs{};
+            for (uint32_t i = 0; i < filterCount; ++i) {
+                specs[i].type    = static_cast<DSP::FilterType>(filterBuf[i].type);
+                specs[i].fc      = filterBuf[i].fc;
+                specs[i].q       = filterBuf[i].q;
+                specs[i].gainDb  = filterBuf[i].gain_db;
+                specs[i].enabled = filterBuf[i].enabled;
+                specs[i].channelMask = filterBuf[i].channels;
+            }
+            if (!m_eq->eq.SetFilters(specs.data(), filterCount,
+                                     channelGains.data(), channelGainCount)) {
+                std::cerr << "[PipeWire] Rejected filter list ("
+                          << filterCount << " filters)\n";
+            }
+        }
 
-        // 3. FIR impulse response. Same story: OverlapAdd publishes the new
+        // 3. FIR impulse response. Same story: PartitionedConvolver publishes the new
         //    spectrum through its own atomic slot swap. This is the call that
         //    used to run inside the audio callback, FFT and all.
         uint32_t irLen = 0;
@@ -226,19 +285,27 @@ void PipeWireBackend::ControlLoop() {
 bool PipeWireBackend::Open() {
     pw_init(nullptr, nullptr);
 
-    m_loop = pw_main_loop_new(nullptr);
+    {
+        pw_main_loop* loop = pw_main_loop_new(nullptr);
+        std::lock_guard<std::mutex> lock(m_lifecycleMutex);
+        m_loop = loop;
+    }
     if (!m_loop) {
         std::cerr << "[PipeWire] pw_main_loop_new failed\n";
-        pw_deinit();
+        TearDown();
         return false;
     }
 
-    // Filter events
-    static const pw_filter_events filter_events = {
-        .version    = PW_VERSION_FILTER_EVENTS,
-        .process    = OnProcess,
-        .param_changed = OnParamChanged,
-    };
+    // Filter events. Assigned field by field rather than with designated
+    // initializers: C++ requires those in declaration order (param_changed
+    // comes before process in pw_filter_events), and C++17 doesn't have them.
+    static const pw_filter_events filter_events = [] {
+        pw_filter_events e{};
+        e.version       = PW_VERSION_FILTER_EVENTS;
+        e.param_changed = OnParamChanged;
+        e.process       = OnProcess;
+        return e;
+    }();
 
     m_filter = pw_filter_new_simple(
         pw_main_loop_get_loop(m_loop),
@@ -253,9 +320,7 @@ bool PipeWireBackend::Open() {
 
     if (!m_filter) {
         std::cerr << "[PipeWire] pw_filter_new_simple failed\n";
-        pw_main_loop_destroy(m_loop);
-        m_loop = nullptr;
-        pw_deinit();
+        TearDown();
         return false;
     }
 
@@ -281,11 +346,7 @@ bool PipeWireBackend::Open() {
 
     if (!m_in_L || !m_in_R || !m_out_L || !m_out_R) {
         std::cerr << "[PipeWire] Failed to add audio ports\n";
-        pw_filter_destroy(m_filter);
-        m_filter = nullptr;
-        pw_main_loop_destroy(m_loop);
-        m_loop = nullptr;
-        pw_deinit();
+        TearDown();
         return false;
     }
 
@@ -294,11 +355,7 @@ bool PipeWireBackend::Open() {
     // reconfiguration handshake isn't needed yet.
     if (!m_eq->eq.Prepare(48000.f, kFilterChannels, kFirBlockSize, kFirMaxImpulseLength)) {
         std::cerr << "[PipeWire] EqPipeline::Prepare failed\n";
-        pw_filter_destroy(m_filter);
-        m_filter = nullptr;
-        pw_main_loop_destroy(m_loop);
-        m_loop = nullptr;
-        pw_deinit();
+        TearDown();
         return false;
     }
     m_eq->interleaved.assign(
@@ -313,16 +370,14 @@ bool PipeWireBackend::Open() {
     uint8_t          buffer[1024];
     struct spa_pod_builder b = SPA_POD_BUILDER_INIT(buffer, sizeof(buffer));
     const struct spa_pod* params[1];
-    params[0] = spa_format_audio_raw_build(&b, SPA_PARAM_EnumFormat, &s_audioInfo);
+    // PipeWire 1.0's spa_format_audio_raw_build() takes a non-const info
+    // (later releases made it const), so hand it a copy.
+    struct spa_audio_info_raw info = s_audioInfo;
+    params[0] = spa_format_audio_raw_build(&b, SPA_PARAM_EnumFormat, &info);
 
     if (pw_filter_connect(m_filter, PW_FILTER_FLAG_RT_PROCESS, params, 1) < 0) {
         std::cerr << "[PipeWire] pw_filter_connect failed\n";
-        StopControlThread();
-        pw_filter_destroy(m_filter);
-        m_filter = nullptr;
-        pw_main_loop_destroy(m_loop);
-        m_loop = nullptr;
-        pw_deinit();
+        TearDown();
         return false;
     }
 
@@ -332,13 +387,21 @@ bool PipeWireBackend::Open() {
     // Teardown happens *here*, on the thread that ran the loop, only after
     // run() has returned. Close() used to destroy the filter and loop
     // directly from the caller's thread while this call was still executing.
-    StopControlThread();
-    pw_filter_destroy(m_filter);
-    m_filter = nullptr;
-    pw_main_loop_destroy(m_loop);
-    m_loop = nullptr;
-    pw_deinit();
+    TearDown();
     return true;
+}
+
+// Everything Open() created, in reverse, ending in pw_deinit(). Every exit
+// path of Open() after pw_init() comes through here. The filter and loop are
+// destroyed under the lifecycle lock, so a concurrent Close() has either
+// finished with the loop before it is destroyed, or sees m_loop == nullptr
+// and leaves it alone.
+void PipeWireBackend::TearDown() {
+    StopControlThread();
+    std::lock_guard<std::mutex> lock(m_lifecycleMutex);
+    if (m_filter) { pw_filter_destroy(m_filter); m_filter = nullptr; }
+    if (m_loop)   { pw_main_loop_destroy(m_loop); m_loop = nullptr; }
+    pw_deinit();
 }
 
 void PipeWireBackend::Close() {
@@ -348,6 +411,15 @@ void PipeWireBackend::Close() {
     // Close() from main). Destroying the filter/loop from here raced that.
     m_controlRunning.store(false);
     if (m_state) m_state->WakeWaiters();
+
+    // Even asking is not free: pw_main_loop_quit() queues the quit through the
+    // SPA loop plugin and runs that plugin's code on *this* thread. Without
+    // the lock, the loop thread could wake on this very quit, tear down and
+    // pw_deinit() -- unloading the plugin -- while this thread was still
+    // returning through it. That was a SIGSEGV at shutdown in about half the
+    // runs in the eq-linux VM (core: main thread in unmapped code, loop
+    // thread already gone). TearDown() takes the same lock.
+    std::lock_guard<std::mutex> lock(m_lifecycleMutex);
     if (m_loop) pw_main_loop_quit(m_loop);
 }
 
@@ -375,6 +447,20 @@ void PipeWireBackend::OnProcess(void* userdata, struct spa_io_position* position
     // Clamp to the capacity the control thread allocated for the interleave
     // buffer. The old code took an unchecked frame count and indexed a fixed
     // `static float interleaved[8192*2]` with it.
+    // The graph rate. A pw_filter's DSP ports negotiate PipeWire's DSP format,
+    // which carries no rate at all -- they simply run at whatever rate the
+    // graph's driver runs -- so OnParamChanged() never learns it, and the
+    // daemon used to stay designed for 48 kHz whatever the graph did. The
+    // clock is the authoritative source. Publishing is two atomic stores; the
+    // control thread does the re-Prepare. Checked before the bypass branch so
+    // a change made while bypassed is not missed.
+    const uint32_t graphRate = position->clock.rate.denom;   // clock.rate = 1/rate
+    if (graphRate != 0 &&
+        graphRate != self->m_pendingRate.load(std::memory_order_relaxed)) {
+        self->m_pendingRate.store(graphRate);
+        self->m_formatChanged.store(true);
+    }
+
     uint64_t requested = position->clock.duration;
     if (requested == 0) return;
     const uint32_t frames = static_cast<uint32_t>(
@@ -419,7 +505,7 @@ void PipeWireBackend::OnProcess(void* userdata, struct spa_io_position* position
     }
 
     // Interleave → preamp → process → clamp → deinterleave.
-    // (EqPipeline/Equalizer10Band/OverlapAdd all expect interleaved float.)
+    // (EqPipeline/Equalizer10Band/PartitionedConvolver all expect interleaved float.)
     float* interleaved = core->interleaved.data();
     for (uint32_t i = 0; i < frames; ++i) {
         interleaved[i * kFilterChannels]     = inL[i];
@@ -467,18 +553,14 @@ void PipeWireBackend::OnParamChanged(void* userdata, void* /*port_data*/, uint32
     const uint32_t rate = info.info.raw.rate;
     if (rate == 0) return;
 
-    // Record the change and let the control thread do the actual re-Prepare().
-    // Doing it inline here reallocated OverlapAdd's buffers from the PipeWire
-    // main-loop thread with nothing stopping the RT callback from being inside
-    // Process() at the same time.
+    // Only reached for a raw-audio format. This filter's ports are DSP ports,
+    // whose format has no rate, so in practice OnProcess()'s graph-clock check
+    // is what tracks the rate; this stays for a raw negotiation, should one
+    // ever happen. Either way the control thread does the actual re-Prepare()
+    // (never inline here: that would reallocate PartitionedConvolver's buffers under a
+    // running RT callback) and publishes the applied rate to EqState.
     self->m_pendingRate.store(rate);
     self->m_formatChanged.store(true);
-
-    // The channel count is deliberately not taken from the negotiated format:
-    // this filter always exposes exactly two mono DSP ports (see
-    // kFilterChannels), so 2 is the only value the RT path can ever produce.
-    self->m_state->sample_rate.store(static_cast<float>(rate));
-    self->m_state->channels.store(kFilterChannels);
     self->m_state->NotifyUpdate();
 
     std::cout << "[PipeWire] Format negotiated: " << rate << " Hz, "

@@ -96,3 +96,6 @@ htmlcov/
 # Misc
 .vagrant/
 packer_cache/
+
+# Results of the host live tests (Equalizer/tests/live/host_l4.ps1)
+Equalizer/tests/live/results/

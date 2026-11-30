@@ -1,6 +1,7 @@
 #pragma once
 
 #include <windows.h>
+#include <objbase.h>
 
 // File logging is OFF unless this DLL is built with
 // EQUALIZER_ENABLE_FILE_LOG defined.
@@ -54,6 +55,34 @@ namespace Diagnostics
         DWORD bytes = 0;
         WriteFile(h, line, static_cast<DWORD>(lstrlenW(line) * sizeof(wchar_t)), &bytes, nullptr);
         CloseHandle(h);
+#endif
+    }
+
+    // Diagnostic builds only (EQUALIZER_ENABLE_FILE_LOG): one line naming an
+    // interface the caller asked for and what it got back. This is how to see
+    // what the audio engine actually does with the APO -- which interfaces it
+    // queries and which calls it makes -- when audiodg loads the DLL but the
+    // output does not change. Compiles to nothing otherwise.
+    inline void TraceIid([[maybe_unused]] const wchar_t* what,
+                         [[maybe_unused]] REFIID iid,
+                         [[maybe_unused]] HRESULT hr) noexcept
+    {
+#ifdef EQUALIZER_ENABLE_FILE_LOG
+        wchar_t guid[40]{};
+        if (!StringFromGUID2(iid, guid, 40))
+            lstrcpyW(guid, L"{?}");
+        wchar_t line[160]{};
+        wsprintfW(line, L"%s %s -> 0x%08lX", what, guid, static_cast<unsigned long>(hr));
+        AppendFileLine(kDefaultLogPath, line);
+#endif
+    }
+
+    inline void TraceHr([[maybe_unused]] const wchar_t* what, [[maybe_unused]] HRESULT hr) noexcept
+    {
+#ifdef EQUALIZER_ENABLE_FILE_LOG
+        wchar_t line[160]{};
+        wsprintfW(line, L"%s -> 0x%08lX", what, static_cast<unsigned long>(hr));
+        AppendFileLine(kDefaultLogPath, line);
 #endif
     }
 }

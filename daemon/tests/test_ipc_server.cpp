@@ -129,6 +129,200 @@ void IpcServer_SetBandsValidUpdatesStateAndAcks() {
     server.Stop();
 }
 
+void IpcServer_SetFiltersValidUpdatesStateAndAcks() {
+    eq::EqState state;
+    eq::IpcServer server(&state);
+    CHECK(server.Start());
+
+    TestClient client;
+    CHECK(client.Connect(eq::IpcServer::kSocketPath));
+
+    std::string resp = client.SendCommand(
+        R"({"cmd":"set_filters","filters":[)"
+        R"({"type":"LSC","fc":80,"q":0.7,"gain_db":4},)"
+        R"( {"type":"PK","fc":1000,"q":2,"gain_db":-3.5,"enabled":false},)"
+        R"({"type":"HSC","fc":8000,"q":0.71,"gain_db":-2}]})");
+    CHECK(resp.find("\"ok\":true") != std::string::npos);
+
+    // Handed to the control thread...
+    std::array<eq::Filter, eq::kMaxFilters> out{};
+    uint32_t n = 0;
+    CHECK(state.ConsumePendingFilters(out, n));
+    CHECK(n == 3u);
+    CHECK(out[0].type == eq::FilterKind::LSC);
+    CHECK(out[1].type == eq::FilterKind::PK);
+    CHECK(out[1].enabled == false);
+    CHECK(out[1].gain_db == -3.5f);
+    CHECK(out[2].type == eq::FilterKind::HSC);
+    CHECK(out[2].fc == 8000.0f);
+
+    // ...and reported back.
+    std::string st = client.SendCommand(R"({"cmd":"get_state"})");
+    CHECK(st.find("\"curve\":\"filters\"") != std::string::npos);
+    CHECK(st.find(R"({"type":"LSC","fc":80,"q":0.7,"gain_db":4,"enabled":true})") != std::string::npos);
+    CHECK(st.find(R"({"type":"PK","fc":1000,"q":2,"gain_db":-3.5,"enabled":false})") != std::string::npos);
+
+    // set_bands takes the curve back.
+    resp = client.SendCommand(R"({"cmd":"set_bands","gains_db":[0,0,0,0,0,0,0,0,0,1]})");
+    CHECK(resp.find("\"ok\":true") != std::string::npos);
+    st = client.SendCommand(R"({"cmd":"get_state"})");
+    CHECK(st.find("\"curve\":\"bands\"") != std::string::npos);
+    CHECK(st.find("\"filters\":[]") != std::string::npos);
+
+    server.Stop();
+}
+
+void IpcServer_SetFiltersTakesEveryType() {
+    // All eight engine types, in FilterKind order, reported back by name.
+    eq::EqState state;
+    eq::IpcServer server(&state);
+    CHECK(server.Start());
+    TestClient client;
+    CHECK(client.Connect(eq::IpcServer::kSocketPath));
+
+    const char* names[] = { "PK", "LSC", "HSC", "LP", "HP", "BP", "NO", "AP" };
+    std::string cmd = R"({"cmd":"set_filters","filters":[)";
+    for (int i = 0; i < 8; ++i) {
+        if (i) cmd += ",";
+        cmd += std::string(R"({"type":")") + names[i] + R"(","fc":)" + std::to_string(100 * (i + 1))
+             + R"(,"q":0.7,"gain_db":0})";
+    }
+    cmd += "]}";
+    std::string resp = client.SendCommand(cmd);
+    CHECK(resp.find("\"ok\":true") != std::string::npos);
+
+    std::array<eq::Filter, eq::kMaxFilters> out{};
+    uint32_t n = 0;
+    CHECK(state.ConsumePendingFilters(out, n));
+    CHECK(n == 8u);
+    for (uint32_t i = 0; i < n && i < 8; ++i)
+        CHECK(static_cast<int>(out[i].type) == static_cast<int>(i));
+
+    const std::string st = client.SendCommand(R"({"cmd":"get_state"})");
+    for (int i = 0; i < 8; ++i)
+        CHECK(st.find(std::string(R"({"type":")") + names[i] + R"(","fc":)" + std::to_string(100 * (i + 1)))
+              != std::string::npos);
+    server.Stop();
+}
+
+void IpcServer_SetFiltersTakesChannelsAndChannelGains() {
+    // Equalizer APO's Channel: scoping and a per-channel Preamp.
+    eq::EqState state;
+    eq::IpcServer server(&state);
+    CHECK(server.Start());
+    TestClient client;
+    CHECK(client.Connect(eq::IpcServer::kSocketPath));
+
+    std::string resp = client.SendCommand(
+        R"({"cmd":"set_filters","filters":[)"
+        R"({"type":"PK","fc":1000,"q":2,"gain_db":6,"channels":[0]},)"
+        R"({"type":"LP","fc":8000,"q":0.7,"gain_db":0,"channels":[1, 0]},)"
+        R"({"type":"HSC","fc":8000,"q":0.7,"gain_db":-2}],)"
+        R"("channel_gains_db":[0,-1.5]})");
+    CHECK(resp.find("\"ok\":true") != std::string::npos);
+
+    std::array<eq::Filter, eq::kMaxFilters> out{};
+    std::array<float, eq::kMaxChannelGains> g{};
+    uint32_t n = 0, gn = 0;
+    CHECK(state.ConsumePendingFilters(out, n, g, gn));
+    CHECK(n == 3u);
+    CHECK(out[0].channels == 1u);
+    CHECK(out[1].channels == 3u);
+    CHECK(out[2].channels == eq::kAllChannels);
+    CHECK(gn == 2u && g[1] == -1.5f);
+
+    std::string st = client.SendCommand(R"({"cmd":"get_state"})");
+    CHECK(st.find(R"({"type":"PK","fc":1000,"q":2,"gain_db":6,"enabled":true,"channels":[0]})") != std::string::npos);
+    CHECK(st.find(R"("channels":[0,1]})") != std::string::npos);
+    CHECK(st.find(R"({"type":"HSC","fc":8000,"q":0.7,"gain_db":-2,"enabled":true})") != std::string::npos);
+    CHECK(st.find(R"("channel_gains_db":[0,-1.5])") != std::string::npos);
+
+    // Bad scoping is refused whole, and nothing moves.
+    const char* bad[] = {
+        R"({"cmd":"set_filters","filters":[{"type":"PK","fc":100,"q":1,"gain_db":1,"channels":[]}]})",
+        R"({"cmd":"set_filters","filters":[{"type":"PK","fc":100,"q":1,"gain_db":1,"channels":[32]}]})",
+        R"({"cmd":"set_filters","filters":[{"type":"PK","fc":100,"q":1,"gain_db":1,"channels":[-1]}]})",
+        R"({"cmd":"set_filters","filters":[{"type":"PK","fc":100,"q":1,"gain_db":1,"channels":[0.5]}]})",
+        R"({"cmd":"set_filters","filters":[{"type":"PK","fc":100,"q":1,"gain_db":1,"channels":"L"}]})",
+        R"({"cmd":"set_filters","filters":[],"channel_gains_db":[61]})",
+        R"({"cmd":"set_filters","filters":[],"channel_gains_db":[0,0,0,0,0,0,0,0,0]})",
+        R"({"cmd":"set_filters","filters":[],"channel_gains_db":[nan]})",
+    };
+    for (const char* cmd : bad) {
+        resp = client.SendCommand(cmd);
+        CHECK(resp.find("\"ok\":false") != std::string::npos);
+    }
+    CHECK(!state.ConsumePendingFilters(out, n, g, gn));
+
+    // set_bands: no filters, no channel gains reported.
+    resp = client.SendCommand(R"({"cmd":"set_bands","gains_db":[0,0,0,0,0,0,0,0,0,1]})");
+    st = client.SendCommand(R"({"cmd":"get_state"})");
+    CHECK(st.find(R"("channel_gains_db":[])") != std::string::npos);
+    server.Stop();
+}
+
+void IpcServer_SetFiltersEmptyListClearsCurve() {
+    eq::EqState state;
+    eq::IpcServer server(&state);
+    CHECK(server.Start());
+    TestClient client;
+    CHECK(client.Connect(eq::IpcServer::kSocketPath));
+
+    std::string resp = client.SendCommand(R"({"cmd":"set_filters","filters":[]})");
+    CHECK(resp.find("\"ok\":true") != std::string::npos);
+    std::array<eq::Filter, eq::kMaxFilters> out{};
+    uint32_t n = 99;
+    CHECK(state.ConsumePendingFilters(out, n));
+    CHECK(n == 0u);
+    server.Stop();
+}
+
+void IpcServer_SetFiltersRejectsBadFilters() {
+    eq::EqState state;
+    eq::IpcServer server(&state);
+    CHECK(server.Start());
+    TestClient client;
+    CHECK(client.Connect(eq::IpcServer::kSocketPath));
+
+    const char* bad[] = {
+        R"({"cmd":"set_filters"})",                                                   // no array
+        R"({"cmd":"set_filters","filters":[1,2]})",                                   // not objects
+        R"({"cmd":"set_filters","filters":[{"type":"XX","fc":100,"q":1,"gain_db":1}]})",
+        R"({"cmd":"set_filters","filters":[{"type":"lp","fc":100,"q":1,"gain_db":0}]})",  // case matters
+        R"({"cmd":"set_filters","filters":[{"type":"LPQ","fc":100,"q":1,"gain_db":0}]})", // Equalizer APO spelling: CurveGen converts it
+        R"({"cmd":"set_filters","filters":[{"type":"PK","q":1,"gain_db":1}]})",       // no fc
+        R"({"cmd":"set_filters","filters":[{"type":"PK","fc":100,"gain_db":1}]})",    // no q
+        R"({"cmd":"set_filters","filters":[{"type":"PK","fc":100,"q":1}]})",          // no gain
+        R"({"cmd":"set_filters","filters":[{"type":"PK","fc":0,"q":1,"gain_db":1}]})",
+        R"({"cmd":"set_filters","filters":[{"type":"PK","fc":24000,"q":1,"gain_db":1}]})",  // Nyquist
+        R"({"cmd":"set_filters","filters":[{"type":"PK","fc":100,"q":0,"gain_db":1}]})",
+        R"({"cmd":"set_filters","filters":[{"type":"PK","fc":100,"q":101,"gain_db":1}]})",
+        R"({"cmd":"set_filters","filters":[{"type":"PK","fc":100,"q":1,"gain_db":31}]})",
+        R"({"cmd":"set_filters","filters":[{"type":"PK","fc":100,"q":1,"gain_db":nan}]})",
+        R"({"cmd":"set_filters","filters":[{"type":"PK","fc":100,"q":1,"gain_db":1})",     // unterminated
+    };
+    for (const char* cmd : bad) {
+        std::string resp = client.SendCommand(cmd);
+        CHECK(resp.find("\"ok\":false") != std::string::npos);
+    }
+
+    // One past the limit.
+    std::string many = R"({"cmd":"set_filters","filters":[)";
+    for (uint32_t i = 0; i <= eq::kMaxFilters; ++i) {
+        if (i) many += ",";
+        many += R"({"type":"PK","fc":1000,"q":1,"gain_db":0.1})";
+    }
+    many += "]}";
+    std::string resp = client.SendCommand(many);
+    CHECK(resp.find("too many filters") != std::string::npos);
+
+    // Nothing reached the control thread.
+    std::array<eq::Filter, eq::kMaxFilters> out{};
+    uint32_t n = 0;
+    CHECK(!state.ConsumePendingFilters(out, n));
+    server.Stop();
+}
+
 void IpcServer_SetBandsWrongLengthIsRejected() {
     eq::EqState state;
     eq::IpcServer server(&state);
@@ -545,6 +739,11 @@ void IpcServer_StopJoinsIdleClientsAndIsIdempotent() {
 
 int main() {
     RUN_TEST(IpcServer_SetBandsValidUpdatesStateAndAcks);
+    RUN_TEST(IpcServer_SetFiltersValidUpdatesStateAndAcks);
+    RUN_TEST(IpcServer_SetFiltersTakesEveryType);
+    RUN_TEST(IpcServer_SetFiltersTakesChannelsAndChannelGains);
+    RUN_TEST(IpcServer_SetFiltersEmptyListClearsCurve);
+    RUN_TEST(IpcServer_SetFiltersRejectsBadFilters);
     RUN_TEST(IpcServer_SetBandsWrongLengthIsRejected);
     RUN_TEST(IpcServer_SetPreampUpdatesState);
     RUN_TEST(IpcServer_SetEnabledUpdatesState);

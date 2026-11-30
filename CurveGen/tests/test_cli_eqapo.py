@@ -71,7 +71,8 @@ def test_eqapo_subcommand_respects_custom_q(tmp_path, monkeypatch):
     _write_wav(wav_path, 48000, _sine(1000.0, 48000, duration=2.0))
 
     _run_cli(
-        ["eqapo", "--input", str(wav_path), "--output", str(out_path), "--q", "4.2"],
+        ["eqapo", "--input", str(wav_path), "--output", str(out_path), "--q", "4.2",
+         "--mode", "graphic"],
         monkeypatch,
     )
 
@@ -96,7 +97,10 @@ def test_eqapo_and_measure_agree_on_underlying_curve(tmp_path, monkeypatch):
     _write_wav(wav_path, 48000, _sine(500.0, 48000, duration=2.0))
 
     _run_cli(["measure", "--input", str(wav_path), "--output", str(preset_path)], monkeypatch)
-    _run_cli(["eqapo", "--input", str(wav_path), "--output", str(eqapo_path)], monkeypatch)
+    # measure is always graphic (the JSON preset is 10 bands); eqapo must be
+    # asked for graphic since parametric became its default.
+    _run_cli(["eqapo", "--input", str(wav_path), "--output", str(eqapo_path),
+              "--mode", "graphic"], monkeypatch)
 
     with open(preset_path) as f:
         preset = json.load(f)

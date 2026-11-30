@@ -9,6 +9,11 @@ Commands
   visualize   Build a 4-stage FFT+CPB validation report (see visualize.py)
   plot        Display the frequency response and correction curve (requires matplotlib)
   send        Send a preset to the running eq-daemon via IPC
+  autoeq      Best-fit auto-EQ from an impulse response -> EQ project + Equalizer APO config
+  layers      Render an EQ project (auto-EQ + ISO graphic + user filters) to an
+              Equalizer APO config and a plot report (see layers.py)
+  import      Read an Equalizer APO config or a REW filter export into an EQ
+              project's user filters and curve layer (see eqapo_import.py)
 
 Examples
 --------
@@ -16,12 +21,18 @@ Examples
   eq-curvegen measure    --input ir.wav --ir --harman --output preset.json
   eq-curvegen eqapo      --input room.wav --output config.txt --harman
   eq-curvegen eqapo      --input ir.wav --ir --mode parametric --filters 8 --output config.txt
+  eq-curvegen eqapo      --input ir.wav --ir --target house_curve.txt --output config.txt
   eq-curvegen eqapo      --channel-input L=left.wav --channel-input R=right.wav --ir --output config.txt
   eq-curvegen eqapo      --input stereo_ir.wav --ir --channels L,R --output config.txt
   eq-curvegen visualize  --input room_before.wav --output report.png
   eq-curvegen visualize  --input room_before.wav --recorded-output room_after.wav --output report.png
   eq-curvegen plot       --input room.wav
   eq-curvegen send       --preset preset.json
+  eq-curvegen layers     --project eq.json --preset engine.json   (then: send --preset engine.json)
+  eq-curvegen autoeq     --ir before_L.wav --mic-cal umik.txt --project eq.json --eqapo config.txt
+  eq-curvegen layers     --project eq.json --bands 15 --eqapo config.txt --json plot.json
+  eq-curvegen import     --input rew_filters.txt --project eq.json --preset engine.json
+  eq-curvegen import     --input config.txt --channel L --replace --project eq.json
 """
 from __future__ import annotations
 
@@ -32,7 +43,8 @@ import sys
 from pathlib import Path
 
 from curvegen import (measurement, flatten, export, visualize, eqapo_export,
-                      parametric, channels)
+                      parametric, channels, layers, eqapo_import)
+from curvegen import target as target_mod
 
 
 # ── Shared analysis pipeline (measure / eqapo) ────────────────────────────────
@@ -43,15 +55,37 @@ def _load(args: argparse.Namespace, path: str, channel: int):
     Shared by every analysis path so the loading and smoothing steps cannot
     drift between single-channel and per-channel runs.
     """
-    print(f"[curvegen] Loading {path} (channel {channel}) …")
+    print(f"[curvegen] Loading {path} (channel {channel}) ...")
     if args.ir:
         freqs, mag_db, sr = measurement.load_impulse_response(path, channel)
     else:
         freqs, mag_db, sr = measurement.load_wav(path, channel)
 
     print(f"[curvegen] Sample rate: {sr} Hz, {len(freqs)} frequency bins")
+    cal_path = getattr(args, "mic_cal", None)
+    if cal_path:
+        # Before smoothing, so the calibration is smoothed exactly like the
+        # measurement it corrects.
+        mag_db = measurement.apply_calibration(
+            freqs, mag_db, measurement.load_calibration(cal_path))
+        print(f"[curvegen] Microphone calibration applied: {cal_path}")
     freqs, mag_db = measurement.smooth_octave(freqs, mag_db, fraction=1 / 3)
     return freqs, mag_db, sr
+
+
+def _target(args: argparse.Namespace):
+    """The --target curve, loaded once per run (None without --target)."""
+    path = getattr(args, "target", None)
+    if not path:
+        return None
+    if getattr(args, "harman", False):
+        raise SystemExit("eq-curvegen: --target and --harman are alternatives; pick one")
+    cached = getattr(args, "_target_curve", None)
+    if cached is None:
+        cached = target_mod.load_target(path)
+        args._target_curve = cached
+        print(f"[curvegen] Target curve: {path} ({len(cached.hz)} points)")
+    return cached
 
 
 def _solve_graphic(args: argparse.Namespace, freqs, mag_db, sr):
@@ -71,6 +105,7 @@ def _solve_graphic(args: argparse.Namespace, freqs, mag_db, sr):
         auto_preamp=not args.no_preamp,
         q=getattr(args, "q", 1.0),
         sample_rate=float(sr) if sr else flatten.DEFAULT_SAMPLE_RATE,
+        target=_target(args),
     )
     return flatten.DEFAULT_BAND_HZ, gains_db, preamp_db
 
@@ -87,6 +122,7 @@ def _solve_parametric(args: argparse.Namespace, freqs, mag_db, sr):
         harman_blend=args.harman_blend,
         auto_preamp=not args.no_preamp,
         sample_rate=float(sr) if sr else parametric.DEFAULT_SAMPLE_RATE,
+        target=_target(args),
     )
 
 
@@ -101,7 +137,7 @@ def _analyse(args: argparse.Namespace) -> tuple[list[float], "list[float]", floa
     freqs, mag_db, sr = _load(args, args.input, args.channel)
     band_hz, gains_db, preamp_db = _solve_graphic(args, freqs, mag_db, sr)
     print("\n Band (Hz)  Correction (dB)")
-    print(" ─────────  ───────────────")
+    print(" ---------  ---------------")
     for hz, g in zip(band_hz, gains_db):
         print(f"  {hz:>6.0f}    {g:+.2f}")
     print(f"\n Preamp:    {preamp_db:+.2f} dB\n")
@@ -133,7 +169,7 @@ def _analyse_parametric(args: argparse.Namespace) -> "parametric.ParametricCurve
     curve = _solve_parametric(args, freqs, mag_db, sr)
 
     print("\n  Filter   Fc (Hz)        Q   Gain (dB)")
-    print("  ──────   ───────   ──────   ─────────")
+    print("  ------   -------   ------   ---------")
     for i, (fc, q, g) in enumerate(zip(curve.fc_hz, curve.q, curve.gains_db), start=1):
         print(f"  {i:>6}   {fc:>7.1f}   {q:>6.2f}   {g:>+9.2f}")
     print(f"\n Preamp:    {curve.preamp_db:+.2f} dB")
@@ -189,7 +225,7 @@ def _analyse_channels(args: argparse.Namespace) -> "channels.MultiChannelCurve":
 
     loaded = []
     for label, index, path, file_channel in sources:
-        print(f"\n[curvegen] ── channel {label} ──")
+        print(f"\n[curvegen] -- channel {label} --")
         freqs, mag_db, sr = _load(args, path, file_channel)
         loaded.append((label, index, freqs, mag_db, sr))
 
@@ -211,11 +247,11 @@ def _analyse_channels(args: argparse.Namespace) -> "channels.MultiChannelCurve":
         n_channels = measurement.channel_count(args.input)
 
     for (label, index, freqs, mag_db, sr), offset in zip(loaded, offsets):
-        print(f"\n[curvegen] ── solving {label} ──")
+        print(f"\n[curvegen] -- solving {label} --")
         if args.mode == "parametric":
             pc = _solve_parametric(args, freqs, mag_db, sr)
             print("\n  Filter   Fc (Hz)        Q   Gain (dB)")
-            print("  ──────   ───────   ──────   ─────────")
+            print("  ------   -------   ------   ---------")
             for i, (fc, q, g) in enumerate(zip(pc.fc_hz, pc.q, pc.gains_db), start=1):
                 print(f"  {i:>6}   {fc:>7.1f}   {q:>6.2f}   {g:>+9.2f}")
             print(f"\n Preamp:    {pc.preamp_db:+.2f} dB")
@@ -226,7 +262,7 @@ def _analyse_channels(args: argparse.Namespace) -> "channels.MultiChannelCurve":
         else:
             band_hz, gains_db, preamp_db = _solve_graphic(args, freqs, mag_db, sr)
             print("\n Band (Hz)  Correction (dB)")
-            print(" ─────────  ───────────────")
+            print(" ---------  ---------------")
             for hz, g in zip(band_hz, gains_db):
                 print(f"  {hz:>6.0f}    {g:+.2f}")
             print(f"\n Preamp:    {preamp_db:+.2f} dB\n")
@@ -289,13 +325,23 @@ def cmd_eqapo(args: argparse.Namespace) -> int:
                if args.match_channels else "")
         )
         eqapo_export.write_multichannel_eqapo_config(args.output, multi, comment=comment)
+        if args.preset:
+            filters, gains = channels.engine_filters(multi)
+            export.write_filter_preset(args.preset, Path(args.output).stem, filters,
+                                       multi.preamp_db, description=f"Per-channel correction "
+                                       f"({', '.join(multi.labels)}) from {source}",
+                                       channel_gains_db=gains)
         return 0
 
     if args.mode == "parametric":
         curve = _analyse_parametric(args)
+        # No filters is a result, not an error: the room is already flat
+        # within the solver's threshold. Write a config that says so (Preamp
+        # 0, no filters) rather than leaving the previous curve in place --
+        # parametric is the default, so a flat room must not fail the run.
         if len(curve) == 0:
-            print("[curvegen] The solver placed no filters; nothing to write.", file=sys.stderr)
-            return 1
+            print("[curvegen] The solver placed no filters: the response is already "
+                  "flat within its threshold. Writing a flat config.")
         comment = (
             header
             + f"\n\nParametric mode: {len(curve)} filters with solver-chosen Fc and Q."
@@ -305,6 +351,9 @@ def cmd_eqapo(args: argparse.Namespace) -> int:
             args.output, list(curve.gains_db), band_hz=list(curve.fc_hz),
             preamp_db=curve.preamp_db, q=list(curve.q), comment=comment,
         )
+        if args.preset:
+            _write_peaking_preset(args, curve.fc_hz, curve.gains_db, curve.q,
+                                  curve.preamp_db, source)
         return 0
 
     band_hz, gains_db, preamp_db = _analyse(args)
@@ -312,7 +361,18 @@ def cmd_eqapo(args: argparse.Namespace) -> int:
         args.output, gains_db, band_hz=band_hz, preamp_db=preamp_db,
         q=args.q, comment=header,
     )
+    if args.preset:
+        _write_peaking_preset(args, band_hz, gains_db, [args.q] * len(band_hz),
+                              preamp_db, source)
     return 0
+
+
+def _write_peaking_preset(args, band_hz, gains_db, q, preamp_db, source) -> None:
+    """eqapo --preset: the same peaking filters as a version-2 preset."""
+    filters = [{"type": "PK", "fc": float(f), "q": float(qq), "gain_db": float(g)}
+               for f, g, qq in zip(band_hz, gains_db, q)]
+    export.write_filter_preset(args.preset, Path(args.output).stem, filters, preamp_db,
+                               description=f"Correction from {source}")
 
 
 # ── Subcommand: visualize ─────────────────────────────────────────────────────
@@ -348,13 +408,14 @@ def cmd_visualize(args: argparse.Namespace) -> int:
         output_channel=args.output_channel,
         ir=args.ir,
         harman=args.harman,
+        target=_target(args),
         max_gain_db=args.max_gain,
         q=args.q,
         cpb_fraction=args.cpb_fraction,
     )
 
     print("\n Band (Hz)  Requested gain (dB)")
-    print(" ─────────  ───────────────────")
+    print(" ---------  -------------------")
     for hz, g in zip(report.band_hz, report.gains_db):
         print(f"  {hz:>6.0f}    {g:+.2f}")
     print(f"\n Preamp:    {report.preamp_db:+.2f} dB\n")
@@ -409,25 +470,64 @@ def cmd_plot(args: argparse.Namespace) -> int:
 # ── Subcommand: send ──────────────────────────────────────────────────────────
 
 def cmd_send(args: argparse.Namespace) -> int:
-    preset = export.read_preset(args.preset)
-    gains, preamp = export.preset_to_gains(preset)
+    """Apply a preset to a running eq-daemon over its Unix socket.
 
-    sock_path = "/tmp/eq-daemon.sock"
+    Version 1: set_preamp + set_bands (the FIR stage is left alone, as
+    before). Version 2: set_preamp + set_filters, then set_fir with the
+    preset's FIR or clear_fir when it has none -- so a version-2 preset
+    defines the whole chain. A FIR is only valid at the rate it was designed
+    for, so it is checked against the daemon's get_state first, and nothing
+    is sent on a mismatch.
+    """
+    preset = export.read_preset(args.preset)
+    fir = None
+    if export.is_filter_preset(preset):
+        filters, preamp = export.preset_to_filters(preset)
+        curve_cmd = {"cmd": "set_filters", "filters": filters}
+        channel_gains = export.preset_to_channel_gains(preset)
+        if channel_gains:
+            curve_cmd["channel_gains_db"] = channel_gains
+        fir = export.preset_to_fir(preset)
+        fir_cmd = {"cmd": "set_fir", "taps": fir[0]} if fir else {"cmd": "clear_fir"}
+    else:
+        gains, preamp = export.preset_to_gains(preset)
+        curve_cmd = {"cmd": "set_bands", "gains_db": gains}
+        fir_cmd = None
+
+    sock_path = args.socket
     try:
         with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
             s.connect(sock_path)
+            reader = s.makefile("rb")
+
+            def ask(cmd: dict) -> str:
+                s.sendall((json.dumps(cmd) + "\n").encode())
+                return reader.readline().decode(errors="replace").strip()
+
+            if fir:
+                state = ask({"cmd": "get_state"})
+                try:
+                    rate = json.loads(state).get("sample_rate")
+                except ValueError:
+                    rate = None
+                if rate != fir[1]:
+                    print(f"[ERROR] The preset's FIR was designed for {fir[1]} Hz; the daemon "
+                          f"runs at {rate} Hz. Set the EQ project's sample rate to {rate} and "
+                          f"write the preset again. Nothing was sent.")
+                    return 1
 
             # Set preamp
-            msg = json.dumps({"cmd": "set_preamp", "gain_db": preamp}) + "\n"
-            s.sendall(msg.encode())
-            resp = s.recv(256).decode().strip()
-            print(f"[IPC] set_preamp → {resp}")
+            resp = ask({"cmd": "set_preamp", "gain_db": preamp})
+            print(f"[IPC] set_preamp -> {resp}")
 
-            # Set bands
-            msg = json.dumps({"cmd": "set_bands", "gains_db": gains}) + "\n"
-            s.sendall(msg.encode())
-            resp = s.recv(256).decode().strip()
-            print(f"[IPC] set_bands  → {resp}")
+            # Set the curve: 10 bands or a filter list, then the FIR stage
+            for cmd in (curve_cmd, fir_cmd):
+                if cmd is None:
+                    continue
+                resp = ask(cmd)
+                print(f"[IPC] {cmd['cmd']} -> {resp}")
+                if '"ok":true' not in resp:
+                    return 1
 
     except FileNotFoundError:
         print(f"[ERROR] Daemon socket not found at {sock_path}. Is eq-daemon running?")
@@ -441,7 +541,155 @@ def cmd_send(args: argparse.Namespace) -> int:
 
 # ── Entry point ───────────────────────────────────────────────────────────────
 
-def main() -> None:
+# -- Subcommands: autoeq / layers (EQ project, see layers.py) ---------------
+
+def _project_outputs(args, project) -> None:
+    if getattr(args, "eqapo", None):
+        layers.write_eqapo(project, args.eqapo,
+                           comment=f"Generated by eq-curvegen from {args.project}")
+        print(f"[curvegen] Equalizer APO config written: {args.eqapo}")
+    if getattr(args, "json", None):
+        layers.write_report(layers.plot_report(project), args.json)
+        print(f"[curvegen] Plot report written: {args.json}")
+    if getattr(args, "preset", None):
+        export.write_filter_preset(args.preset, Path(args.project).stem,
+                                   layers.engine_filters(project),
+                                   layers.preamp_db(project),
+                                   description=f"EQ project {args.project}",
+                                   fir_taps=layers.engine_fir(project),
+                                   fir_sample_rate=int(project["sample_rate"]))
+
+
+def cmd_autoeq(args: argparse.Namespace) -> int:
+    from scipy.io import wavfile
+    ir_sr, _ = wavfile.read(args.ir)
+    sr = args.sample_rate or ir_sr
+    if Path(args.project).exists():
+        project = layers.load_project(args.project)
+        project["sample_rate"] = int(sr)
+    else:
+        project = layers.new_project(sr, args.bands or layers.DEFAULT_ISO_BANDS)
+    fir_mode = args.mode == "fir"
+    freqs, sm = layers.attach_measurement(
+        project, args.ir, args.channel, args.mic_cal,
+        fraction=layers.FIR_MODE_SMOOTHING if fir_mode else 1 / 3)
+    layers.fit_auto(project, freqs, sm, mode=args.mode, filters=args.filters,
+                    max_gain=args.max_gain,
+                    harman=args.harman, harman_blend=args.harman_blend,
+                    target=_target(args),
+                    q_range=list(args.q_range) if args.q_range else None,
+                    freq_range=list(args.freq_range), fir_max_hz=args.fir_max_hz)
+    print()
+    print("  Filter   Fc (Hz)        Q   Gain (dB)")
+    print("  ------   -------   ------   ---------")
+    for i, f in enumerate(project["auto"]["filters"], start=1):
+        print(f"  {i:>6}   {f['fc']:>7.1f}   {f['q']:>6.2f}   {f['gain_db']:>+9.2f}")
+    residual = layers.auto_residual_points(project)
+    if fir_mode:
+        print()
+        if residual:
+            db = [p[1] for p in residual]
+            print(f" Precise part (FIR): {len(residual)} points, {residual[0][0]:.0f}-"
+                  f"{residual[-1][0]:.0f} Hz, {min(db):+.2f} to {max(db):+.2f} dB")
+        else:
+            print(" Precise part (FIR): none (the range is too narrow)")
+    print()
+    print(f" Preamp:    {layers.preamp_db(project):+.2f} dB (all layers)")
+    print()
+    layers.save_project(project, args.project)
+    print(f"[curvegen] EQ project written: {args.project}")
+    _project_outputs(args, project)
+    return 0
+
+
+def cmd_layers(args: argparse.Namespace) -> int:
+    project = layers.load_project(args.project)
+    if args.bands:
+        layers.set_graphic_bands(project, args.bands)
+        layers.save_project(project, args.project)
+        print(f"[curvegen] Graphic layer switched to {args.bands} bands: {args.project}")
+    if args.curve or args.clear_curve:
+        if args.curve:
+            layers.set_curve_from_file(project, args.curve)
+            print(f"[curvegen] Curve layer: {len(project['curve']['points'])} points from "
+                  f"{args.curve}")
+        else:
+            project["curve"]["points"] = []
+            print("[curvegen] Curve layer cleared")
+        layers.save_project(project, args.project)
+    if not (args.eqapo or args.json or args.bands or args.preset or args.curve or args.clear_curve):
+        print(layers.render_eqapo(project), end="")
+    _project_outputs(args, project)
+    return 0
+
+
+def cmd_import(args: argparse.Namespace) -> int:
+    if Path(args.project).exists():
+        project = layers.load_project(args.project)
+        if args.sample_rate and int(args.sample_rate) != int(project["sample_rate"]):
+            print(f"[curvegen] error: {args.project} is a {project['sample_rate']} Hz project; "
+                  f"--sample-rate is only for a new one", file=sys.stderr)
+            return 2
+    else:
+        project = layers.new_project(args.sample_rate or layers.DEFAULT_SAMPLE_RATE)
+    try:
+        got = eqapo_import.import_into(project, args.input, channel=args.channel,
+                                       replace=args.replace, use_preamp=args.use_preamp,
+                                       stream_channels=args.stream_channels)
+    except ValueError as e:
+        print(f"[curvegen] error: {e}", file=sys.stderr)
+        print("[curvegen] Nothing was imported; the project is unchanged.", file=sys.stderr)
+        return 1
+    fl = got["filters"]
+    on = sum(1 for f in fl if f["enabled"])
+    print(f"[curvegen] Imported {args.input}"
+          + (f" (channel {args.channel})" if args.channel else ""))
+    print(f"  Filters:  {len(fl)} to the user layer ({on} on, {len(fl) - on} off)")
+    for i, f in enumerate(fl, start=1):
+        print(f"  {i:>6}   {f['type']:<3}  {f['fc']:>8.1f} Hz   Q {f['q']:>6.3f}   "
+              f"{f['gain_db']:>+7.2f} dB" + ("" if f["enabled"] else "   (off)"))
+    if got["curve"]:
+        print(f"  Curve:    {len(got['curve'])} GraphicEQ points to the curve layer"
+              + ("  (resampled to fit)" if got["curve_thinned"] else ""))
+    if got["preamp_db"]:
+        if args.use_preamp:
+            print(f"  Preamp:   {got['preamp_db']:+.2f} dB, now the project's preamp")
+        else:
+            print(f"  Preamp:   {got['preamp_db']:+.2f} dB in the file, not used (project preamp: "
+                  f"{project['preamp_db']}; --use-preamp takes the file's)")
+    if args.replace:
+        print("  Replaced the user layer and curve layer.")
+    layers.save_project(project, args.project)
+    print(f"[curvegen] EQ project written: {args.project}")
+    json_path, args.json = args.json, None
+    _project_outputs(args, project)
+    if json_path:
+        # The plot report, led by what came in (the GUI shows its summary).
+        report = layers.plot_report(project)
+        report["kind"], report["title"] = "import", "Import"
+        report["summary"][:0] = [
+            f"Imported {Path(args.input).name}" + (f", channel {args.channel}" if args.channel else "")
+            + f": {len(fl)} filter(s) to the user layer ({len(fl) - on} off)"
+            + (f", {len(got['curve'])} curve point(s)" if got["curve"] else "")
+            + (f"; the file's preamp {got['preamp_db']:+.2f} dB "
+               + ("is the project's now" if args.use_preamp else "is not used")
+               if got["preamp_db"] else "") + "."]
+        layers.write_report(report, json_path)
+        print(f"[curvegen] Plot report written: {json_path}")
+    return 0
+
+
+def main(argv: "list[str] | None" = None) -> None:
+    # Output must never kill a run. On Windows a redirected stdout (the GUI's
+    # pipe, a file, a scheduled task) is encoded in the ANSI code page --
+    # cp1252 on an English install -- and the box-drawing rules this CLI used
+    # to print raised UnicodeEncodeError there, so every `measure` the GUI ran
+    # failed with exit 1. The CLI's own text is ASCII now; this covers what it
+    # echoes back, such as a file name the code page cannot represent.
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(errors="replace")
+
     parser = argparse.ArgumentParser(
         prog="eq-curvegen",
         description="Acoustic room-correction EQ curve generator",
@@ -457,6 +705,9 @@ def main() -> None:
     p_meas.add_argument("--harman-blend", type=float, default=0.5,
                         help="Harman blend amount, 0 = flat target, 1 = full Harman (default: 0.5). "
                              "Only meaningful with --harman.")
+    p_meas.add_argument("--target",   default=None, metavar="FILE",
+                        help="Target / house curve file ('Hz dB' lines, REW format): the response "
+                             "wanted after correction, instead of flat. Not with --harman.")
     p_meas.add_argument("--channel",  type=int, default=0, help="Audio channel to use (default: 0)")
     p_meas.add_argument("--max-gain", type=float, default=12.0, help="Max gain per band in dB")
     p_meas.add_argument("--no-preamp", action="store_true", help="Disable auto preamp headroom")
@@ -465,6 +716,9 @@ def main() -> None:
                              "band gains and the auto-preamp headroom, so it must "
                              "match what actually gets applied (default: 1.0)")
     p_meas.add_argument("--name",     default="", help="Preset name (default: input filename)")
+    p_meas.add_argument("--mic-cal",  default=None, metavar="FILE",
+                        help="Microphone calibration file ('Hz dB' lines: .txt/.frd/.cal). "
+                             "Its deviation is subtracted from the measurement before solving.")
 
     # eqapo
     p_eqapo = sub.add_parser(
@@ -483,6 +737,9 @@ def main() -> None:
     p_eqapo.add_argument("--harman-blend", type=float, default=0.5,
                           help="Harman blend amount, 0 = flat target, 1 = full Harman (default: 0.5). "
                                "Only meaningful with --harman.")
+    p_eqapo.add_argument("--target",   default=None, metavar="FILE",
+                          help="Target / house curve file ('Hz dB' lines, REW format): the response "
+                             "wanted after correction, instead of flat. Not with --harman.")
     p_eqapo.add_argument("--channel",  type=int, default=0, help="Audio channel to use (default: 0)")
     p_eqapo.add_argument("--max-gain", type=float, default=12.0, help="Max gain per band in dB")
     p_eqapo.add_argument("--no-preamp", action="store_true", help="Disable auto preamp headroom")
@@ -500,19 +757,24 @@ def main() -> None:
                                "--channel-input L=left.wav --channel-input R=right.wav. "
                                "This is the usual shape for real measurements, since a "
                                "speaker is measured by playing the sweep through it alone.")
+    p_eqapo.add_argument("--preset", default=None,
+                          help="Also write the same correction as a filter preset (version 2) "
+                               "for this project's own engine (eq-curvegen send). With "
+                               "--channels / --channel-input each filter is limited to its "
+                               "channel and --match-channels trims become channel gains.")
     p_eqapo.add_argument("--match-channels", action="store_true",
                           help="Also correct level imbalance between channels, by "
                                "trimming louder channels down to the quietest. Off by "
                                "default: with a single microphone a measured imbalance "
                                "is often the mic's position rather than the speakers, "
                                "and matching it would move the stereo image.")
-    p_eqapo.add_argument("--mode", choices=("graphic", "parametric"), default="graphic",
-                          help="graphic (default): gains only, on the fixed 10-band ISO grid "
-                               "at a shared Q -- what DSP::Equalizer10Band can apply. "
-                               "parametric: the solver also chooses each filter's centre "
-                               "frequency and Q. Parametric curves can only be applied by "
-                               "Equalizer APO -- the JSON preset schema and this project's "
-                               "own DSP are both fixed at 10 bands.")
+    p_eqapo.add_argument("--mode", choices=("graphic", "parametric"), default="parametric",
+                          help="parametric (default): best-fit auto-EQ, the solver chooses "
+                               "each filter's centre frequency, Q and gain. "
+                               "graphic: gains only, on the fixed 10-band ISO grid at a "
+                               "shared Q -- what DSP::Equalizer10Band can apply. Both are "
+                               "written for Equalizer APO here; `measure` (the JSON preset "
+                               "for this project's own engine) is always graphic.")
     p_eqapo.add_argument("--filters", type=int, default=parametric.DEFAULT_FILTERS,
                           help=f"Maximum filters to fit in parametric mode (default: "
                                f"{parametric.DEFAULT_FILTERS}). Fewer are emitted when extra "
@@ -527,6 +789,9 @@ def main() -> None:
                                f"{parametric.DEFAULT_FREQ_RANGE[0]:g} "
                                f"{parametric.DEFAULT_FREQ_RANGE[1]:g}). Also clamped to the "
                                f"measured range and to Nyquist.")
+    p_eqapo.add_argument("--mic-cal", default=None, metavar="FILE",
+                          help="Microphone calibration file ('Hz dB' lines: .txt/.frd/.cal). "
+                               "Its deviation is subtracted from every measurement before solving.")
 
     # visualize
     p_vis = sub.add_parser(
@@ -548,6 +813,8 @@ def main() -> None:
     p_vis.add_argument("--channel",         type=int, default=0, help="Channel to use for --input (default: 0)")
     p_vis.add_argument("--output-channel",  type=int, default=0, help="Channel to use for --recorded-output (default: 0)")
     p_vis.add_argument("--harman",          action="store_true", help="Blend toward Harman 2018 target")
+    p_vis.add_argument("--target",          default=None, metavar="FILE",
+                       help="Target / house curve file ('Hz dB' lines). Not with --harman.")
     p_vis.add_argument("--max-gain",        type=float, default=flatten.MAX_GAIN_DB, help="Max gain per band in dB")
     p_vis.add_argument("--q",               type=float, default=1.0, help="Shared Q factor for every band (default: 1.0)")
     p_vis.add_argument("--cpb-fraction",    type=float, default=visualize.CPB_FRACTION,
@@ -561,9 +828,100 @@ def main() -> None:
 
     # send
     p_send = sub.add_parser("send", help="Send a preset JSON to the running daemon")
-    p_send.add_argument("--preset", required=True, help="Preset JSON file")
+    p_send.add_argument("--preset", required=True,
+                        help="Preset JSON file: version 1 (10 bands, sent with set_bands) or "
+                             "version 2 (a filter list, sent with set_filters)")
+    p_send.add_argument("--socket", default="/tmp/eq-daemon.sock",
+                        help="The daemon's IPC socket (default: /tmp/eq-daemon.sock)")
 
-    args = parser.parse_args()
+    # autoeq
+    p_auto = sub.add_parser("autoeq", help="Best-fit auto-EQ from an IR -> EQ project (+ APO config)")
+    p_auto.add_argument("--ir", required=True, help="Impulse-response WAV (sweep, MLS or noise H1)")
+    p_auto.add_argument("--channel", type=int, default=0, help="Channel of --ir (default: 0)")
+    p_auto.add_argument("--mic-cal", default=None, metavar="FILE", help="Microphone calibration file")
+    p_auto.add_argument("--project", required=True,
+                        help="EQ project JSON to write. If it exists, only its auto layer is "
+                             "replaced; the graphic and user layers are kept.")
+    p_auto.add_argument("--sample-rate", type=int, default=None,
+                        help="Playback rate the filters are designed for (default: the IR's)")
+    p_auto.add_argument("--bands", type=int, choices=sorted(layers.ISO_BANDS), default=None,
+                        help=f"Graphic band set of a new project (default: {layers.DEFAULT_ISO_BANDS})")
+    p_auto.add_argument("--mode", choices=layers.AUTO_MODES, default="parametric",
+                        help="parametric (default): every correction a biquad. fir: a few "
+                             "wide bells (Q <= 1.4) for the broad shape and the precise rest "
+                             "as an FIR (this engine) / a GraphicEQ line (Equalizer APO), "
+                             "fitted to a 1/12-octave smoothed measurement")
+    p_auto.add_argument("--filters", type=int, default=None,
+                        help=f"Most filters (default: {parametric.DEFAULT_FILTERS}; "
+                             f"{layers.FIR_MODE_FILTERS} with --mode fir)")
+    p_auto.add_argument("--max-gain", type=float, default=parametric.MAX_GAIN_DB)
+    p_auto.add_argument("--harman", action="store_true")
+    p_auto.add_argument("--harman-blend", type=float, default=0.5)
+    p_auto.add_argument("--target", default=None, metavar="FILE",
+                        help="Target / house curve file ('Hz dB' lines, REW format), stored in "
+                             "the project. Not with --harman.")
+    p_auto.add_argument("--q-range", type=float, nargs=2, default=None,
+                        help=f"Q bounds (default: {parametric.DEFAULT_Q_RANGE[0]:g} "
+                             f"{parametric.DEFAULT_Q_RANGE[1]:g}; {layers.FIR_MODE_Q_RANGE[0]:g} "
+                             f"{layers.FIR_MODE_Q_RANGE[1]:g} with --mode fir)")
+    p_auto.add_argument("--freq-range", type=float, nargs=2, default=list(parametric.DEFAULT_FREQ_RANGE))
+    p_auto.add_argument("--fir-max-hz", type=float, default=None,
+                        help="--mode fir: highest frequency the precise part corrects (default: "
+                             "the top of --freq-range). Above a room's transition frequency "
+                             "(about 200-500 Hz) the response changes with every step of the "
+                             "listener, so a precise correction there fits one point only")
+    p_auto.add_argument("--eqapo", default=None, help="Also write the combined Equalizer APO config")
+    p_auto.add_argument("--json", default=None, help="Also write the plot report (GUI)")
+    p_auto.add_argument("--preset", default=None,
+                        help="Also write the combined chain as a filter preset (version 2) "
+                             "for this project's own engine (eq-curvegen send)")
+
+    # layers
+    p_lay = sub.add_parser("layers", help="Render an EQ project to an APO config / plot report")
+    p_lay.add_argument("--project", required=True, help="EQ project JSON")
+    p_lay.add_argument("--bands", type=int, choices=sorted(layers.ISO_BANDS), default=None,
+                       help="Switch the graphic layer to this band set first (keeps its shape) "
+                            "and save the project")
+    p_lay.add_argument("--eqapo", default=None, help="Write the combined Equalizer APO config")
+    p_lay.add_argument("--json", default=None, help="Write the plot report (GUI)")
+    p_lay.add_argument("--preset", default=None,
+                       help="Write the combined chain as a filter preset (version 2) for "
+                            "this project's own engine (eq-curvegen send)")
+    g_curve = p_lay.add_mutually_exclusive_group()
+    g_curve.add_argument("--curve", default=None, metavar="FILE",
+                         help="Set the curve layer from a 'Hz dB' file (REW format; gains "
+                              "within +/-30 dB) and save the project")
+    g_curve.add_argument("--clear-curve", action="store_true",
+                         help="Empty the curve layer and save the project")
+
+    p_imp = sub.add_parser(
+        "import", help="Read an Equalizer APO config or a REW filter export into an EQ project")
+    p_imp.add_argument("--input", required=True,
+                       help="Equalizer APO config (config.txt or an included file) or a Room EQ "
+                            "Wizard filter export ('Filter Settings file')")
+    p_imp.add_argument("--project", required=True,
+                       help="EQ project JSON to import into (created if missing)")
+    p_imp.add_argument("--channel", default=None,
+                       help="Take this channel's chain (an Equalizer APO label such as L or R, or "
+                            "a 1-based number). Needed when the file treats channels differently")
+    p_imp.add_argument("--stream-channels", type=int, default=2,
+                       help="Channels in the playback stream that must agree without --channel "
+                            "(default 2)")
+    p_imp.add_argument("--replace", action="store_true",
+                       help="Replace the project's user filters and curve layer instead of adding "
+                            "to them")
+    p_imp.add_argument("--use-preamp", action="store_true",
+                       help="Make the file's Preamp the project's preamp (default: keep the "
+                            "project's, normally \"auto\")")
+    p_imp.add_argument("--sample-rate", type=int, default=None,
+                       help="Sample rate of a new project (default 48000)")
+    p_imp.add_argument("--eqapo", default=None, help="Also write the combined Equalizer APO config")
+    p_imp.add_argument("--json", default=None, help="Also write the plot report (GUI)")
+    p_imp.add_argument("--preset", default=None,
+                       help="Also write the combined chain as a version-2 filter preset "
+                            "(eq-curvegen send)")
+
+    args = parser.parse_args(argv)
 
     handlers = {
         "measure":   cmd_measure,
@@ -571,6 +929,9 @@ def main() -> None:
         "visualize": cmd_visualize,
         "plot":      cmd_plot,
         "send":      cmd_send,
+        "autoeq":    cmd_autoeq,
+        "layers":    cmd_layers,
+        "import":    cmd_import,
     }
     sys.exit(handlers[args.command](args))
 

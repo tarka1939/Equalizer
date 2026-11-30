@@ -3,6 +3,7 @@
 #include "RegistryUtil.h"
 
 #include <windows.h>
+#include <new>
 #include <combaseapi.h>
 #include <objbase.h>
 #include <strsafe.h>
@@ -13,14 +14,10 @@ using namespace Microsoft::WRL;
 
 namespace
 {
-    // Real APO catalog location under HKLM. Kept as a named constant (rather
-    // than inlined into RegisterAsAudioProcessingObject below) so tests can
-    // see, at a glance, that production always targets this path while
-    // RegistryUtil's functions themselves take the root/prefix as arguments
-    // and are exercised against a scratch key in
-    // Equalizer/tests/test_registry_util.cpp.
-    constexpr wchar_t kApoCatalogKeyPrefix[] =
-        L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Audio\\AudioEngine\\AudioProcessingObjects";
+    // Production always targets the real catalog (RegistryUtil::kApoCatalogKey
+    // under HKLM); RegistryUtil's functions take the root/prefix as arguments
+    // so Equalizer/tests/test_registry_util.cpp can run them on a scratch key.
+    constexpr const wchar_t* kApoCatalogKeyPrefix = RegistryUtil::kApoCatalogKey;
 
     // Explicit LockServer() holds only. Live object instances are counted
     // separately by WRL's module (see DllCanUnloadNow) -- this counter alone
@@ -63,12 +60,24 @@ namespace
             if (FAILED(hr)) return hr;
         }
 
-        hr = RegistryUtil::RegisterApoCatalogEntry(HKEY_LOCAL_MACHINE, kApoCatalogKeyPrefix, clsidStr,
-            props ? props->szFriendlyName : L"Equalizer",
-            props ? props->szCopyrightInfo : L"",
-            props ? props->u32MajorVersion : 1,
-            props ? props->u32MinorVersion : 0,
-            props ? static_cast<DWORD>(props->Flags) : 0);
+        if (!props) return E_UNEXPECTED;
+
+        // Everything the catalog holds comes from the same APO_REG_PROPERTIES
+        // the engine gets from GetRegistrationProperties(), so the two agree.
+        RegistryUtil::ApoCatalogEntry e;
+        e.friendlyName = props->szFriendlyName;
+        e.copyright = props->szCopyrightInfo;
+        e.majorVersion = props->u32MajorVersion;
+        e.minorVersion = props->u32MinorVersion;
+        e.flags = static_cast<DWORD>(props->Flags);
+        e.minInputConnections = props->u32MinInputConnections;
+        e.maxInputConnections = props->u32MaxInputConnections;
+        e.minOutputConnections = props->u32MinOutputConnections;
+        e.maxOutputConnections = props->u32MaxOutputConnections;
+        e.maxInstances = props->u32MaxInstances;
+        e.numApoInterfaces = props->u32NumAPOInterfaces;
+        e.apoInterfaces = props->iidAPOInterfaceList;
+        hr = RegistryUtil::RegisterApoCatalogEntry(HKEY_LOCAL_MACHINE, kApoCatalogKeyPrefix, clsidStr, e);
         CoTaskMemFree(props);
         return hr;
     }
@@ -87,14 +96,28 @@ namespace
                 return E_POINTER;
             *ppvObject = nullptr;
 
-            if (pUnkOuter)
+            // The audio engine always aggregates its APOs (see Equalizer.h),
+            // and refusing that is what kept this APO out of audiodg's chain
+            // (LIVE_TEST_PLAN.md F17). COM's one rule here: an aggregating
+            // caller must ask for IUnknown, since it needs the inner unknown.
+            if (pUnkOuter && !IsEqualIID(riid, __uuidof(IUnknown)))
+            {
+                Diagnostics::TraceIid(L"CreateInstance (aggregated)", riid, CLASS_E_NOAGGREGATION);
                 return CLASS_E_NOAGGREGATION;
+            }
 
-            auto instance = Make<Equalizer>();
+            auto* instance = new (std::nothrow) Equalizer(pUnkOuter);
             if (!instance)
                 return E_OUTOFMEMORY;
 
-            return instance.CopyTo(riid, ppvObject);
+            // Hold a reference across the query so a failed one (or a caller
+            // asking for an interface we lack) deletes the object again.
+            IUnknown* inner = instance->GetInnerUnknown();
+            inner->AddRef();
+            const HRESULT hr = inner->QueryInterface(riid, ppvObject);
+            inner->Release();
+            Diagnostics::TraceIid(pUnkOuter ? L"CreateInstance (aggregated)" : L"CreateInstance", riid, hr);
+            return hr;
         }
 
         STDMETHODIMP LockServer(BOOL fLock) override
@@ -141,7 +164,8 @@ STDAPI DllCanUnloadNow(void)
     // objects handed out by CreateInstance() never touched it. So the DLL
     // reported "safe to unload" while the audio engine still held live
     // Equalizer instances, and unloading under them is a crash in audiodg.
-    // Module<>::GetObjectCount() is what tracks the RuntimeClass instances.
+    // Module<>::GetObjectCount() counts the class factory (a RuntimeClass) and
+    // every Equalizer (which counts itself, see Equalizer.h).
     if (InterlockedCompareExchange(&g_serverLocks, 0, 0) != 0)
         return S_FALSE;
 
