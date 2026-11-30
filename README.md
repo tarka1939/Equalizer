@@ -8,6 +8,10 @@ package. For audiophiles and music listeners.
 akustyki pomieszczenia: pomiar, wygenerowanie krzywej korekcji, zastosowanie
 i dopracowanie — w jednym pakiecie.*
 
+**Windows:** `.\build.ps1` builds everything into `dist\` (`-Test` also runs
+every test suite) · *buduje wszystko do `dist\` (`-Test` uruchamia też
+wszystkie testy)*. Linux: [docs/en/README.md](docs/en/README.md#build).
+
 | | English | Polski |
 |---|---|---|
 | Overview, build, quick start | [docs/en/README.md](docs/en/README.md) | [docs/pl/README.md](docs/pl/README.md) |
