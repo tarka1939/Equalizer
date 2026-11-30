@@ -45,6 +45,7 @@ from report import write_json_report
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 from curvegen.response import evaluate_eq_response_db  # noqa: E402
 from curvegen.filters import parse_eqapo_filter  # noqa: E402
+from curvegen.channels import stream_index  # noqa: E402
 
 DUR, F1, F2 = 6.0, 20.0, 20000.0
 F_LO, F_HI = 30.0, 16000.0          # comparison range, clear of the sweep's fades
@@ -322,7 +323,18 @@ def parse_graphiceq(spec, where=""):
     if not pts:
         raise SystemExit(f"{where}: GraphicEQ line with no points")
     return sorted(pts)
-_CH_INDEX = {"L": 0, "R": 1}
+
+
+def _channel_slot(label, n_channels, path):
+    """0-based stream index of a `Channel:` label in an `n_channels` stream
+    (Equalizer APO's layout for that count, so RL is 2 of 4 but 4 of 8)."""
+    try:
+        idx = stream_index(label, n_channels)
+    except ValueError:
+        raise SystemExit(f"{path}: unknown channel {label!r} in a Channel: line") from None
+    if not (0 <= idx < n_channels):
+        raise SystemExit(f"{path}: channel {label} is past the {n_channels} channels modelled")
+    return idx
 
 
 def parse_eqapo(path, n_channels=2):
@@ -353,8 +365,7 @@ def parse_eqapo(path, n_channels=2):
                 if spec[0].lower() == "all":
                     selected = list(range(n_channels))
                 else:
-                    selected = [_CH_INDEX[s.upper()] if s.upper() in _CH_INDEX else int(s) - 1
-                                for s in spec]
+                    selected = [_channel_slot(s, n_channels, path) for s in spec]
             elif m := _PREAMP.match(line):
                 for c in selected:
                     chans[c]["preamp"] += float(m.group(1))
