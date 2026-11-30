@@ -775,6 +775,23 @@ smooth_octave               optional Harman)       joint refine of
   Obliczanie automatycznego preampu (`response.cascade_peak_db`) już
   wcześniej uwzględniało kaskadę; to wyrównało z nim solver wzmocnień.
 
+  **Naturalny spadek charakterystyki głośnika zostaje nietknięty, a żaden
+  punkt nie żąda większego podbicia niż `--max-gain`.** `flatten._target_curve`,
+  przez który przechodzi każdy solver i reszta FIR, wygasza żądaną korekcję
+  do 0 poza `flatten.passband`: najniższą i najwyższą częstotliwością, której
+  poziom w 1/3 oktawy mieści się w `ROLLOFF_DB` (10 dB) od mediany pasma
+  środkowego (200 Hz - 2 kHz), z wygaszeniem o szerokości 1/3 oktawy
+  *wewnątrz* każdej krawędzi, by nie podbijać też samego zbocza. Dołek między
+  krawędziami, nawet głęboki, nadal jest korygowany. Następnie ogranicza
+  podbicie celu do `max_gain_db`, bo nakładające się filtry się sumują, a
+  preamp płaci za tę sumę. Powód: pierwszy test na żywo z MAYA44 USB
+  (2026-11-30). Głośnik zmierzono na -33 dB przy 20 Hz i -60 dB przy 20 kHz,
+  solver parametryczny ustawił cztery filtry +12 dB na 20-32 Hz i sześć na
+  19-20 kHz, a automatyczny preamp wyszedł -56 dB, czyli wyciszony głośnik.
+  Dla tego pomiaru pasmo to 46 Hz - 17 kHz, a preamp -5,3 dB.
+  `eqapo --rolloff-db 0` znów koryguje cały zakres; `tests/test_rolloff.py`
+  odtwarza ten głośnik.
+
   *(Uwaga historyczna: krok odniesienia miał kiedyś błąd znaku — `-=` zamiast
   `+=` — który sprawiał, że korekcja każdego pasma na prawdziwych pomiarach
   dochodziła do limitu obcinania. Naprawione; zob. historię git i sekcję

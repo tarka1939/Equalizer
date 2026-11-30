@@ -736,6 +736,22 @@ smooth_octave               optional Harman)       joint refine of
   Note the auto-preamp calculation (`response.cascade_peak_db`) was already
   cascade-aware; this brought the gain solver into line with it.
 
+  **The speaker's own roll-off is left alone, and no point asks for more
+  boost than `--max-gain`.** `flatten._target_curve`, which every solver and
+  the FIR residual go through, fades the wanted correction to 0 outside
+  `flatten.passband`: the lowest and highest frequency whose 1/3-octave
+  level is within `ROLLOFF_DB` (10 dB) of the mid band's median
+  (200 Hz - 2 kHz), with a 1/3-octave fade *inside* each edge so the slope is
+  not boosted either. A dip between the edges, however deep, is still
+  corrected. It then caps the target's boost at `max_gain_db`, since stacked
+  bells add up and the preamp pays for their sum. The first live run on a
+  MAYA44 USB (2026-11-30) is why: the speaker measured -33 dB at 20 Hz and
+  -60 dB at 20 kHz, the parametric solver put four +12 dB bells at 20-32 Hz
+  and six at 19-20 kHz, and the auto-preamp came out at -56 dB, a muted
+  speaker. On that measurement the passband is 46 Hz - 17 kHz and the preamp
+  -5.3 dB. `eqapo --rolloff-db 0` corrects the whole range again;
+  `tests/test_rolloff.py` rebuilds that speaker.
+
   *(Historical note: the reference step once had a sign bug — `-=` instead of
   `+=` — that made every band's correction saturate to the clip limit on
   real measurements. Fixed; see git history and the "Testing" section

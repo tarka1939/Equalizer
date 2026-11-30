@@ -106,6 +106,7 @@ def _solve_graphic(args: argparse.Namespace, freqs, mag_db, sr):
         q=getattr(args, "q", 1.0),
         sample_rate=float(sr) if sr else flatten.DEFAULT_SAMPLE_RATE,
         target=_target(args),
+        rolloff_db=_rolloff(args),
     )
     return flatten.DEFAULT_BAND_HZ, gains_db, preamp_db
 
@@ -123,7 +124,15 @@ def _solve_parametric(args: argparse.Namespace, freqs, mag_db, sr):
         auto_preamp=not args.no_preamp,
         sample_rate=float(sr) if sr else parametric.DEFAULT_SAMPLE_RATE,
         target=_target(args),
+        rolloff_db=_rolloff(args),
     )
+
+
+def _rolloff(args: argparse.Namespace):
+    """--rolloff-db: how far below the mid band an end counts as the
+    speaker's roll-off and is left alone; 0 = correct the whole range."""
+    v = getattr(args, "rolloff_db", flatten.ROLLOFF_DB)
+    return v if v and v > 0 else None
 
 
 def _analyse(args: argparse.Namespace) -> tuple[list[float], "list[float]", float]:
@@ -742,6 +751,10 @@ def main(argv: "list[str] | None" = None) -> None:
                              "wanted after correction, instead of flat. Not with --harman.")
     p_eqapo.add_argument("--channel",  type=int, default=0, help="Audio channel to use (default: 0)")
     p_eqapo.add_argument("--max-gain", type=float, default=12.0, help="Max gain per band in dB")
+    p_eqapo.add_argument("--rolloff-db", type=float, default=flatten.ROLLOFF_DB, metavar="DB",
+                          help="Leave the speaker's own roll-off alone: correct only between the "
+                               "lowest and highest frequency within DB of the mid band (default "
+                               f"{flatten.ROLLOFF_DB:g}; 0 = the whole range)")
     p_eqapo.add_argument("--no-preamp", action="store_true", help="Disable auto preamp headroom")
     p_eqapo.add_argument("--q",        type=float, default=eqapo_export.DEFAULT_Q,
                           help=f"Shared Q for every band in graphic mode (default: "

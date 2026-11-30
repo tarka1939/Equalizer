@@ -263,6 +263,15 @@ English paths below; every file has a Polish twin under `docs/pl/`.
   per-channel gains, at most 8, published with the filters and replaced with
   them). Still single-curve: `measure`'s version-1 preset, `set_bands`, the
   main window's sliders, the FIR stage, and an EQ project's layers.
+- **The auto-EQ must not fill the speaker's own roll-off.** On the first
+  live run (MAYA44 USB) it did: -33 dB at 20 Hz and -60 dB at 20 kHz became
+  ten +12 dB bells at the two ends and a -56 dB preamp, a muted speaker.
+  `flatten._target_curve` (every solver and the FIR residual) now fades the
+  correction to 0 outside `flatten.passband` (`ROLLOFF_DB` below the mid
+  band, with a 1/3-octave fade inside each edge) and caps the target's boost
+  at `max_gain_db`. Don't build a target that bypasses it; `eqapo
+  --rolloff-db 0` is the way to correct the whole range. Pinned by
+  `tests/test_rolloff.py`, which fails on the old code with a -51.6 dB preamp.
 - **Channel level imbalance is a gain, not a filter, and is off by default.**
   `--match-channels` trims louder channels down to the quietest via a `Preamp`
   line inside each channel block. Don't try to implement it by referencing the

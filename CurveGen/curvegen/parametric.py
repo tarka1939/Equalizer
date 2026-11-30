@@ -92,7 +92,7 @@ from typing import Optional, Sequence, Tuple
 import numpy as np
 from scipy.optimize import least_squares
 
-from .flatten import MAX_GAIN_DB, MIN_FREQ_HZ, _target_curve
+from .flatten import MAX_GAIN_DB, MIN_FREQ_HZ, ROLLOFF_DB, _target_curve
 from .response import DEFAULT_SAMPLE_RATE, cascade_peak_db, evaluate_eq_response_db
 
 # ── Defaults ──────────────────────────────────────────────────────────────────
@@ -418,6 +418,7 @@ def compute_parametric_correction(
     auto_preamp: bool = True,
     sample_rate: float = DEFAULT_SAMPLE_RATE,
     target=None,
+    rolloff_db: Optional[float] = ROLLOFF_DB,
 ) -> ParametricCurve:
     """
     Parametric counterpart to `flatten.compute_correction`.
@@ -437,7 +438,7 @@ def compute_parametric_correction(
         raise ValueError("no usable measurement points above MIN_FREQ_HZ")
 
     target_db = _target_curve(target_hz, freqs, magnitude_db, use_harman_target, harman_blend,
-                              target)
+                              target, rolloff_db=rolloff_db, max_boost_db=max_gain_db)
 
     fc, q, gains, offset = solve_parametric_filters(
         target_hz, target_db,
