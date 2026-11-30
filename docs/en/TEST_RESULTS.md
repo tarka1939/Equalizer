@@ -1015,6 +1015,119 @@ with `layers --preset` + `send`, matched the project to 0.042 dB, and the
 
 ---
 
+## Run 13 — 2026-11-29, Equalizer APO in `eq-win`: the GraphicEQ steps (L2.5)
+
+**What ran:** the `eqapo` suite in the `eq-win` VM, source `2abf763` (working
+tree). **VM run:** `D:\VMs\results\windows-20261129-214809`.
+**Outcome:** 14 of 16 steps PASS. The first live Equalizer APO measurement of
+a `GraphicEQ:` line matches `fir.curve_db`'s model to 0.025 dB. The steep
+GraphicEQ step is informational and differs by 0.78 dB; the `autoeq_fir`
+step produced no result.
+
+| Step | Result |
+|---|---|
+| setup, inventory, baseline, `eqapo_attach`, reboot, `eqapo_check` | ✅ PASS |
+| CurveGen `pytest` in the guest | ✅ 448 passed, 6 skipped |
+| L2.1 synthetic, L2 parametric, per-channel, leak, full scale | ✅ PASS |
+| L2.5 `graphiceq` | ✅ max error 0.025 dB, RMS 0.008 dB (L and R) |
+| L2.5 `graphiceq_steep` (informational) | ℹ️ max error 0.776 dB, RMS 0.163 dB: on steep curves Equalizer APO's GraphicEQ is not exactly the log-f interpolation `fir.curve_db` models |
+| L2.5 `autoeq_fir` (informational) | ⚠️ **no result**: VirtualBox guest control timed out (`VERR_TIMEOUT`) after 2445 s; the guest's state is unknown. Reported as INFO by the runner, but nothing was measured |
+
+### Not run
+
+- `autoeq_fir` needs a rerun; until then `autoeq --mode fir` has not met
+  Equalizer APO.
+
+---
+
+## Run 14 — 2026-11-30, live: MAYA44 USB in an anechoic chamber, L1 and L3 with the curve applied digitally
+
+**Setup:** anechoic chamber, one speaker on output 1 (L) of an ESI MAYA44 USB
+(4 out, 4 in, 48 kHz), one measurement microphone on its Line input 1, no
+microphone calibration file. Windows volume 100 %; every test signal peaked
+at **-30 dBFS** (amplitude 0.0316), channel L only. Equalizer APO is installed
+and its `config.txt` includes `live_test.txt`, which held
+`# bypass: nothing applied` throughout: every "before" is the bare speaker.
+Nothing on the host was changed. **Code:** branch `claude/maya44-fixes`
+(`342172d`). **Files:** `Documents\SystemEqualizer\LiveTests\20261130-claude-maya44\`
+(every report as JSON, every IR as WAV, the configs).
+
+**How a correction was heard without installing it:** `livetest.py capture
+--pre-eq CONFIG` runs an Equalizer APO config (Preamp and biquads, the
+engine's own coefficients, in the time domain) on the test signal before it
+plays, then scales it back to the set peak if it rose above it. The
+artificial room of test 6 is applied the same way. This checks the curve
+math against a real speaker and microphone, but not Equalizer APO itself;
+that is L2.
+
+### What this session fixed first (found by the first GUI runs that morning)
+
+1. **4-channel interface would not open** (`Invalid device`, PaErrorCode
+   -9996). The MAYA44's Line input opens a play-and-record stream only with
+   all 4 of its channels; the tools always asked for 1. A fixed 2-channel
+   output also failed once, and after a Windows speaker-setup change the
+   reported 4 passed PortAudio's settings check and still failed to open.
+   Now the tools open (and close, without starting) the duplex stream with
+   the output's reported count then 2 and the input with 1, its count, then
+   2, and use the first pair that opens; the mic is input 1 or
+   `--in-channel N`. The GUI's channel menu follows what the output opens
+   with (RL/RR only on 4) and has a *Microphone is on* picker.
+2. **Auto-EQ preamp -56 dB** (a muted speaker): the solver stacked +12 dB
+   bells into the speaker's roll-off at both ends. Now the correction stays
+   inside the speaker's own passband and the total boost is capped
+   (`ARCHITECTURE.md` §6).
+3. **The sweep invented a roll-off above 17 kHz**: it stopped at exactly
+   20 kHz with a 50 ms fade, which the deconvolution squares, so it read
+   -59 dB at 20 kHz where MLS and noise read -2.6 dB. It now runs to
+   0.95 x Nyquist with a short fade-out.
+
+### Results
+
+| # | Test | Verdict | Numbers |
+|---|---|---|---|
+| 1 | Device inventory | ✅ | MAYA44 out: 4 ch, opens with 4; Line in: 4 ch; 48 kHz both |
+| 2 | L1 level check (sweep, L) | ✅ PASS | 4 out / 4 in opened; mic peak -36.2 dBFS on input 1 (inputs 2-4: -78 to -81 dBFS); noise floor -64.5 dBFS; SNR 20.9 dB |
+| 3 | Methods: sweep, MLS, pink noise | ✅ agree | within 0.2 dB from 50 Hz to 20 kHz; at 20 kHz sweep -2.4, MLS -2.5, noise -2.6 dB (the old sweep: -59 dB). Below 40 Hz they disagree: the speaker plays almost nothing there (its range is about 45 Hz - 37 kHz) |
+| 4 | L3.1 before, 3 sweep takes | ❌ FAIL (marginal) | spread above 100 Hz max **0.12 dB** (limit 0.1), mean 0.08 dB; SNR 19.5-22 dB |
+| 5 | Auto-EQ from take 1 + prediction | ℹ️ | 9 filters, preamp **-5.37 dB**; RMS above 100 Hz 1.31 dB -> predicted 0.48 dB |
+| 6 | L3.3 after, curve applied with `--pre-eq` | ✅ PASS | RMS 1.31 -> **0.49 dB** (predicted 0.48); worst band 0.89 dB; model error 0.11 dB (limit 1.2). Repeatability of the after-takes 0.103 dB (just over 0.1: the curve's -5.4 dB preamp costs SNR) |
+| 7 | Artificial room, before | ℹ️ | room: +8 dB 63 Hz Q5, -9 dB 110 Hz Q4, +5 dB 180 Hz Q3, -4 dB 400 Hz Q2, +3 dB 1.8 kHz Q1.5, -5 dB 4.5 kHz Q3, -4 dB shelf 8 kHz (`08_room.txt`); measured RMS above 100 Hz **3.94 dB**, worst -6.3 dB at 16 kHz; signal rescaled -7.1 dB to keep the peak at -30 dBFS, so SNR 13-16 dB and spread 0.14 dB |
+| 8 | Room: L3.2 graphic (10-band) | ✅ PASS | RMS 3.94 -> **1.09 dB** (predicted 1.06, limit 1.61); worst band 1.92 dB (limit 3.2); model error 0.10 dB |
+| 9 | Room: auto-EQ (parametric) | ❌ FAIL L3.4 | RMS 3.94 -> **1.33 dB** (predicted 1.32), worse than graphic's 1.09; model error 0.52 dB (L3.3 ✅); better than graphic in every band but 16 kHz (-3.6 dB) |
+
+The loop closes on real hardware in both cases: every after-measurement
+landed on its prediction (0.49/0.48, 1.09/1.06, 1.33/1.32 dB). What fails is
+noise at -30 dBFS (L3.1's 0.1 dB is meant for an input near -6 dBFS) and the
+parametric solver on the room (below).
+
+### Findings
+
+- **F23 — the auto-EQ spent filters on a cancelling pair in the treble.** On
+  the artificial room it used all 10 filters, two of them a +9.5 dB / -8.3 dB
+  pair at 15.4 / 16.4 kHz, left the 16 kHz band at -3.6 dB and lost to the
+  10-band graphic EQ (L3.4). The room's -4 dB treble shelf is what a shelf
+  filter does in one; the solver fits peaking filters only. Open: let the
+  auto-EQ fit LSC/HSC shelves (the engine has both) and look again at the
+  passband fade near the top edge.
+- **F24 — L3.1's 0.1 dB repeatability is not reachable at -30 dBFS with this
+  microphone** (input peak -36 dBFS, SNR about 20 dB); the takes repeat to
+  0.12 dB, 0.08 dB on average. Either the level or the criterion has to give;
+  the level was held at -30 dBFS on purpose.
+
+### Not run
+
+- **L2 (Equalizer APO, digital loopback) on the MAYA44** and an after-
+  measurement through Equalizer APO itself: both change `config.txt`, which
+  waits for the user's approval. The `--pre-eq` results above check the curve
+  math, not Equalizer APO's processing.
+- R, RL, RR: one speaker was connected.
+- `autoeq --mode fir`: its config has `GraphicEQ:` lines, which `--pre-eq`
+  does not run.
+- A microphone calibration file: none was used; the results include the
+  microphone's own response.
+
+---
+
 ## Appendix — capture tooling
 
 Written for this run and **now part of the repo**, at

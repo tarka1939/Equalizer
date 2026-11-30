@@ -1068,6 +1068,122 @@ projektem do 0,042 dB, a preset 44,1 kHz został jak wcześniej odrzucony przy
 
 ---
 
+## Przebieg 13 — 2026-11-29, Equalizer APO w `eq-win`: kroki GraphicEQ (L2.5)
+
+**Co uruchomiono:** zestaw `eqapo` w maszynie wirtualnej `eq-win`, źródła
+`2abf763` (drzewo robocze). **Wyniki VM:**
+`D:\VMs\results\windows-20261129-214809`.
+**Wynik:** 14 z 16 kroków PASS. Pierwszy pomiar na żywo linii `GraphicEQ:` w
+Equalizer APO zgadza się z modelem `fir.curve_db` do 0,025 dB. Krok ze stromą
+krzywą GraphicEQ jest informacyjny i różni się o 0,78 dB; krok `autoeq_fir`
+nie dał wyniku.
+
+| Krok | Wynik |
+|---|---|
+| setup, inventory, baseline, `eqapo_attach`, reboot, `eqapo_check` | ✅ PASS |
+| CurveGen `pytest` w gościu | ✅ 448 zaliczonych, 6 pominiętych |
+| L2.1 syntetyczny, L2 parametryczny, per kanał, przeciek, pełna skala | ✅ PASS |
+| L2.5 `graphiceq` | ✅ maks. błąd 0,025 dB, RMS 0,008 dB (L i R) |
+| L2.5 `graphiceq_steep` (informacyjny) | ℹ️ maks. błąd 0,776 dB, RMS 0,163 dB: przy stromych krzywych GraphicEQ w Equalizer APO nie jest dokładnie interpolacją w log-f, którą modeluje `fir.curve_db` |
+| L2.5 `autoeq_fir` (informacyjny) | ⚠️ **brak wyniku**: sterowanie gościem VirtualBox przekroczyło czas (`VERR_TIMEOUT`) po 2445 s; stan gościa nieznany. Skrypt zgłosił INFO, ale nic nie zmierzono |
+
+### Nie uruchomiono
+
+- `autoeq_fir` trzeba powtórzyć; do tego czasu `autoeq --mode fir` nie
+  spotkał się z Equalizer APO.
+
+---
+
+## Przebieg 14 — 2026-11-30, na żywo: MAYA44 USB w komorze bezechowej, L1 i L3 z krzywą nałożoną cyfrowo
+
+**Układ:** komora bezechowa, jeden głośnik na wyjściu 1 (L) interfejsu ESI
+MAYA44 USB (4 wyjścia, 4 wejścia, 48 kHz), jeden mikrofon pomiarowy na jego
+wejściu Line 1, bez pliku kalibracji mikrofonu. Głośność Windows 100 %; każdy
+sygnał testowy miał szczyt **-30 dBFS** (amplituda 0,0316), tylko kanał L.
+Equalizer APO jest zainstalowany, a jego `config.txt` dołącza `live_test.txt`,
+który przez cały czas zawierał `# bypass: nothing applied`: każde „przed” to
+sam głośnik. Na komputerze niczego nie zmieniono. **Kod:** gałąź
+`claude/maya44-fixes` (`342172d`). **Pliki:**
+`Documents\SystemEqualizer\LiveTests\20261130-claude-maya44\` (każdy raport
+jako JSON, każda odpowiedź impulsowa jako WAV, konfiguracje).
+
+**Jak usłyszeć korekcję bez jej instalowania:** `livetest.py capture --pre-eq
+CONFIG` przepuszcza sygnał testowy, zanim zagra, przez konfigurację Equalizer
+APO (Preamp i filtry dwukwadratowe, te same współczynniki co silnik, w
+dziedzinie czasu), a potem skaluje go z powrotem do ustawionego szczytu, jeśli
+go przekroczył. Sztuczne pomieszczenie z testu 7 nakładane jest tak samo. To
+sprawdza matematykę krzywej z prawdziwym głośnikiem i mikrofonem, ale nie sam
+Equalizer APO; to robi L2.
+
+### Co ta sesja najpierw naprawiła (znalezione przez pierwsze przebiegi w GUI tego ranka)
+
+1. **4-kanałowy interfejs się nie otwierał** (`Invalid device`, PaErrorCode
+   -9996). Wejście Line w MAYA44 otwiera strumień odtwarzania z nagrywaniem
+   tylko ze wszystkimi 4 kanałami; narzędzia zawsze prosiły o 1. Stałe 2
+   kanały wyjścia też raz zawiodły, a po zmianie konfiguracji głośników w
+   Windows zgłaszane 4 przechodziło sprawdzenie ustawień PortAudio i nadal
+   się nie otwierało. Teraz narzędzia otwierają (i zamykają, bez
+   uruchamiania) strumień z liczbą kanałów wyjścia zgłaszaną przez
+   urządzenie, potem 2, a wejście z 1, jego liczbą, potem 2, i używają
+   pierwszej pary, która się otworzy; mikrofon to wejście 1 albo
+   `--in-channel N`. Menu kanałów w GUI pokazuje to, z czym otwiera się
+   wyjście (RL/RR tylko przy 4), i ma wybór *Microphone is on*.
+2. **Preamp auto-EQ -56 dB** (wyciszony głośnik): solver ułożył filtry +12 dB
+   w naturalnym spadku głośnika na obu końcach. Teraz korekcja zostaje w
+   paśmie samego głośnika, a łączne podbicie jest ograniczone
+   (`ARCHITECTURE.md` §6).
+3. **Sweep wymyślał spadek powyżej 17 kHz**: kończył się dokładnie na 20 kHz
+   z wyciszeniem 50 ms, które dekonwolucja podnosi do kwadratu, więc dawał
+   -59 dB przy 20 kHz tam, gdzie MLS i szum dawały -2,6 dB. Teraz biegnie do
+   0,95 x Nyquista z krótkim wyciszeniem.
+
+### Wyniki
+
+| # | Test | Werdykt | Liczby |
+|---|---|---|---|
+| 1 | Spis urządzeń | ✅ | wyjście MAYA44: 4 kan., otwiera się z 4; wejście Line: 4 kan.; oba 48 kHz |
+| 2 | L1 sprawdzenie poziomu (sweep, L) | ✅ PASS | otwarte 4 wyj. / 4 wej.; szczyt mikrofonu -36,2 dBFS na wejściu 1 (wejścia 2-4: -78 do -81 dBFS); poziom szumu -64,5 dBFS; SNR 20,9 dB |
+| 3 | Metody: sweep, MLS, szum różowy | ✅ zgodne | w granicach 0,2 dB od 50 Hz do 20 kHz; przy 20 kHz sweep -2,4, MLS -2,5, szum -2,6 dB (stary sweep: -59 dB). Poniżej 40 Hz się rozchodzą: głośnik prawie tam nie gra (jego zakres to ok. 45 Hz - 37 kHz) |
+| 4 | L3.1 przed, 3 nagrania sweep | ❌ FAIL (na granicy) | rozrzut powyżej 100 Hz maks. **0,12 dB** (limit 0,1), średnio 0,08 dB; SNR 19,5-22 dB |
+| 5 | Auto-EQ z nagrania 1 + przewidywanie | ℹ️ | 9 filtrów, preamp **-5,37 dB**; RMS powyżej 100 Hz 1,31 dB -> przewidywane 0,48 dB |
+| 6 | L3.3 po, krzywa nałożona przez `--pre-eq` | ✅ PASS | RMS 1,31 -> **0,49 dB** (przewidywane 0,48); najgorsze pasmo 0,89 dB; błąd modelu 0,11 dB (limit 1,2). Powtarzalność nagrań „po” 0,103 dB (tuż ponad 0,1: preamp krzywej -5,4 dB kosztuje SNR) |
+| 7 | Sztuczne pomieszczenie, przed | ℹ️ | pomieszczenie: +8 dB 63 Hz Q5, -9 dB 110 Hz Q4, +5 dB 180 Hz Q3, -4 dB 400 Hz Q2, +3 dB 1,8 kHz Q1,5, -5 dB 4,5 kHz Q3, półka -4 dB 8 kHz (`08_room.txt`); zmierzone RMS powyżej 100 Hz **3,94 dB**, najgorzej -6,3 dB przy 16 kHz; sygnał przeskalowany o -7,1 dB, by szczyt został na -30 dBFS, stąd SNR 13-16 dB i rozrzut 0,14 dB |
+| 8 | Pomieszczenie: L3.2 graficzny (10 pasm) | ✅ PASS | RMS 3,94 -> **1,09 dB** (przewidywane 1,06, limit 1,61); najgorsze pasmo 1,92 dB (limit 3,2); błąd modelu 0,10 dB |
+| 9 | Pomieszczenie: auto-EQ (parametryczny) | ❌ FAIL L3.4 | RMS 3,94 -> **1,33 dB** (przewidywane 1,32), gorzej niż graficzny 1,09; błąd modelu 0,52 dB (L3.3 ✅); lepszy od graficznego w każdym paśmie poza 16 kHz (-3,6 dB) |
+
+Pętla zamyka się na prawdziwym sprzęcie w obu przypadkach: każdy pomiar „po”
+trafił w przewidywanie (0,49/0,48, 1,09/1,06, 1,33/1,32 dB). Zawodzi szum przy
+-30 dBFS (0,1 dB z L3.1 zakłada wejście blisko -6 dBFS) i solver parametryczny
+na pomieszczeniu (niżej).
+
+### Ustalenia
+
+- **F23 — auto-EQ zużył filtry na znoszącą się parę w górze pasma.** Na
+  sztucznym pomieszczeniu użył wszystkich 10 filtrów, w tym pary +9,5 dB /
+  -8,3 dB przy 15,4 / 16,4 kHz, zostawił pasmo 16 kHz na -3,6 dB i przegrał z
+  10-pasmowym korektorem graficznym (L3.4). Półkę -4 dB w górze pasma filtr
+  półkowy robi jednym filtrem; solver dopasowuje tylko filtry szczytowe.
+  Otwarte: pozwolić auto-EQ dopasowywać półki LSC/HSC (silnik ma obie) i
+  przyjrzeć się wygaszaniu przy górnej krawędzi pasma.
+- **F24 — 0,1 dB powtarzalności z L3.1 jest nieosiągalne przy -30 dBFS z tym
+  mikrofonem** (szczyt wejścia -36 dBFS, SNR ok. 20 dB); nagrania powtarzają
+  się do 0,12 dB, średnio 0,08 dB. Ustąpić musi poziom albo kryterium; poziom
+  celowo trzymano na -30 dBFS.
+
+### Nie uruchomiono
+
+- **L2 (Equalizer APO, cyfrowa pętla zwrotna) na MAYA44** oraz pomiar „po”
+  przez sam Equalizer APO: oba zmieniają `config.txt`, co czeka na zgodę
+  użytkownika. Wyniki z `--pre-eq` sprawdzają matematykę krzywej, nie
+  przetwarzanie w Equalizer APO.
+- R, RL, RR: podłączony był jeden głośnik.
+- `autoeq --mode fir`: jego konfiguracja ma linie `GraphicEQ:`, których
+  `--pre-eq` nie uruchamia.
+- Plik kalibracji mikrofonu: nie użyto; wyniki zawierają charakterystykę
+  samego mikrofonu.
+
+---
+
 ## Załącznik — narzędzia przechwytywania
 
 Napisane na potrzeby tego przebiegu i **teraz część repozytorium**, w
