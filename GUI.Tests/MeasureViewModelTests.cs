@@ -95,7 +95,7 @@ public class MeasureViewModelTests : IDisposable
         var vm = Vm();
         new EqApoSession(_apo).Begin();
         vm.EqApoConfigDir = _apo; // re-read the live_test.txt label
-        vm.ChannelIndex = 2; // L then R
+        vm.ChannelIndex = 4; // L then R
         int asked = 0;
         _dialogs.Answer = true;
         _runner.Behaviour = r =>
@@ -108,6 +108,21 @@ public class MeasureViewModelTests : IDisposable
         Assert.Equal(1, asked);
         Assert.Equal(2, _dialogs.Asked.Count);
         Assert.Equal("L", FakeRunner.Arg(_runner.Calls[0], "--channel"));
+    }
+
+    [Fact]
+    public async Task MeasureFourSpeakers_MeasuresL_R_RL_RR_InTurn()
+    {
+        var vm = Vm();
+        new EqApoSession(_apo).Begin();
+        vm.EqApoConfigDir = _apo;
+        vm.ChannelIndex = 5; // L, R, RL, RR
+        _dialogs.Answer = true;
+        _runner.Behaviour = r =>
+            FakeRunner.WriteReport(r, "pass", files: new() { ["take1"] = FakeRunner.Arg(r, "--prefix") + "_take1.wav" });
+        await vm.MeasureAsync("before");
+        Assert.Equal(new[] { "L", "R", "RL", "RR" }, _runner.Calls.Select(c => FakeRunner.Arg(c, "--channel")));
+        Assert.Equal(new[] { "L", "R", "RL", "RR" }, vm.BeforeIrs.Keys.OrderBy(k => k.Length).ThenBy(k => k));
     }
 
     [Fact]

@@ -34,32 +34,49 @@ from sweep import make_sweep, inverse_filter, deconvolve
 # curvegen (one directory up) holds the MLS and noise methods.
 sys.path.insert(1, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 from curvegen import excitation as exc  # noqa: E402
+from curvegen import channels  # noqa: E402
 
 DUR, F1, F2 = 6.0, 20.0, 20000.0
 # WASAPI endpoints, matched by name substring (see --list). Not indices: those
 # are reassigned whenever any endpoint appears or disappears, and a stale one
 # silently measures a different speaker (LIVE_TEST_PLAN.md F1).
 OUT_DEV, IN_DEV = "DC04U", "Zestaw mikrofonów"
-OUT_CHANNELS = 2                  # output channels the device expects
+# Output channels to open. None = the device's own count (its shared-mode mix
+# format, which is what PortAudio reports as max_output_channels for WASAPI).
+# The output stream is opened without auto_convert, so a stream with any other
+# count is refused: a fixed 2 made every 4-channel interface fail.
+OUT_CHANNELS = None
 
-# Position acronym -> 0-based output channel, matching Equalizer APO's layout
-# table (see curvegen/channels.py). Only the layouts a capture rig plausibly
-# has are listed; use a 1-based number for anything else.
-CHANNEL_INDEX = {"L": 0, "R": 1, "C": 2, "LFE": 3, "RL": 4, "RR": 5, "SL": 6, "SR": 7}
 
+def resolve_channel(name, out_channels=2):
+    """'L' / 'RL' / '3' / 'all' -> 0-based index in an `out_channels` stream,
+    or None for every channel.
 
-def resolve_channel(name, out_channels=OUT_CHANNELS):
-    """'L' / 'R' / '1' / 'all' -> 0-based index, or None for every channel."""
+    An acronym is placed by Equalizer APO's layout for that many channels
+    (curvegen/channels.py): RL is channel 3 of 4 (quad) but channel 5 of 8
+    (7.1). A 1-based number is taken as it is.
+    """
     if name is None or str(name).lower() == "all":
         return None
     key = str(name).strip()
-    idx = int(key) - 1 if key.isdigit() else CHANNEL_INDEX.get(key.upper())
-    if idx is None:
+    if not (key.isdigit() or key.upper() in channels.KNOWN_ACRONYMS):
         raise SystemExit(f"unknown channel {name!r} (use L, R, C, LFE, RL, RR, SL, SR, "
                          "a 1-based number, or 'all')")
+    try:
+        idx = channels.stream_index(key, out_channels)
+    except ValueError as e:
+        raise SystemExit(str(e)) from None
     if not (0 <= idx < out_channels):
         raise SystemExit(f"channel {name} is out of range for {out_channels} output channels")
     return idx
+
+
+def output_channels(out_dev, out_channels=OUT_CHANNELS):
+    """The channel count to open `out_dev` with: `out_channels`, or the
+    device's own count when that is None."""
+    if out_channels:
+        return int(out_channels)
+    return int(sd.query_devices(out_dev)["max_output_channels"])
 
 
 def find_device(substr, kind):
@@ -89,7 +106,8 @@ def open_devices(out_name=OUT_DEV, in_name=IN_DEV, out_channels=OUT_CHANNELS):
     extra = (sd.WasapiSettings(auto_convert=True), sd.WasapiSettings())
     sd.check_input_settings(device=in_dev, channels=1, dtype="float32",
                             extra_settings=extra[0], samplerate=sr)
-    sd.check_output_settings(device=out_dev, channels=out_channels, dtype="float32",
+    sd.check_output_settings(device=out_dev, channels=output_channels(out_dev, out_channels),
+                             dtype="float32",
                              extra_settings=extra[1], samplerate=sr)
     return out_dev, in_dev, sr, extra
 
@@ -155,7 +173,8 @@ def measure_take(out_wav, amp=0.10, pre=0.5, post=1.0, channel=None, out_channel
     all output channels. `method` is sweep (Farina), mls or noise (H1, pink
     or white); every method's peak is at most `amp`.
     """
-    out_dev, in_dev, sr, extra = devices or open_devices()
+    out_dev, in_dev, sr, extra = devices or open_devices(out_channels=out_channels)
+    out_channels = output_channels(out_dev, out_channels)
     e = make_excitation(method, sr, dur, noise, mls_order, noise_dur=noise_dur)
     x = e["signal"]
     sig = np.concatenate([np.zeros(int(pre * sr)), x * (amp * e["scale"]), np.zeros(int(post * sr))])
@@ -216,7 +235,7 @@ def main(argv=None):
     p.add_argument("--prefix", default=None,
                    help="Filename prefix for --channels; writes <prefix>_<CH>.wav")
     p.add_argument("--out-channels", type=int, default=OUT_CHANNELS,
-                   help=f"Output channels the device expects (default {OUT_CHANNELS})")
+                   help="Output channels to open (default: the device's own count)")
     p.add_argument("--out-dev", default=OUT_DEV,
                    help=f"Playback device, WASAPI name substring (default {OUT_DEV!r})")
     p.add_argument("--in-dev", default=IN_DEV,
@@ -229,9 +248,11 @@ def main(argv=None):
         for d in sd.query_hostapis(wasapi)["devices"]:
             info = sd.query_devices(d)
             kind = "out" if info["max_output_channels"] else "in "
-            print(f"  {kind}  {info['name']!r:45} {int(info['default_samplerate'])} Hz")
+            n = info["max_output_channels"] or info["max_input_channels"]
+            print(f"  {kind}  {info['name']!r:45} {int(info['default_samplerate'])} Hz, {n} ch")
         return 0
     devices = open_devices(args.out_dev, args.in_dev, args.out_channels)
+    args.out_channels = output_channels(devices[0], args.out_channels)
     print(f"playing on {sd.query_devices(devices[0])['name']!r}, recording from "
           f"{sd.query_devices(devices[1])['name']!r}, {devices[2]} Hz")
 

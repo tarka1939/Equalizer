@@ -66,8 +66,13 @@ eq-curvegen eqapo --channel-input L=room_L.wav --channel-input R=room_R.wav --ir
 ```
 
 consumes. `--channel` accepts `L`, `R`, `C`, `LFE`, `RL`, `RR`, `SL`, `SR`, a
-1-based number, or `all`; `--out-channels` sets how many output channels the
-device expects if it is not stereo.
+1-based number, or `all`. The output is opened with the device's own channel
+count (its Windows mix format: 4 on a 4-channel interface), since a shared-mode
+stream with any other count is refused; `--out-channels` overrides it. A
+position is placed by Equalizer APO's layout for that count, so on a 4-channel
+device `RL` and `RR` are outputs 3 and 4 (on 7.1 they are 5 and 6), and a
+position the device does not have is refused before anything plays. The GUI's
+Measure & Test tab offers `RL`, `RR` and *L, R, RL, RR* for such a device.
 
 Only the playback routing knows about channels — `sweep.py`'s generation and
 deconvolution are untouched, so the validation below still covers the part that

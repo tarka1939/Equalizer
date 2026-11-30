@@ -67,7 +67,7 @@ The GUI enforces these, and `GUI.Tests` pins them:
 | 2 | Mic calibration | **...** next to *Mic calibration* | Status shows the number of points. An anechoic chamber removes the room, not the mic: without calibration the result corrects mic + speaker. |
 | 3 | Level | Slider at −30, then **Level check** | Peak and SNR. Raise the level in small steps only if the SNR is poor. Check the amplifier gain first. |
 | 4 | Session | **Start test session** | The status shows `live_test.txt: bypass`. |
-| 5 | L3.1 Before | Channel *L then R*, takes 3, **Measure BEFORE** | Repeatability PASS: spread ≤ 0.1 dB above 100 Hz. Reposition the mic when asked. |
+| 5 | L3.1 Before | Channel *L then R* (*L, R, RL, RR* on a 4-channel interface), takes 3, **Measure BEFORE** | Repeatability PASS: spread ≤ 0.1 dB above 100 Hz. Reposition the mic when asked. |
 | 6 | (optional) Methods | **Compare methods**: sweep / MLS / noise | Overlay, difference from the sweep, and coherence for noise. Information only: no pass mark. |
 | 7 | Curve | Mode **Auto-EQ** (the default), **Generate curve + predicted response** | Predicted plot and RMS. For L3.2 and L3.4, also run it once in **Graphic** mode. Optional: a **Target / house curve file** (`Hz dB` lines) instead of flat; the prediction, the EQ tab's auto-EQ and the AFTER comparison then measure the deviation from it, and Harman is ignored. |
 | 8 | Apply | **Apply curve** | `live_test.txt: curve ...`. |

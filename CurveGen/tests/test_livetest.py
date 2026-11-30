@@ -342,6 +342,84 @@ def test_nothing_plays_above_the_hard_cap(fake_sd, tmp_path):
     assert fake_sd.played == []
 
 
+# ---------------------------------------------------------------- 4-channel interfaces
+
+@pytest.fixture
+def fake_sd4(fake_sd):
+    """The same fake, with a 4-channel (quad) output, like a 4-out USB interface."""
+    fake_sd._devs[0] = dict(fake_sd._devs[0], name="Speakers (Quad 4x4)", max_output_channels=4)
+    return fake_sd
+
+
+def test_a_4_channel_device_is_opened_with_4_channels(fake_sd4, tmp_path):
+    # Opened shared-mode without auto_convert, the stream must have the
+    # device's own channel count; a fixed 2 made every such interface fail.
+    seen = []
+    fake_sd4.check_output_settings = lambda **kw: seen.append(kw["channels"])
+    r = livetest.capture_report("Quad", "UMIK", 0.03, "L", 1, str(tmp_path / "before_L"))
+    assert r["verdict"] != "error", r["summary"]
+    assert seen == [4]
+    assert fake_sd4.played[0].shape[1] == 4
+
+
+@pytest.mark.parametrize("label,column", [("L", 0), ("R", 1), ("RL", 2), ("RR", 3), ("3", 2)])
+def test_each_quad_position_plays_on_its_own_output(fake_sd4, tmp_path, label, column):
+    livetest.capture_report("Quad", "UMIK", 0.03, label, 1, str(tmp_path / f"x_{label}"))
+    played = fake_sd4.played[0]
+    loud = [c for c in range(4) if np.any(played[:, c] != 0)]
+    assert loud == [column]
+
+
+def test_all_plays_on_all_four_outputs(fake_sd4, tmp_path):
+    livetest.level_report("Quad", "UMIK", 0.03, "all")
+    assert all(np.any(fake_sd4.played[0][:, c] != 0) for c in range(4))
+
+
+def test_a_rear_channel_on_a_stereo_device_is_refused_before_anything_plays(fake_sd, tmp_path):
+    with pytest.raises(SystemExit, match="out of range for 2"):
+        livetest.capture_report("DC04U", "UMIK", 0.03, "RL", 1, str(tmp_path / "x"))
+    assert fake_sd.played == []
+
+
+def test_rear_channels_are_placed_by_the_layout_of_the_stream():
+    import capture
+    assert capture.resolve_channel("RL", 4) == 2
+    assert capture.resolve_channel("RR", 4) == 3
+    assert capture.resolve_channel("RL", 8) == 4         # 7.1: C and LFE come first
+    assert capture.resolve_channel("C", 8) == 2
+    with pytest.raises(SystemExit, match="unknown channel"):
+        capture.resolve_channel("X", 4)
+
+
+def test_predict_models_each_of_four_channels_from_its_own_block(tmp_path):
+    # A 4-channel correction (L, R, RL, RR), as eqapo --channel-input writes
+    # it: each label must get its own chain, not crash or borrow L's.
+    irs = {}
+    for k, label in enumerate(("L", "R", "RL", "RR")):
+        room = [(125.0 * 2 ** k, 1.4, 6.0)]           # one broad bump per channel
+        irs[label] = write_ir(tmp_path / f"before_{label}.wav", room)
+    cfg = tmp_path / "quad.txt"
+    livetest.run_curvegen(["eqapo", "--mode", "graphic", "--ir", "--output", str(cfg)]
+                          + [a for lb, p in irs.items() for a in ("--channel-input", f"{lb}={p}")])
+    text = cfg.read_text()
+    assert "Channel: RL" in text and "Channel: RR" in text
+    r = livetest.predict_report(str(cfg), list(irs.items()))
+    assert r["verdict"] != "error", r["summary"]
+    gains = {lb: r["data"][lb]["filters"] for lb in irs}
+    assert len({repr(g) for g in gains.values()}) == 4          # four different chains
+    for lb in irs:
+        assert r["data"][lb]["rms_predicted_db"] < r["data"][lb]["rms_before_db"]
+
+
+def test_the_config_model_places_rear_channels_by_the_stream_layout(tmp_path):
+    cfg = tmp_path / "c.txt"
+    cfg.write_text("Preamp: -3 dB\nChannel: RL\nPreamp: -1 dB\nChannel: all\n")
+    assert [c["preamp"] for c in loopback.parse_eqapo(str(cfg), 4)] == [-3, -3, -4, -3]
+    assert [c["preamp"] for c in loopback.parse_eqapo(str(cfg), 8)][4] == -4
+    with pytest.raises(SystemExit, match="past the 2 channels"):
+        loopback.parse_eqapo(str(cfg), 2)
+
+
 def test_main_writes_an_error_report_instead_of_failing_silently(tmp_path, capsys):
     out = tmp_path / "r.json"
     rc = livetest.main(["analyze", "--ir", str(tmp_path / "missing.wav"), "--json", str(out)])

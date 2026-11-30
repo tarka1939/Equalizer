@@ -70,8 +70,14 @@ eq-curvegen eqapo --channel-input L=room_L.wav --channel-input R=room_R.wav --ir
 ```
 
 `--channel` przyjmuje `L`, `R`, `C`, `LFE`, `RL`, `RR`, `SL`, `SR`, numer
-liczony od 1 albo `all`; `--out-channels` ustawia, ile kanałów wyjściowych
-oczekuje urządzenie, jeśli nie jest stereo.
+liczony od 1 albo `all`. Wyjście otwierane jest z liczbą kanałów samego
+urządzenia (jego formatem miksu w Windows: 4 w 4-kanałowym interfejsie), bo
+strumień w trybie współdzielonym z inną liczbą kanałów jest odrzucany;
+`--out-channels` to nadpisuje. Pozycja jest umieszczana według układu
+Equalizer APO dla tej liczby kanałów, więc w urządzeniu 4-kanałowym `RL` i `RR`
+to wyjścia 3 i 4 (w 7.1 to 5 i 6), a pozycja, której urządzenie nie ma, jest
+odrzucana, zanim cokolwiek zagra. Zakładka Measure & Test w GUI oferuje dla
+takiego urządzenia `RL`, `RR` oraz *L, R, RL, RR*.
 
 O kanałach wie tylko routing odtwarzania — generowanie i dekonwolucja w
 `sweep.py` są nietknięte, więc opisana niżej walidacja nadal obejmuje to, co

@@ -225,13 +225,26 @@ public sealed class MeasureViewModel : ReactiveObject
     public string LevelText => $"{LevelDb:+0.0;-0.0} dBFS (amplitude {LiveTestSafety.ToAmp(LevelDb):0.000})"
                                + (LevelDb > LiveTestSafety.LoudAcousticDb ? "  LOUD" : "");
 
-    public IReadOnlyList<string> ChannelOptions { get; } = new[] { "L", "R", "L then R (each speaker alone)", "all (every output at once)" };
-    private int _channelIndex;
-    public int ChannelIndex { get => _channelIndex; set => this.RaiseAndSetIfChanged(ref _channelIndex, value); }
-    public IReadOnlyList<string> SelectedChannels => ChannelIndex switch
+    // Positions are Equalizer APO's names; livetest.py places them by the
+    // device's own layout (RL/RR are outputs 3/4 on a 4-channel interface)
+    // and refuses one the device does not have before anything plays.
+    public IReadOnlyList<string> ChannelOptions { get; } = new[]
     {
-        1 => new[] { "R" }, 2 => new[] { "L", "R" }, 3 => new[] { "all" }, _ => new[] { "L" },
+        "L", "R", "RL (rear left, output 3 of 4)", "RR (rear right, output 4 of 4)",
+        "L then R (each speaker alone)", "L, R, RL, RR (each of 4 speakers alone)", "all (every output at once)",
     };
+    private static readonly string[][] ChannelSets =
+    {
+        new[] { "L" }, new[] { "R" }, new[] { "RL" }, new[] { "RR" },
+        new[] { "L", "R" }, new[] { "L", "R", "RL", "RR" }, new[] { "all" },
+    };
+    private int _channelIndex;
+    public int ChannelIndex
+    {
+        get => _channelIndex;
+        set => this.RaiseAndSetIfChanged(ref _channelIndex, Math.Clamp(value, 0, ChannelSets.Length - 1));
+    }
+    public IReadOnlyList<string> SelectedChannels => ChannelSets[ChannelIndex];
 
     // ── Acoustic ─────────────────────────────────────────────────────────────
 

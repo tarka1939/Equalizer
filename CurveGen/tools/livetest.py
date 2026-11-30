@@ -220,16 +220,28 @@ def analyze_irs(paths, calibration=None, smoothing=6, label=None, kind="analyze"
 def load_config(path):
     """Per-channel (preamp, filters) of an Equalizer APO config, as loopback.py reads it."""
     import loopback        # imports no audio module until a device is used
-    return loopback.parse_eqapo(path)
+    return loopback.parse_eqapo(path, n_channels=MODEL_CHANNELS)
+
+
+# The config is modelled per position label, not per device: every label is
+# placed by the 7.1 layout, here and in load_config alike, so L, R, C, RL, RR,
+# SL and SR each have their own chain whatever the device has (a quad
+# interface's RL and RR included).
+MODEL_CHANNELS = 8
 
 
 def channel_index(label):
     up = str(label).strip().upper()
-    if up in ("L", "1", "ALL"):
+    if up == "ALL":
         return 0
-    if up in ("R", "2"):
-        return 1
-    raise SystemExit(f"channel {label!r}: only L and R are supported here")
+    from curvegen import channels
+    try:
+        idx = channels.stream_index(up, MODEL_CHANNELS)
+    except ValueError:
+        idx = -1
+    if not (0 <= idx < MODEL_CHANNELS):
+        raise SystemExit(f"channel {label!r}: use L, R, C, LFE, RL, RR, SL, SR or 1-8")
+    return idx
 
 
 def correction_db(chan, freqs, sr):
@@ -537,13 +549,14 @@ def level_assessment(rec, sr, pre, dur, amp):
                                               "clipped": clipped, "amp": amp}
 
 
-def level_report(out_dev, in_dev, amp, channel=None, out_channels=2):
+def level_report(out_dev, in_dev, amp, channel=None, out_channels=None):
     check_amp(amp)
     import capture
     import sounddevice as sd
     from sweep import make_sweep
     devices = capture.open_devices(out_dev, in_dev, out_channels)
     o, i, sr, extra = devices
+    out_channels = capture.output_channels(o, out_channels)
     pre, post = 0.5, 0.5
     x = make_sweep(capture.F1, capture.F2, LEVEL_DUR, sr)
     sig = np.concatenate([np.zeros(int(pre * sr)), x * amp, np.zeros(int(post * sr))])
@@ -605,7 +618,7 @@ def _strip_arrays(s):
 
 
 def capture_report(out_dev, in_dev, amp, channel, takes, prefix, calibration=None,
-                   smoothing=6, out_channels=2, method="sweep", noise="pink", mls_order=16,
+                   smoothing=6, out_channels=None, method="sweep", noise="pink", mls_order=16,
                    noise_dur=10.0):
     check_amp(amp)
     if takes < 1:
@@ -613,6 +626,7 @@ def capture_report(out_dev, in_dev, amp, channel, takes, prefix, calibration=Non
     opts = method_options(method, noise, mls_order, noise_dur)
     import capture
     devices = capture.open_devices(out_dev, in_dev, out_channels)
+    out_channels = capture.output_channels(devices[0], out_channels)
     capture.resolve_channel(channel, out_channels)       # validate before playing
     what = method_label(method, noise)
     paths, stats = [], []
@@ -732,7 +746,7 @@ def methods_comparison(results, calibration=None, smoothing=6, label="", stats=N
 
 
 def compare_methods_report(out_dev, in_dev, amp, channel, methods, prefix, calibration=None,
-                           smoothing=6, out_channels=2, noise="pink", mls_order=16,
+                           smoothing=6, out_channels=None, noise="pink", mls_order=16,
                            noise_dur=10.0):
     """One take of each method, back to back, on the same channel."""
     check_amp(amp)
@@ -742,6 +756,7 @@ def compare_methods_report(out_dev, in_dev, amp, channel, methods, prefix, calib
         raise SystemExit("--methods is empty")
     import capture
     devices = capture.open_devices(out_dev, in_dev, out_channels)
+    out_channels = capture.output_channels(devices[0], out_channels)
     capture.resolve_channel(channel, out_channels)
     results, stats = [], {}
     order = sorted(opts, key=lambda m: METHODS.index(m))          # sweep first
@@ -778,8 +793,11 @@ def build_parser():
         sp.add_argument("--in-dev", required=True, help="Microphone, name substring")
         sp.add_argument("--amp", type=float, required=True,
                         help=f"Sweep amplitude, linear (max {ACOUSTIC_MAX_AMP})")
-        sp.add_argument("--channel", default=None, help="L, R, a 1-based number, or all")
-        sp.add_argument("--out-channels", type=int, default=2)
+        sp.add_argument("--channel", default=None,
+                        help="L, R, RL, RR (or another Equalizer APO position), "
+                             "a 1-based number, or all")
+        sp.add_argument("--out-channels", type=int, default=None,
+                        help="Output channels to open (default: the device's own count)")
 
     common(sub.add_parser("devices", help="List WASAPI devices and mix rates"), cal=False)
     sp = sub.add_parser("level", help="Short quiet sweep: input peak, SNR, clipping")
