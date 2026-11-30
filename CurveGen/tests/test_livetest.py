@@ -438,6 +438,23 @@ def test_in_channel_picks_the_mic_input(maya44, tmp_path):
     assert r["verdict"] == "pass", r["summary"]
 
 
+def test_pre_eq_runs_a_config_on_the_test_signal_and_keeps_the_level_cap(fake_sd, tmp_path):
+    # An artificial room (or a correction to verify) heard without installing
+    # anything: it must show in the measurement, and never raise the peak.
+    cfg = tmp_path / "room.txt"
+    cfg.write_text("Preamp: 0 dB\nFilter: ON PK Fc 250 Hz Gain -10 dB Q 2\n"
+                   "Filter: ON PK Fc 2500 Hz Gain 6 dB Q 2\n")
+    plain = livetest.capture_report("DC04U", "UMIK", 0.03, "L", 1, str(tmp_path / "a"))
+    eq = livetest.capture_report("DC04U", "UMIK", 0.03, "L", 1, str(tmp_path / "b"),
+                                 pre_eq=[str(cfg)])
+    assert max(np.max(np.abs(p)) for p in fake_sd.played) <= 0.03 * 1.0001
+    a = dict(zip(plain["data"]["bands_hz"], plain["data"]["band_db"][0]))
+    b = dict(zip(eq["data"]["bands_hz"], eq["data"]["band_db"][0]))
+    assert b[250.0] - a[250.0] == pytest.approx(-10.0 - (b[1000.0] - a[1000.0]), abs=1.0)
+    assert b[2000.0] - a[2000.0] > 2.0          # the +6 dB at 2.5 kHz
+    assert any("pre-EQ" in line for line in eq["summary"])
+
+
 def test_the_device_list_says_what_each_output_opens_with(fake_sd4):
     fake_sd4.opens_with = {2}
     r = livetest.devices_report()

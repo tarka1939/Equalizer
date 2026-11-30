@@ -239,6 +239,24 @@ def make_excitation(method, sr, dur=DUR, noise="pink", mls_order=MLS_ORDER,
     raise SystemExit(f"unknown method {method!r}: use one of {', '.join(METHODS)}")
 
 
+def apply_chain(sig, chain, sr):
+    """Run one parsed Equalizer APO channel chain (loopback.parse_eqapo:
+    preamp + biquads) on `sig`, in the time domain: the same biquads the
+    engine runs. GraphicEQ lines are refused rather than approximated."""
+    from scipy.signal import lfilter
+    from curvegen.filters import coeffs, q_from_bandwidth
+    if chain.get("graphiceq"):
+        raise SystemExit("--pre-eq: GraphicEQ lines are not supported, only Preamp and Filter")
+    y = np.asarray(sig, dtype=np.float64) * 10 ** (chain["preamp"] / 20)
+    for f in chain["filters"]:
+        fc, gain, q = f
+        if getattr(f, "bw_oct", None) is not None:
+            q = q_from_bandwidth(f.bw_oct, fc, sr)
+        b0, b1, b2, a1, a2 = coeffs(getattr(f, "type", "PK"), fc, q, gain, sr)
+        y = lfilter([b0, b1, b2], [1.0, a1, a2], y)
+    return y
+
+
 def recover_ir(e, recorded, sr, pre):
     """Impulse response from a recording made with make_excitation's signal.
 
@@ -261,7 +279,7 @@ def recover_ir(e, recorded, sr, pre):
 
 def measure_take(out_wav, amp=0.10, pre=0.5, post=1.0, channel=None, out_channels=OUT_CHANNELS,
                  devices=None, dur=DUR, method="sweep", noise="pink", mls_order=MLS_ORDER,
-                 noise_dur=NOISE_DUR):
+                 noise_dur=NOISE_DUR, pre_eq=None):
     """Play an excitation, record, recover the IR, write it; return (ir, stats).
 
     `stats` holds what measure() prints -- input peak, SNR, clipping -- as
@@ -274,6 +292,19 @@ def measure_take(out_wav, amp=0.10, pre=0.5, post=1.0, channel=None, out_channel
     e = make_excitation(method, sr, dur, noise, mls_order, noise_dur=noise_dur)
     x = e["signal"]
     sig = np.concatenate([np.zeros(int(pre * sr)), x * (amp * e["scale"]), np.zeros(int(post * sr))])
+    # --pre-eq: EQ chains run on the test signal itself, so a correction (or
+    # an artificial room) is heard without installing anything. The result is
+    # scaled back to the requested peak if it rose above it: the level cap
+    # holds whatever the chains boost.
+    pre_eq_db = 0.0
+    if pre_eq:
+        want = float(np.max(np.abs(sig)))
+        for chain in pre_eq:
+            sig = apply_chain(sig, chain, sr)
+        got = float(np.max(np.abs(sig)))
+        if got > want > 0:
+            sig *= want / got
+            pre_eq_db = float(20 * np.log10(want / got))
 
     idx = resolve_channel(channel, out_channels)
     play = np.zeros((len(sig), out_channels), dtype=np.float32)
@@ -300,6 +331,8 @@ def measure_take(out_wav, amp=0.10, pre=0.5, post=1.0, channel=None, out_channel
              "noise_dbfs": float(20 * np.log10(noise)),
              "snr_db": float(20 * np.log10((rms + 1e-12) / noise)),
              "clipped": bool(peak >= 0.999)}
+    if pre_eq:
+        stats["pre_eq_rescale_db"] = pre_eq_db
     if method == "noise":
         stats["noise"] = noise
         stats["coherence_freqs"] = [float(v) for v in more["freqs"]]

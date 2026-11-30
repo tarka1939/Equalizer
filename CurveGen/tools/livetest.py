@@ -641,10 +641,19 @@ def _strip_arrays(s):
     return {k: v for k, v in s.items() if k not in ("coherence", "coherence_freqs")}
 
 
+def pre_eq_chains(paths, channel):
+    """The chain each --pre-eq config applies to `channel` (all -> L's)."""
+    if not paths:
+        return None
+    label = "L" if channel is None or str(channel).lower() == "all" else str(channel)
+    return [load_config(p)[channel_index(label)] for p in paths]
+
+
 def capture_report(out_dev, in_dev, amp, channel, takes, prefix, calibration=None,
                    smoothing=6, out_channels=None, method="sweep", noise="pink", mls_order=16,
-                   noise_dur=10.0):
+                   noise_dur=10.0, pre_eq=None):
     check_amp(amp)
+    chains = pre_eq_chains(pre_eq, channel)
     if takes < 1:
         raise SystemExit("--takes must be at least 1")
     opts = method_options(method, noise, mls_order, noise_dur)
@@ -659,7 +668,7 @@ def capture_report(out_dev, in_dev, amp, channel, takes, prefix, calibration=Non
                            f"at {20 * np.log10(amp):+.1f} dBFS peak")
         path = f"{prefix}_take{k}.wav"
         _, s = capture.measure_take(path, amp=amp, channel=channel, out_channels=out_channels,
-                                    devices=devices, **opts)
+                                    devices=devices, pre_eq=chains, **opts)
         print(f"  take {k}: peak {s['peak_dbfs']:+.1f} dBFS, SNR {s['snr_db']:.1f} dB"
               + ("  CLIPPING" if s["clipped"] else ""), flush=True)
         paths.append(path)
@@ -682,6 +691,11 @@ def capture_report(out_dev, in_dev, amp, channel, takes, prefix, calibration=Non
     rep["data"].update(takes=[_strip_arrays(s) for s in stats],
                        channel=str(channel or "all").upper(), amp=amp, method=method,
                        noise=noise if method == "noise" else None)
+    if pre_eq:
+        rep["summary"].insert(1, "pre-EQ applied digitally to the test signal: "
+                                 + ", ".join(os.path.basename(p) for p in pre_eq)
+                                 + f" (rescaled {stats[0]['pre_eq_rescale_db']:+.1f} dB to the set peak)")
+        rep["data"]["pre_eq"] = list(pre_eq)
     return rep
 
 
@@ -840,6 +854,10 @@ def build_parser():
 
     sp = sub.add_parser("capture", help="N takes of one channel -> IR WAVs + analysis")
     devices_args(sp)
+    sp.add_argument("--pre-eq", action="append", default=None, metavar="CONFIG",
+                    help="Equalizer APO config (Preamp + Filter lines) to run on the test signal "
+                         "itself before it plays, e.g. a correction to verify without installing "
+                         "it, or an artificial room; repeatable, applied in order")
     sp.add_argument("--takes", type=int, default=3)
     sp.add_argument("--prefix", required=True, help="Writes <prefix>_take<k>.wav")
     sp.add_argument("--method", choices=METHODS, default="sweep",
@@ -897,7 +915,7 @@ def run(args):
     if args.cmd == "capture":
         return capture_report(args.out_dev, args.in_dev, args.amp, args.channel, args.takes,
                               args.prefix, cal, smoothing, args.out_channels, args.method,
-                              args.noise, args.mls_order, args.noise_dur)
+                              args.noise, args.mls_order, args.noise_dur, args.pre_eq)
     if args.cmd == "compare-methods":
         return compare_methods_report(args.out_dev, args.in_dev, args.amp, args.channel,
                                       args.methods.split(","), args.prefix, cal, smoothing,
