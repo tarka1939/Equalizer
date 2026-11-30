@@ -71,6 +71,11 @@
                 <ComboBox ItemsSource="{Binding OutputDevices}" SelectedItem="{Binding SelectedOutput}" HorizontalAlignment="Stretch"/>
                 <TextBlock Text="Microphone"/>
                 <ComboBox ItemsSource="{Binding InputDevices}" SelectedItem="{Binding SelectedInput}" HorizontalAlignment="Stretch"/>
+                <Grid ColumnDefinitions="Auto,*" Margin="0,2">
+                    <TextBlock Text="Microphone is on " VerticalAlignment="Center"/>
+                    <ComboBox Grid.Column="1" ItemsSource="{Binding InChannelOptions}" SelectedIndex="{Binding InChannelIndex}" HorizontalAlignment="Stretch"/>
+                </Grid>
+                <TextBlock Classes="Note" Text="Channels are detected: the speaker positions offered follow what the playback device opens with (press Refresh devices after changing it in Windows). The level check shows every input's peak."/>
                 <TextBlock Classes="Note" Text="Mix rates are shown in brackets; playback and microphone should match (the tools resample nothing)."/>
 
                 <TextBlock Classes="Head" Text="2. Microphone calibration"/>

@@ -37,15 +37,66 @@ from curvegen import excitation as exc  # noqa: E402
 from curvegen import channels  # noqa: E402
 
 DUR, F1, F2 = 6.0, 20.0, 20000.0
+# The measurement sweep runs past F2, to this fraction of Nyquist. Its fade-out
+# (and the inverse filter's, squared by the deconvolution) then lies above
+# the band anything is corrected in. Ending at exactly 20 kHz put the fade on
+# 18.9-20 kHz: the first live run read -13 dB at 18 kHz and -59 dB at 20 kHz
+# where MLS and noise read -2 dB, and the auto-EQ took it for the speaker.
+SWEEP_TOP = 0.95
+# ... and its fade-out spans only this frequency ratio (the last 2%), so even
+# at 44.1 kHz (top 20.95 kHz) 20 kHz is clear of it. A 50 ms fade on a 6 s
+# 20 Hz-21 kHz sweep spans 6%.
+SWEEP_FADE_OUT_RATIO = 1.02
+
+
+def sweep_f2(sr):
+    """Top of the measurement sweep at `sr`: 22.8 kHz at 48 kHz."""
+    return SWEEP_TOP * sr / 2.0
+
+
+def measurement_sweep(sr, dur=DUR):
+    """The sweep the tools play: F1 to sweep_f2(sr), short fade-out. Returns
+    (signal, inverse filter)."""
+    f2 = sweep_f2(sr)
+    fade_out = np.log(SWEEP_FADE_OUT_RATIO) * dur / np.log(f2 / F1)
+    x = make_sweep(F1, f2, dur, sr, fade_out=fade_out)
+    return x, inverse_filter(x, F1, f2, dur, sr)
 # WASAPI endpoints, matched by name substring (see --list). Not indices: those
 # are reassigned whenever any endpoint appears or disappears, and a stale one
 # silently measures a different speaker (LIVE_TEST_PLAN.md F1).
 OUT_DEV, IN_DEV = "DC04U", "Zestaw mikrofonów"
-# Output channels to open. None = the device's own count (its shared-mode mix
-# format, which is what PortAudio reports as max_output_channels for WASAPI).
-# The output stream is opened without auto_convert, so a stream with any other
-# count is refused: a fixed 2 made every 4-channel interface fail.
+# Output channels to open. None = whichever count the device actually opens
+# with (see open_devices): its reported count first, then stereo. The output
+# is opened without auto_convert, so only the endpoint's own format works,
+# and neither max_output_channels nor check_output_settings says which that
+# is: on a MAYA44 USB a fixed 2 failed the check, then (after a change in
+# Windows' speaker setup) 4 passed the check and failed to open.
 OUT_CHANNELS = None
+
+# out_dev -> the output channel count open_devices found it opens with, and
+# in_dev -> the input channel count. An interface's input can refuse a mono
+# stream as well: the MAYA44 USB's Line input opens a duplex stream only with
+# all 4 of its channels, whatever the output has.
+_OPENED = {}
+_IN_OPENED = {}
+
+# 0-based input channel the microphone is on (livetest --in-channel). The
+# others are recorded, because the device may insist, and dropped.
+IN_CHANNEL = 0
+
+
+def input_channels(in_dev):
+    """The input channel count open_devices found `in_dev` opens with (1 if
+    it was not probed)."""
+    return _IN_OPENED.get(in_dev, 1)
+
+
+def mic(rec):
+    """The microphone's column of a playrec recording."""
+    if IN_CHANNEL >= rec.shape[1]:
+        raise SystemExit(f"input channel {IN_CHANNEL + 1} is not there: the input opened with "
+                         f"{rec.shape[1]} channel(s)")
+    return rec[:, IN_CHANNEL]
 
 
 def resolve_channel(name, out_channels=2):
@@ -72,11 +123,42 @@ def resolve_channel(name, out_channels=2):
 
 
 def output_channels(out_dev, out_channels=OUT_CHANNELS):
-    """The channel count to open `out_dev` with: `out_channels`, or the
-    device's own count when that is None."""
+    """The channel count to open `out_dev` with: `out_channels`, else the
+    count open_devices found it opens with, else its reported count."""
     if out_channels:
         return int(out_channels)
+    if out_dev in _OPENED:
+        return _OPENED[out_dev]
     return int(sd.query_devices(out_dev)["max_output_channels"])
+
+
+def playable_channels(out_dev):
+    """How many output channels `out_dev` opens with on its own (its
+    reported count, else 2), or 0 if neither: what the GUI offers positions
+    for. Opened and closed, never started; nothing plays."""
+    sr = int(sd.query_devices(out_dev)["default_samplerate"])
+    reported = int(sd.query_devices(out_dev)["max_output_channels"])
+    for n in dict.fromkeys([reported, 2]):
+        try:
+            s = sd.OutputStream(samplerate=sr, device=out_dev, channels=n, dtype="float32",
+                                extra_settings=sd.WasapiSettings())
+        except Exception:  # noqa: BLE001 -- PortAudioError, or a refused format
+            continue
+        s.close()
+        return n
+    return 0
+
+
+def _opens(in_dev, out_dev, sr, n, extra, n_in=1):
+    """True if a duplex stream (`n_in` in, `n` out) on these devices opens.
+    It is opened and closed, never started: nothing plays."""
+    try:
+        s = sd.Stream(samplerate=sr, device=(in_dev, out_dev), channels=(n_in, n),
+                      dtype="float32", extra_settings=extra)
+    except Exception:  # noqa: BLE001 -- PortAudioError, or a refused format
+        return False
+    s.close()
+    return True
 
 
 def find_device(substr, kind):
@@ -106,10 +188,24 @@ def open_devices(out_name=OUT_DEV, in_name=IN_DEV, out_channels=OUT_CHANNELS):
     extra = (sd.WasapiSettings(auto_convert=True), sd.WasapiSettings())
     sd.check_input_settings(device=in_dev, channels=1, dtype="float32",
                             extra_settings=extra[0], samplerate=sr)
-    sd.check_output_settings(device=out_dev, channels=output_channels(out_dev, out_channels),
-                             dtype="float32",
-                             extra_settings=extra[1], samplerate=sr)
-    return out_dev, in_dev, sr, extra
+    reported = int(sd.query_devices(out_dev)["max_output_channels"])
+    tries = [int(out_channels)] if out_channels else list(dict.fromkeys([reported, 2]))
+    in_reported = int(sd.query_devices(in_dev)["max_input_channels"])
+    in_tries = list(dict.fromkeys([1, in_reported, 2]))
+    for n in tries:
+        for n_in in in_tries:
+            if _opens(in_dev, out_dev, sr, n, extra, n_in):
+                _OPENED[out_dev], _IN_OPENED[in_dev] = n, n_in
+                if IN_CHANNEL >= n_in:
+                    raise SystemExit(f"input channel {IN_CHANNEL + 1} is not there: "
+                                     f"{sd.query_devices(in_dev)['name']!r} opens with {n_in}")
+                return out_dev, in_dev, sr, extra
+    name = sd.query_devices(out_dev)["name"]
+    raise SystemExit(
+        f"{name!r} with {sd.query_devices(in_dev)['name']!r} would not open with "
+        f"{' or '.join(map(str, tries))} output channels at {sr} Hz. Check both formats in "
+        f"Windows (Sound settings > the device > Properties > Advanced, and Configure "
+        f"speakers), close any program using them exclusively, or pass --out-channels.")
 
 
 METHODS = ("sweep", "mls", "noise")
@@ -128,8 +224,8 @@ def make_excitation(method, sr, dur=DUR, noise="pink", mls_order=MLS_ORDER,
     the requested amplitude stays the peak and every cap still holds.
     """
     if method == "sweep":
-        x = make_sweep(F1, F2, dur, sr)
-        return {"method": "sweep", "signal": x, "inv": inverse_filter(x, F1, F2, dur, sr),
+        x, inv = measurement_sweep(sr, dur)
+        return {"method": "sweep", "signal": x, "inv": inv,
                 "scale": 1.0}
     if method == "mls":
         seq = exc.make_mls(mls_order)
@@ -141,6 +237,24 @@ def make_excitation(method, sr, dur=DUR, noise="pink", mls_order=MLS_ORDER,
         return {"method": "noise", "signal": x, "kind": noise,
                 "scale": float(exc.pick_level(noise))}
     raise SystemExit(f"unknown method {method!r}: use one of {', '.join(METHODS)}")
+
+
+def apply_chain(sig, chain, sr):
+    """Run one parsed Equalizer APO channel chain (loopback.parse_eqapo:
+    preamp + biquads) on `sig`, in the time domain: the same biquads the
+    engine runs. GraphicEQ lines are refused rather than approximated."""
+    from scipy.signal import lfilter
+    from curvegen.filters import coeffs, q_from_bandwidth
+    if chain.get("graphiceq"):
+        raise SystemExit("--pre-eq: GraphicEQ lines are not supported, only Preamp and Filter")
+    y = np.asarray(sig, dtype=np.float64) * 10 ** (chain["preamp"] / 20)
+    for f in chain["filters"]:
+        fc, gain, q = f
+        if getattr(f, "bw_oct", None) is not None:
+            q = q_from_bandwidth(f.bw_oct, fc, sr)
+        b0, b1, b2, a1, a2 = coeffs(getattr(f, "type", "PK"), fc, q, gain, sr)
+        y = lfilter([b0, b1, b2], [1.0, a1, a2], y)
+    return y
 
 
 def recover_ir(e, recorded, sr, pre):
@@ -165,7 +279,7 @@ def recover_ir(e, recorded, sr, pre):
 
 def measure_take(out_wav, amp=0.10, pre=0.5, post=1.0, channel=None, out_channels=OUT_CHANNELS,
                  devices=None, dur=DUR, method="sweep", noise="pink", mls_order=MLS_ORDER,
-                 noise_dur=NOISE_DUR):
+                 noise_dur=NOISE_DUR, pre_eq=None):
     """Play an excitation, record, recover the IR, write it; return (ir, stats).
 
     `stats` holds what measure() prints -- input peak, SNR, clipping -- as
@@ -178,6 +292,19 @@ def measure_take(out_wav, amp=0.10, pre=0.5, post=1.0, channel=None, out_channel
     e = make_excitation(method, sr, dur, noise, mls_order, noise_dur=noise_dur)
     x = e["signal"]
     sig = np.concatenate([np.zeros(int(pre * sr)), x * (amp * e["scale"]), np.zeros(int(post * sr))])
+    # --pre-eq: EQ chains run on the test signal itself, so a correction (or
+    # an artificial room) is heard without installing anything. The result is
+    # scaled back to the requested peak if it rose above it: the level cap
+    # holds whatever the chains boost.
+    pre_eq_db = 0.0
+    if pre_eq:
+        want = float(np.max(np.abs(sig)))
+        for chain in pre_eq:
+            sig = apply_chain(sig, chain, sr)
+        got = float(np.max(np.abs(sig)))
+        if got > want > 0:
+            sig *= want / got
+            pre_eq_db = float(20 * np.log10(want / got))
 
     idx = resolve_channel(channel, out_channels)
     play = np.zeros((len(sig), out_channels), dtype=np.float32)
@@ -186,9 +313,10 @@ def measure_take(out_wav, amp=0.10, pre=0.5, post=1.0, channel=None, out_channel
     else:
         play[:, idx] = sig
 
-    rec = sd.playrec(play, samplerate=sr, channels=1, device=(in_dev, out_dev),
-                     dtype='float32', extra_settings=extra, blocking=True)
-    r = rec[:, 0].astype(np.float64)
+    rec = sd.playrec(play, samplerate=sr, channels=input_channels(in_dev),
+                     device=(in_dev, out_dev), dtype='float32', extra_settings=extra,
+                     blocking=True)
+    r = mic(rec).astype(np.float64)
 
     peak = float(np.max(np.abs(r)))
     noise = float(np.sqrt(np.mean(r[:int(pre * sr * 0.8)] ** 2))) + 1e-12
@@ -203,6 +331,8 @@ def measure_take(out_wav, amp=0.10, pre=0.5, post=1.0, channel=None, out_channel
              "noise_dbfs": float(20 * np.log10(noise)),
              "snr_db": float(20 * np.log10((rms + 1e-12) / noise)),
              "clipped": bool(peak >= 0.999)}
+    if pre_eq:
+        stats["pre_eq_rescale_db"] = pre_eq_db
     if method == "noise":
         stats["noise"] = noise
         stats["coherence_freqs"] = [float(v) for v in more["freqs"]]
@@ -235,7 +365,8 @@ def main(argv=None):
     p.add_argument("--prefix", default=None,
                    help="Filename prefix for --channels; writes <prefix>_<CH>.wav")
     p.add_argument("--out-channels", type=int, default=OUT_CHANNELS,
-                   help="Output channels to open (default: the device's own count)")
+                   help="Output channels to open (default: the device's own count "
+                        "if it opens with it, else 2)")
     p.add_argument("--out-dev", default=OUT_DEV,
                    help=f"Playback device, WASAPI name substring (default {OUT_DEV!r})")
     p.add_argument("--in-dev", default=IN_DEV,

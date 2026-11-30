@@ -272,6 +272,12 @@ English paths below; every file has a Polish twin under `docs/pl/`.
   at `max_gain_db`. Don't build a target that bypasses it; `eqapo
   --rolloff-db 0` is the way to correct the whole range. Pinned by
   `tests/test_rolloff.py`, which fails on the old code with a -51.6 dB preamp.
+  The auto-EQ (parametric) does not fade the target there: it fits the
+  unfaded target with a 0 weight at each real roll-off edge
+  (`flatten.passband_fit`), because a faded target is a cliff it spends a
+  cancelling pair on (F23). It may also return LSC / HSC shelves
+  (`ParametricCurve.types`): anything that turns its result into filters must
+  read the type, not assume PK. Default 15 filters.
 - **Channel level imbalance is a gain, not a filter, and is off by default.**
   `--match-channels` trims louder channels down to the quietest via a `Preamp`
   line inside each channel block. Don't try to implement it by referencing the

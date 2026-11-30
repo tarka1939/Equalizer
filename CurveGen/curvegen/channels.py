@@ -165,6 +165,9 @@ class ChannelCurve:
     #: down to the quietest rather than quiet ones boosted, so matching never
     #: costs headroom). Zero unless the caller opted into level matching.
     level_offset_db: float = 0.0
+    #: Filter type per filter (PK, or the auto-EQ's LSC / HSC shelves);
+    #: None means all PK.
+    types: Optional[List[str]] = None
 
     def __post_init__(self) -> None:
         self.band_hz = np.asarray(self.band_hz, dtype=float)
@@ -257,8 +260,9 @@ def engine_filters(curve: "MultiChannelCurve") -> Tuple[List[dict], List[float]]
         idx = stream_index(ch.label, curve.n_channels)
         if idx > 31:
             raise ValueError(f"channel {ch.label} is past the engine's 32 channels")
-        for fc, g, q in zip(ch.band_hz, ch.gains_db, ch.q_list()):
-            filters.append({"type": "PK", "fc": float(fc), "q": float(q),
+        types = ch.types if ch.types is not None else ["PK"] * len(ch)
+        for fc, g, q, t in zip(ch.band_hz, ch.gains_db, ch.q_list(), types):
+            filters.append({"type": t, "fc": float(fc), "q": float(q),
                             "gain_db": float(g), "channels": [idx]})
         if abs(ch.level_offset_db) >= 0.005:
             trims[idx] = float(ch.level_offset_db)

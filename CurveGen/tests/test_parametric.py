@@ -50,8 +50,9 @@ def residual(freqs, room_db, curve, sr=SR):
     """
     g = grid(sr)
     base = np.interp(np.log10(g), np.log10(np.maximum(freqs, 1e-6)), room_db)
-    eq = evaluate_eq_response_db(
-        g, list(curve.fc_hz), list(curve.gains_db), q=list(curve.q), sample_rate=sr)
+    # Every filter by its own type: the auto-EQ may return LSC / HSC shelves.
+    from curvegen.parametric import filters_response_db
+    eq = filters_response_db(g, curve.fc_hz, curve.q, curve.gains_db, curve.type_list(), sr)
     r = base + eq
     return g, r - np.mean(r)
 

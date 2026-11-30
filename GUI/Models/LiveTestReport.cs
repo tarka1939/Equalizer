@@ -118,12 +118,19 @@ public sealed class HLineSpec
     [JsonPropertyName("label")] public string Label { get; set; } = "";
 }
 
-/// <summary>One WASAPI endpoint as livetest.py's "devices" step lists it.</summary>
-public sealed record AudioDevice(string Name, string Kind, int Channels, int MixRate)
+/// <summary>One WASAPI endpoint as livetest.py's "devices" step lists it.
+/// <paramref name="PlayableChannels"/> is what an output really opens with
+/// (0 = not known, or it would not open); the channel menu follows it.</summary>
+public sealed record AudioDevice(string Name, string Kind, int Channels, int MixRate, int PlayableChannels = 0)
 {
     public bool IsOutput => Kind == "output";
+    /// <summary>Output channels to offer speaker positions for.</summary>
+    public int SpeakerChannels => PlayableChannels > 0 ? PlayableChannels : Channels;
     public override string ToString() =>
-        MixRate > 0 ? $"{Name}  ({MixRate} Hz, {Channels} ch)" : $"{Name}  (remembered; press Refresh devices)";
+        MixRate <= 0 ? $"{Name}  (remembered; press Refresh devices)"
+        : IsOutput && PlayableChannels > 0 && PlayableChannels != Channels
+            ? $"{Name}  ({MixRate} Hz, {Channels} ch, opens as {PlayableChannels})"
+            : $"{Name}  ({MixRate} Hz, {Channels} ch)";
 
     public static List<AudioDevice> FromReport(LiveTestReport report)
     {
@@ -133,7 +140,7 @@ public sealed record AudioDevice(string Name, string Kind, int Channels, int Mix
         {
             string S(string k) => d.TryGetProperty(k, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString()! : "";
             int I(string k) => d.TryGetProperty(k, out var v) && v.ValueKind == JsonValueKind.Number ? v.GetInt32() : 0;
-            list.Add(new AudioDevice(S("name"), S("kind"), I("channels"), I("mix_rate")));
+            list.Add(new AudioDevice(S("name"), S("kind"), I("channels"), I("mix_rate"), I("playable_channels")));
         }
         return list;
     }

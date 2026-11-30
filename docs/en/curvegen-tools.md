@@ -66,13 +66,27 @@ eq-curvegen eqapo --channel-input L=room_L.wav --channel-input R=room_R.wav --ir
 ```
 
 consumes. `--channel` accepts `L`, `R`, `C`, `LFE`, `RL`, `RR`, `SL`, `SR`, a
-1-based number, or `all`. The output is opened with the device's own channel
-count (its Windows mix format: 4 on a 4-channel interface), since a shared-mode
-stream with any other count is refused; `--out-channels` overrides it. A
-position is placed by Equalizer APO's layout for that count, so on a 4-channel
-device `RL` and `RR` are outputs 3 and 4 (on 7.1 they are 5 and 6), and a
-position the device does not have is refused before anything plays. The GUI's
-Measure & Test tab offers `RL`, `RR` and *L, R, RL, RR* for such a device.
+1-based number, or `all`. Channel counts are detected (plug and play): the
+streams are opened without format conversion, so only the endpoints' own
+formats work, and neither the reported channel count nor PortAudio's settings
+check says which that is. Before anything plays, the tools open (and close,
+without starting) the play-and-record stream with the output's reported count
+then 2, and the input with 1, its reported count, then 2, and use the first
+pair that opens; `--out-channels` forces the output count. A MAYA44 USB opens
+only with all 4 of its Line inputs. The microphone is input 1, or
+`--in-channel N`; the level check reports every input's peak and says if the
+mic seems to be on another one. A position is placed by Equalizer APO's layout
+for the output count, so on 4 channels `RL` and `RR` are outputs 3 and 4 (on
+7.1 they are 5 and 6), and a position the device does not open with is refused
+before anything plays. `livetest.py devices` reports what each output opens
+with (`playable_channels`); the GUI's Measure & Test tab offers `RL`, `RR` and
+*L, R, RL, RR* only for an output that opens with 4, and a *Microphone is on*
+picker.
+
+The sweep runs from 20 Hz to 0.95 x Nyquist (22.8 kHz at 48 kHz) and its
+fade-out spans only the last 2% of frequency. It used to stop at exactly
+20 kHz with a 50 ms fade, which the deconvolution squares: a flat system read
+-59 dB at 20 kHz, and the auto-EQ took that for the speaker.
 
 Only the playback routing knows about channels — `sweep.py`'s generation and
 deconvolution are untouched, so the validation below still covers the part that

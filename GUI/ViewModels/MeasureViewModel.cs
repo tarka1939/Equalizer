@@ -63,6 +63,8 @@ public sealed class MeasureViewModel : ReactiveObject
         _smoothingIndex = Math.Clamp(_settings.SmoothingIndex, 0, SmoothingOptions.Count - 1);
 
         _service = new LiveTestService(_runner, () => new ToolPaths(PythonPath, CurveGenDir), new ResultsStore(ResultsRoot));
+        _inChannelIndex = Math.Max(_settings.InChannel - 1, 0);
+        _service.InChannel = _inChannelIndex + 1;
 
         var idle = this.WhenAnyValue(x => x.IsBusy).Select(b => !b);
         RefreshDevicesCommand = ReactiveCommand.CreateFromTask(RefreshDevicesAsync, idle);
@@ -189,12 +191,23 @@ public sealed class MeasureViewModel : ReactiveObject
     public AudioDevice? SelectedOutput
     {
         get => _selectedOutput;
-        set { this.RaiseAndSetIfChanged(ref _selectedOutput, value); if (value is not null) _outputDevice = value.Name; }
+        set
+        {
+            this.RaiseAndSetIfChanged(ref _selectedOutput, value);
+            if (value is not null) _outputDevice = value.Name;
+            UpdateChannelOptions();
+        }
     }
     public AudioDevice? SelectedInput
     {
         get => _selectedInput;
-        set { this.RaiseAndSetIfChanged(ref _selectedInput, value); if (value is not null) _inputDevice = value.Name; }
+        set
+        {
+            this.RaiseAndSetIfChanged(ref _selectedInput, value);
+            if (value is not null) _inputDevice = value.Name;
+            this.RaisePropertyChanged(nameof(InChannelOptions));
+            if (value is not null && _inChannelIndex >= value.Channels) InChannelIndex = 0;
+        }
     }
     public AudioDevice? SelectedLoopback
     {
@@ -226,25 +239,57 @@ public sealed class MeasureViewModel : ReactiveObject
                                + (LevelDb > LiveTestSafety.LoudAcousticDb ? "  LOUD" : "");
 
     // Positions are Equalizer APO's names; livetest.py places them by the
-    // device's own layout (RL/RR are outputs 3/4 on a 4-channel interface)
-    // and refuses one the device does not have before anything plays.
-    public IReadOnlyList<string> ChannelOptions { get; } = new[]
+    // device's own layout (RL/RR are outputs 3/4 on a 4-channel interface).
+    // Plug and play: the menu offers what the selected output really opens
+    // with (the devices step probes it), so RL/RR appear only on 4 channels.
+    private static readonly (string Label, string[] Set)[] StereoChannels =
     {
-        "L", "R", "RL (rear left, output 3 of 4)", "RR (rear right, output 4 of 4)",
-        "L then R (each speaker alone)", "L, R, RL, RR (each of 4 speakers alone)", "all (every output at once)",
+        ("L", new[] { "L" }), ("R", new[] { "R" }),
+        ("L then R (each speaker alone)", new[] { "L", "R" }), ("all (every output at once)", new[] { "all" }),
     };
-    private static readonly string[][] ChannelSets =
+    private static readonly (string Label, string[] Set)[] QuadChannels =
     {
-        new[] { "L" }, new[] { "R" }, new[] { "RL" }, new[] { "RR" },
-        new[] { "L", "R" }, new[] { "L", "R", "RL", "RR" }, new[] { "all" },
+        ("L", new[] { "L" }), ("R", new[] { "R" }),
+        ("RL (rear left, output 3)", new[] { "RL" }), ("RR (rear right, output 4)", new[] { "RR" }),
+        ("L then R (each speaker alone)", new[] { "L", "R" }),
+        ("L, R, RL, RR (each of 4 speakers alone)", new[] { "L", "R", "RL", "RR" }),
+        ("all (every output at once)", new[] { "all" }),
     };
+    private (string Label, string[] Set)[] _channelSets = StereoChannels;
+    public IReadOnlyList<string> ChannelOptions => _channelSets.Select(c => c.Label).ToList();
     private int _channelIndex;
     public int ChannelIndex
     {
         get => _channelIndex;
-        set => this.RaiseAndSetIfChanged(ref _channelIndex, Math.Clamp(value, 0, ChannelSets.Length - 1));
+        set => this.RaiseAndSetIfChanged(ref _channelIndex, Math.Clamp(value, 0, _channelSets.Length - 1));
     }
-    public IReadOnlyList<string> SelectedChannels => ChannelSets[ChannelIndex];
+    public IReadOnlyList<string> SelectedChannels => _channelSets[Math.Clamp(ChannelIndex, 0, _channelSets.Length - 1)].Set;
+
+    private void UpdateChannelOptions()
+    {
+        var sets = (SelectedOutput?.SpeakerChannels ?? 2) >= 4 ? QuadChannels : StereoChannels;
+        if (ReferenceEquals(sets, _channelSets)) return;
+        var label = _channelSets[Math.Clamp(ChannelIndex, 0, _channelSets.Length - 1)].Label;
+        _channelSets = sets;
+        this.RaisePropertyChanged(nameof(ChannelOptions));
+        var keep = Array.FindIndex(sets, c => c.Label == label);
+        _channelIndex = -1;                       // force the ComboBox to re-read it
+        ChannelIndex = keep >= 0 ? keep : 0;
+    }
+
+    /// <summary>The input the microphone is on (1-based); the input may have to be opened whole.</summary>
+    public IReadOnlyList<string> InChannelOptions =>
+        Enumerable.Range(1, Math.Max(SelectedInput?.Channels ?? 1, 1)).Select(i => $"Input {i}").ToList();
+    private int _inChannelIndex;
+    public int InChannelIndex
+    {
+        get => _inChannelIndex;
+        set
+        {
+            this.RaiseAndSetIfChanged(ref _inChannelIndex, Math.Max(value, 0));
+            _service.InChannel = _inChannelIndex + 1;
+        }
+    }
 
     // ── Acoustic ─────────────────────────────────────────────────────────────
 
@@ -834,6 +879,7 @@ public sealed class MeasureViewModel : ReactiveObject
         _settings.TargetCurvePath = TargetPath;
         _settings.OutputDevice = _outputDevice;
         _settings.InputDevice = _inputDevice;
+        _settings.InChannel = InChannelIndex + 1;
         _settings.LoopbackDevice = _loopbackDevice;
         _settings.Takes = Takes;
         _settings.SmoothingIndex = SmoothingIndex;

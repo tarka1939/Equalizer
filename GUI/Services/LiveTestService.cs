@@ -61,6 +61,9 @@ public sealed class LiveTestService
     private readonly IProcessRunner _runner;
     private readonly Func<ToolPaths> _paths;
     public ResultsStore Store { get; private set; }
+    /// <summary>The input the microphone is on, 1-based (livetest.py --in-channel).</summary>
+    public int InChannel { get; set; } = 1;
+    private string[] InArgs => new[] { "--in-channel", InChannel.ToString(CultureInfo.InvariantCulture) };
 
     public LiveTestService(IProcessRunner runner, Func<ToolPaths> paths, ResultsStore store)
     {
@@ -100,6 +103,7 @@ public sealed class LiveTestService
         LiveTestAsync("level", "Level check", new[]
         {
             "level", "--out-dev", outDev, "--in-dev", inDev, "--amp", F(amp), "--channel", channel,
+            "--in-channel", InChannel.ToString(CultureInfo.InvariantCulture),
         }, onLine, ct);
 
     /// <summary>N sweeps of one channel; the IRs land in the run folder as &lt;role&gt;_&lt;CH&gt;_take&lt;k&gt;.wav.</summary>
@@ -115,6 +119,7 @@ public sealed class LiveTestService
             "--takes", takes.ToString(CultureInfo.InvariantCulture),
             "--prefix", Path.Combine(dir, $"{role}_{channel}"),
         };
+        args.AddRange(InArgs);
         args.AddRange(method.Args());
         args.AddRange(CalArgs(micCal, smoothing));
         return RunInDirAsync(dir, "capture", $"Measure {role} ({channel}, {method.Label(method.Method)})", _paths().Python,
@@ -133,6 +138,7 @@ public sealed class LiveTestService
             "compare-methods", "--out-dev", outDev, "--in-dev", inDev, "--amp", F(amp), "--channel", channel,
             "--methods", string.Join(",", methods), "--prefix", Path.Combine(dir, $"methods_{channel}"),
         };
+        args.AddRange(InArgs);
         args.AddRange(opt.Args(includeMethod: false));
         args.AddRange(CalArgs(micCal, smoothing));
         return RunInDirAsync(dir, "compare-methods", $"Measurement methods ({channel})", _paths().Python,

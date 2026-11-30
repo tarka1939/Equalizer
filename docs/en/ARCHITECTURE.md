@@ -752,6 +752,29 @@ smooth_octave               optional Harman)       joint refine of
   -5.3 dB. `eqapo --rolloff-db 0` corrects the whole range again;
   `tests/test_rolloff.py` rebuilds that speaker.
 
+  **The auto-EQ treats the passband edges as "don't care", and may use
+  shelves.** Fading the *target* to 0 at an edge (what the graphic solver and
+  the FIR residual still do) leaves a cliff, and a parametric fit chases it:
+  on live run 14's artificial room the edge was at 18 kHz, +5.6 dB was wanted
+  at 15 kHz and 0 at 18 kHz, and the solver spent a +9.5 / -8.3 dB pair at
+  15-16 kHz and lost to the graphic EQ (L3.4, F23). So
+  `parametric.compute_parametric_correction` takes the unfaded target, 0 dB
+  outside the passband, with a weight (`flatten.passband_fit`) that is 0 at
+  each real roll-off edge and 1 from 1/3 octave away on either side;
+  `solve_parametric_filters` has a `weight` argument for it. An edge that is
+  only the end of the data gets no such zone. It also tries a second
+  solution: one low and one high shelf (`fit_shelves`: RBJ LSC / HSC, Q
+  0.707, Fc 30-400 Hz and 1.5-16 kHz, kept above 1 dB) for the broad shape,
+  peaking filters on what they leave, within the same filter count, and
+  returns whichever is flatter, so shelves can only help. `ParametricCurve.types`,
+  `ChannelCurve.types`, the config, the version-2 preset and the project
+  carry each filter's type; `eqapo --no-shelves` is peaking-only. The default
+  filter count is 15 (was 10). On run 14's room the prediction went from
+  1.32 dB RMS to 0.36 dB (graphic: 1.06 dB); on the bare speaker from 0.48 to
+  0.43 dB, at a 1.5 dB deeper preamp (a +5 dB bell at 52 Hz, inside the
+  speaker's 45 Hz range). Shelves win on broad shapes (`tests/test_shelves.py`:
+  a -6 dB treble shelf); on that room the peaking-only fit was flatter.
+
   *(Historical note: the reference step once had a sign bug — `-=` instead of
   `+=` — that made every band's correction saturate to the clip limit on
   real measurements. Fixed; see git history and the "Testing" section
