@@ -122,6 +122,21 @@ def test_levels():
     assert excitation.pick_level("pink") == 1.0
 
 
+def test_the_measurement_sweep_is_flat_to_20_khz():
+    # The capture sweep's own fade must not read as a roll-off: ending at
+    # exactly 20 kHz it made a flat system read -13 dB at 18 kHz and about
+    # -60 dB at 20 kHz (the first live run, where MLS and noise were flat).
+    import capture
+    for sr in (44100, 48000, 96000):
+        e = capture.make_excitation("sweep", sr, dur=4.0)
+        ir, _ = deconvolve(e["signal"] * 0.3, e["inv"], sr)
+        f = np.fft.rfftfreq(len(ir), 1 / sr)
+        db = 20 * np.log10(np.abs(np.fft.rfft(ir)) + 1e-12)
+        db -= np.interp(1000.0, f, db)
+        band = (f > 30) & (f <= 20000)
+        assert np.max(np.abs(db[band])) < 0.5, (sr, float(np.min(db[band])))
+
+
 def test_all_three_methods_agree():
     sw = make_sweep(20.0, 20000.0, 4.0, SR)
     ir_sweep, _ = deconvolve(room(sw * 0.3), inverse_filter(sw, 20.0, 20000.0, 4.0, SR), SR)

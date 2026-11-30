@@ -558,7 +558,7 @@ def level_report(out_dev, in_dev, amp, channel=None, out_channels=None):
     o, i, sr, extra = devices
     out_channels = capture.output_channels(o, out_channels)
     pre, post = 0.5, 0.5
-    x = make_sweep(capture.F1, capture.F2, LEVEL_DUR, sr)
+    x, _ = capture.measurement_sweep(sr, LEVEL_DUR)
     sig = np.concatenate([np.zeros(int(pre * sr)), x * amp, np.zeros(int(post * sr))])
     idx = capture.resolve_channel(channel, out_channels)
     play = np.zeros((len(sig), out_channels), dtype=np.float32)

@@ -37,6 +37,30 @@ from curvegen import excitation as exc  # noqa: E402
 from curvegen import channels  # noqa: E402
 
 DUR, F1, F2 = 6.0, 20.0, 20000.0
+# The measurement sweep runs past F2, to this fraction of Nyquist. Its fade-out
+# (and the inverse filter's, squared by the deconvolution) then lies above
+# the band anything is corrected in. Ending at exactly 20 kHz put the fade on
+# 18.9-20 kHz: the first live run read -13 dB at 18 kHz and -59 dB at 20 kHz
+# where MLS and noise read -2 dB, and the auto-EQ took it for the speaker.
+SWEEP_TOP = 0.95
+# ... and its fade-out spans only this frequency ratio (the last 2%), so even
+# at 44.1 kHz (top 20.95 kHz) 20 kHz is clear of it. A 50 ms fade on a 6 s
+# 20 Hz-21 kHz sweep spans 6%.
+SWEEP_FADE_OUT_RATIO = 1.02
+
+
+def sweep_f2(sr):
+    """Top of the measurement sweep at `sr`: 22.8 kHz at 48 kHz."""
+    return SWEEP_TOP * sr / 2.0
+
+
+def measurement_sweep(sr, dur=DUR):
+    """The sweep the tools play: F1 to sweep_f2(sr), short fade-out. Returns
+    (signal, inverse filter)."""
+    f2 = sweep_f2(sr)
+    fade_out = np.log(SWEEP_FADE_OUT_RATIO) * dur / np.log(f2 / F1)
+    x = make_sweep(F1, f2, dur, sr, fade_out=fade_out)
+    return x, inverse_filter(x, F1, f2, dur, sr)
 # WASAPI endpoints, matched by name substring (see --list). Not indices: those
 # are reassigned whenever any endpoint appears or disappears, and a stale one
 # silently measures a different speaker (LIVE_TEST_PLAN.md F1).
@@ -128,8 +152,8 @@ def make_excitation(method, sr, dur=DUR, noise="pink", mls_order=MLS_ORDER,
     the requested amplitude stays the peak and every cap still holds.
     """
     if method == "sweep":
-        x = make_sweep(F1, F2, dur, sr)
-        return {"method": "sweep", "signal": x, "inv": inverse_filter(x, F1, F2, dur, sr),
+        x, inv = measurement_sweep(sr, dur)
+        return {"method": "sweep", "signal": x, "inv": inv,
                 "scale": 1.0}
     if method == "mls":
         seq = exc.make_mls(mls_order)

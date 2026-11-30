@@ -2,8 +2,13 @@
 import numpy as np
 
 
-def make_sweep(f1=20.0, f2=20000.0, dur=6.0, sr=48000, fade=0.05):
-    """Farina exponential sine sweep, amplitude 1.0, with raised-cosine fades."""
+def make_sweep(f1=20.0, f2=20000.0, dur=6.0, sr=48000, fade=0.05, fade_out=None):
+    """Farina exponential sine sweep, amplitude 1.0, with raised-cosine fades.
+
+    `fade` seconds at the start, `fade_out` (default `fade`) at the end. A
+    fade costs the band it covers, squared by the deconvolution: on an
+    exponential sweep its frequency span is a ratio, exp(seconds * L).
+    """
     n = int(dur * sr)
     t = np.arange(n) / sr
     K = dur * 2 * np.pi * f1 / np.log(f2 / f1)
@@ -12,7 +17,9 @@ def make_sweep(f1=20.0, f2=20000.0, dur=6.0, sr=48000, fade=0.05):
     nf = max(1, int(fade * sr))
     w = 0.5 * (1 - np.cos(np.pi * np.arange(nf) / nf))
     x[:nf] *= w
-    x[-nf:] *= w[::-1]
+    no = max(1, int((fade if fade_out is None else fade_out) * sr))
+    wo = 0.5 * (1 - np.cos(np.pi * np.arange(no) / no))
+    x[-no:] *= wo[::-1]
     return x.astype(np.float64)
 
 
