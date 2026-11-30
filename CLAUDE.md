@@ -23,6 +23,7 @@ For deeper architectural context (data flow, RT-safety model, IPC protocol, know
 
 ```
 Equalizer/
+├── build.ps1               # Windows: .venv + CMake + Equalizer.dll + GUI publish into dist\ (-Test runs every suite)
 ├── CMakeLists.txt          # Root build: DSP lib + daemon + WavEqTest
 ├── DSP/                    # Platform-agnostic biquad / 10-band EQ (C++)
 │   ├── FilterBank.{h,cpp}  # The IIR engine every host runs: up to 128 biquads (Equalizer APO's 8 types), double, RT-safe swap
@@ -97,6 +98,17 @@ cmake -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build -j$(nproc)
 ctest --test-dir build --output-on-failure
 ```
+
+### Everything on Windows: `build.ps1`
+```powershell
+.\build.ps1 -Test     # .venv, build\msvc (CMake), Equalizer.dll, GUI -> dist\, then every test suite
+```
+It loads Visual Studio's environment itself (vswhere + vcvars64, CMake/Ninja
+from VS when not on PATH), needs no admin, and never registers the APO or
+touches audio settings; `-Clean` deletes only `build\msvc\` and `dist\`.
+`dist\` must stay in the repo: the GUI finds CurveGen and `.venv` by walking
+up from its folder (`ToolLocator`). Add any new build output or test suite
+here too.
 
 ### C++ APO DLL (Windows)
 Open `Equalizer.sln` in Visual Studio, build **Equalizer** project (Release|x64).

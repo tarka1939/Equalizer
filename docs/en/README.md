@@ -23,6 +23,27 @@ existing Windows Audio Engine hook. On Linux the daemon uses a **PipeWire filter
 
 ## Build
 
+### Everything at once (Windows): `build.ps1`
+
+```powershell
+.\build.ps1          # build into dist\
+.\build.ps1 -Test    # ... and run every test suite
+.\build.ps1 -Clean   # from scratch (deletes build\msvc\ and dist\ only)
+```
+
+It creates or updates `.venv` with CurveGen (editable) plus `sounddevice` and
+`soundcard`, finds Visual Studio with `vswhere` and loads its x64 build
+environment for that run only, builds the CMake targets in `build\msvc\` and
+`Equalizer.dll`, and publishes the GUI. Everything ends up in `dist\`:
+`GUI\EqualizerGUI.exe`, `bin\` (`eq-daemon.exe`, `WavEqTest.exe`), `apo\`
+(`Equalizer.dll`) and a `README.txt`. Keep `dist\` inside the repo: the GUI
+finds CurveGen and `.venv` by walking up from its own folder. Needs Python
+3.11+, Visual Studio with "Desktop development with C++" and the .NET 8 SDK.
+No administrator rights. It does **not** register the APO or change any audio
+setting: that stays a deliberate step ([`LOCAL_TEST_GUIDE.md`](LOCAL_TEST_GUIDE.md)).
+`-SkipPython`, `-SkipNative` and `-SkipGui` leave a part out. The sections
+below are the same steps one by one, and the only way on Linux.
+
 ### C++ daemon + DSP (Linux)
 
 ```bash
@@ -315,6 +336,7 @@ the real PipeWire/CoreAudio backends are still untested.
 
 ```
 Equalizer/
+├── build.ps1               # Windows: everything into dist\ (-Test, -Clean)
 ├── CMakeLists.txt          # Root build (DSP lib + daemon + WavEqTest)
 ├── DSP/                    # Platform-agnostic biquads, FilterBank (≤128 filters), FIR (C++)
 │   ├── PartitionedConvolver.{h,cpp} # Partitioned FFT convolution: the FIR stage (up to 65536 taps)

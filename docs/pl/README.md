@@ -26,6 +26,28 @@ używa **węzła filtra PipeWire**.
 
 ## Budowanie
 
+### Wszystko naraz (Windows): `build.ps1`
+
+```powershell
+.\build.ps1          # zbuduj do dist\
+.\build.ps1 -Test    # ... i uruchom wszystkie zestawy testów
+.\build.ps1 -Clean   # od zera (usuwa tylko build\msvc\ i dist\)
+```
+
+Tworzy albo aktualizuje `.venv` z CurveGen (edytowalnie) oraz `sounddevice` i
+`soundcard`, znajduje Visual Studio przez `vswhere` i wczytuje jego środowisko
+budowania x64 tylko na czas tego uruchomienia, buduje cele CMake w
+`build\msvc\` i `Equalizer.dll`, a potem publikuje GUI. Wszystko trafia do
+`dist\`: `GUI\EqualizerGUI.exe`, `bin\` (`eq-daemon.exe`, `WavEqTest.exe`),
+`apo\` (`Equalizer.dll`) i `README.txt`. Trzymaj `dist\` wewnątrz
+repozytorium: GUI znajduje CurveGen i `.venv`, idąc w górę od własnego
+folderu. Wymaga Pythona 3.11+, Visual Studio z „Desktop development with C++"
+i .NET 8 SDK. Bez uprawnień administratora. **Nie** rejestruje APO ani nie
+zmienia żadnego ustawienia dźwięku: to zostaje osobnym, świadomym krokiem
+([`LOCAL_TEST_GUIDE.md`](LOCAL_TEST_GUIDE.md)). `-SkipPython`, `-SkipNative`
+i `-SkipGui` pomijają część. Sekcje niżej to te same kroki po kolei i jedyna
+droga na Linuksie.
+
 ### Demon C++ + DSP (Linux)
 
 ```bash
@@ -328,6 +350,7 @@ prawdziwe backendy PipeWire/CoreAudio nadal nie są testowane.
 
 ```
 Equalizer/
+├── build.ps1               # Windows: wszystko do dist\ (-Test, -Clean)
 ├── CMakeLists.txt          # Główny build (biblioteka DSP + demon + WavEqTest)
 ├── DSP/                    # Niezależne od platformy biquady, FilterBank (≤128 filtrów), FIR (C++)
 │   ├── PartitionedConvolver.{h,cpp} # Partycjonowany splot FFT: etap FIR (do 65536 współczynników)
