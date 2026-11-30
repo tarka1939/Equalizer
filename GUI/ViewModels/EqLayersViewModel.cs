@@ -276,21 +276,56 @@ public sealed class EqLayersViewModel : ReactiveObject
     private int _autoFilterCount = 15;    // CurveGen parametric.DEFAULT_FILTERS
     public int AutoFilterCount { get => _autoFilterCount; set => this.RaiseAndSetIfChanged(ref _autoFilterCount, Math.Clamp(value, 1, 30)); }
 
-    /// <summary>Wide filters + the precise rest as an FIR (autoeq --mode fir).
-    /// Not the default: it has not been measured in a room yet (ARCHITECTURE.md
-    /// section 6.4). Turning it on or off moves the filter count to that mode's
-    /// default (4 / 10); the operator can still change it.</summary>
-    private bool _autoFirMode;
-    public bool AutoFirMode
+    /// <summary>eq-curvegen autoeq --mode values, in <see cref="AutoModeOptions"/> order.</summary>
+    public static readonly string[] AutoModes = { "parametric", "fir", "inverse" };
+    public string[] AutoModeOptions { get; } =
     {
-        get => _autoFirMode;
+        "Parametric filters",
+        "Wide filters + precise FIR",
+        "Inverse: the response flipped, as one FIR",
+    };
+
+    /// <summary>How the auto layer is realised (autoeq --mode). Parametric is
+    /// the default. "fir": a few wide bells and the precise rest as an FIR;
+    /// "inverse": no filters, the whole correction as an FIR (the measured
+    /// response flipped around the target, dead zones left alone). Neither
+    /// FIR mode has been measured in a room yet (ARCHITECTURE.md section 6.4).
+    /// Changing the mode moves the filter count to that mode's default
+    /// (15 / 4); inverse uses none.</summary>
+    private int _autoModeIndex;
+    public int AutoModeIndex
+    {
+        get => _autoModeIndex;
         set
         {
-            if (value == _autoFirMode) return;
-            this.RaiseAndSetIfChanged(ref _autoFirMode, value);
-            AutoFilterCount = value ? 4 : 15;
+            value = Math.Clamp(value, 0, AutoModes.Length - 1);
+            if (value == _autoModeIndex) return;
+            this.RaiseAndSetIfChanged(ref _autoModeIndex, value);
+            if (value != 2) AutoFilterCount = value == 1 ? 4 : 15;
+            this.RaisePropertyChanged(nameof(AutoFirMode));
+            this.RaisePropertyChanged(nameof(AutoUsesFilters));
+            this.RaisePropertyChanged(nameof(AutoUsesFir));
         }
     }
+    public string AutoMode => AutoModes[_autoModeIndex];
+    /// <summary>The "fir" mode (wide filters + precise FIR) on or off.</summary>
+    public bool AutoFirMode { get => _autoModeIndex == 1; set => AutoModeIndex = value ? 1 : 0; }
+    public bool AutoUsesFilters => _autoModeIndex != 2;
+    public bool AutoUsesFir => _autoModeIndex != 0;
+
+    /// <summary>The smoothing the fit sees (autoeq --fit-smoothing), in
+    /// <see cref="FitSmoothingOptions"/> order; null = the mode's own default
+    /// (parametric 1/3, fir 1/12, inverse 1/24 octave).</summary>
+    public static readonly string?[] FitSmoothings = { null, "3", "6", "12", "24", "48", "var" };
+    public string[] FitSmoothingOptions { get; } =
+        { "mode default", "1/3 octave", "1/6 octave", "1/12 octave", "1/24 octave", "1/48 octave", "variable (fine bass)" };
+    private int _fitSmoothingIndex;
+    public int FitSmoothingIndex
+    {
+        get => _fitSmoothingIndex;
+        set => this.RaiseAndSetIfChanged(ref _fitSmoothingIndex, Math.Clamp(value, 0, FitSmoothings.Length - 1));
+    }
+    public string? FitSmoothing => FitSmoothings[_fitSmoothingIndex];
     /// <summary>Highest frequency the FIR part corrects; 0 = the whole fit range.</summary>
     private double _autoFirMaxHz;
     public double AutoFirMaxHz { get => _autoFirMaxHz; set => this.RaiseAndSetIfChanged(ref _autoFirMaxHz, Math.Clamp(value, 0, 20000)); }
@@ -323,7 +358,7 @@ public sealed class EqLayersViewModel : ReactiveObject
         }
         var run = await _host.Service.AutoEqAsync(ir, path, BandSet, AutoFilterCount, _host.MaxGainDb, _host.Harman,
                                                   _host.MicCal, null, ct, _host.Target,
-                                                  AutoFirMode, AutoFirMaxHz > 0 ? AutoFirMaxHz : null);
+                                                  AutoMode, AutoFirMaxHz > 0 ? AutoFirMaxHz : null, FitSmoothing);
         _host.AddRun(run);
         if (run.Report.IsError) { Show(run); return; }
         _project = EqProject.Load(path);

@@ -830,6 +830,29 @@ smooth_octave               optional Harman)       joint refine of
   `SKIP_OCT` (1/6 octave) around it aside and the next worst point is tried,
   up to `MAX_MISSES` (4) in a row; any other miss still ends the search.
 
+  **Narrow dips, and how finely the fit sees the measurement.** Two more
+  things kept the post-EQ curve off the target on the 2026-11-30 anechoic
+  runs (-3 dB at 900 Hz, between +2 at 800 Hz and +1 at 1 kHz, left alone).
+  *(1)* A dip 1/6 octave wide barely moves the RMS over ten octaves, so
+  no filter was ever worth `MIN_IMPROVEMENT_DB` for it. A filter is now also
+  kept when it fills one (`min_dip_db`, default `MIN_DIP_DB` = 1 dB): the
+  worst error within `DIP_WINDOW_OCT` (1/6 octave) of its point drops to
+  `DIP_FILL_RATIO` (0.6) of what it was, and the RMS gets no worse
+  (`eqapo` / `autoeq --min-dip`, 0 = off). *(2)* Every fit used to see a
+  1/3-octave smoothed measurement, which averages such a dip and the peak
+  beside it to almost nothing (+0.1 dB at 900 Hz). The smoothing is a setting now:
+  `eqapo` / `autoeq --fit-smoothing N|var` (`measurement.smooth`,
+  `parse_smoothing`), N for 1/N octave or `var` (Room EQ Wizard's: 1/48
+  octave to 100 Hz, 1/3 from 10 kHz, the width linear in log-f between,
+  `measurement.variable_fraction`). Defaults are per mode
+  (`layers.MODE_SMOOTHING`): parametric 1/3 (unchanged), fir 1/12, inverse
+  1/24; `eqapo` keeps 1/3. On the 12:45 measurement, judged at 1/24 octave
+  over 58 Hz-16 kHz, the parametric fit went from 1.19 dB RMS (1/3, no dip
+  rule) to 1.05 (var + dip rule, 13 filters); `--mode fir` reached 0.46 and
+  `--mode inverse` 0.10 (`tests/test_fit_resolution.py`; plots in the
+  2026-11-30 results). That last number is judged at the resolution it was
+  fitted to, so it is an upper bound on what a re-measurement will show.
+
   **Where a parametric curve can go.** Equalizer APO (`eqapo`, `layers
   --eqapo`), and since the engine was widened also this project's daemon:
   `layers --preset` / `autoeq --preset` write a version-2 preset (a filter
@@ -1236,6 +1259,26 @@ default. Moving towards the intended default, in order:
    its own minimum-phase FIR from it, so both hosts run a minimum-phase FIR
    of the same curve. The default stays parametric until L2 (loopback) and
    L3 (the room) have measured `--mode fir`.
+   **2b. The inverse.** *Done 2026-11-30 in CurveGen and the GUI; not yet
+   measured.* `autoeq --mode inverse` (`layers.fit_auto(mode="inverse")`,
+   the EQ tab's **Mode: Inverse**) uses no filters: the whole correction,
+   the measured response flipped around the target, goes into
+   `auto.residual.points` and so into the same FIR / `GraphicEQ:` line as
+   step 2. It is `_target_curve` at 1/24-octave smoothing by default, so the
+   speaker's dead zones (`flatten.passband`) get 0 dB, not a boost. Boosts
+   are clipped to `max_gain`, cuts only to `INVERSE_MAX_CUT_DB` (24 dB),
+   since a cut costs no headroom, and the preamp takes the largest boost. The level is centred
+   over the passband alone and blended out past its edges, so a dead zone is
+   not moved by the mean (it was -1.8 dB on the first fit). Why a plain
+   inverse is not the end of it: a deep narrow dip is usually two paths
+   cancelling (crossover overlap, a reflection), which a boost does not
+   fill but only costs headroom on; above a few hundred Hz the response
+   changes with mic position, so an exact inverse at one point makes new
+   peaks beside it; only the minimum-phase part can be inverted without
+   pre-ringing. The 1/24-octave default, the boost cap and the dead zones
+   are this mode's answer to the first two in an anechoic setup; a real
+   room needs spatially averaged measurements before it, and the 2.8 kHz
+   notch of the 12:45 run takes the whole 12 dB boost (preamp -11.9 dB).
 3. **Optional phase correction.** A mixed-phase FIR designed from the
    measured impulse response (excess phase inverted only where it is
    reliable, windowed in time), with an explicit latency budget the user

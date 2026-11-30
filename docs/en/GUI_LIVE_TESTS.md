@@ -89,11 +89,20 @@ plays nothing.
     **Auto-EQ from this IR**.
   - The filters are read-only. Each one has an on/off box.
   - Fitting again replaces only this layer.
-  - **Precise part as FIR** (off by default) fits at most four wide bells
-    and puts the room modes in an FIR, up to the frequency in the box next
-    to it (0 = the whole range). Equalizer APO gets them as a second
-    `GraphicEQ` line. This has not been measured in a room yet: measure
+  - **Mode** picks how the correction is built. **Parametric filters** is
+    the default. **Wide filters + precise FIR** fits at most four wide
+    bells and puts the room modes in an FIR. **Inverse** uses no filters:
+    the measured response flipped around the target, as one FIR, with the
+    speaker's dead zones left alone, boosts within the max gain and the
+    preamp taking the largest. In both FIR modes the FIR reaches up to
+    **FIR up to (Hz, 0 = all)**, and Equalizer APO gets it as a
+    `GraphicEQ` line. Neither has been measured in a room yet: measure
     AFTER (step 10) with it and with the default fit before keeping it.
+  - **Fit to** sets how finely the fit follows the measurement: 1/3 to
+    1/48 octave, or variable (1/48 in the bass, 1/3 above 10 kHz). Mode
+    default is 1/3 for parametric, 1/12 for wide + FIR and 1/24 for
+    inverse. Finer follows narrower dips and peaks; the preamp grows with
+    what it boosts.
 - **Layer 2: Graphic EQ.**
   - ISO bands, 10, 15 or 31 of them (31 by default). Each slider covers
     ±12 dB.

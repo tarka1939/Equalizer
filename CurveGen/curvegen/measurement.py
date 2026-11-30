@@ -221,6 +221,55 @@ def smooth_octave(freqs: np.ndarray, magnitude_db: np.ndarray,
     return freqs_in, smoothed
 
 
+# ── Smoothing as a setting ────────────────────────────────────────────────────
+
+#: Variable smoothing (Room EQ Wizard's "Var"): 1/48 octave up to VAR_LOW_HZ,
+#: 1/3 octave from VAR_HIGH_HZ, the width moving linearly in log-f between.
+#: Fine where room modes and a speaker's own resonances are, coarse where the
+#: response changes over centimetres of mic position.
+VAR_LOW_HZ, VAR_HIGH_HZ = 100.0, 10000.0
+VAR_FINE, VAR_COARSE = 1 / 48, 1 / 3
+
+#: What every auto-EQ path fitted to before smoothing became a setting.
+DEFAULT_FIT_SMOOTHING = "3"
+
+
+def variable_fraction(freqs: np.ndarray) -> np.ndarray:
+    """Smoothing width (octaves) per frequency for "var" smoothing."""
+    f = np.maximum(np.asarray(freqs, dtype=float), 1e-9)
+    t = np.clip(np.log10(f / VAR_LOW_HZ) / np.log10(VAR_HIGH_HZ / VAR_LOW_HZ), 0.0, 1.0)
+    return VAR_FINE + (VAR_COARSE - VAR_FINE) * t
+
+
+def parse_smoothing(spec) -> str:
+    """Normalise a smoothing setting: "var", or N for 1/N octave ("6", "1/6",
+    6 and 0.1667 all mean 1/6). Raises ValueError on anything else."""
+    s = str(spec).strip().lower()
+    if s in ("var", "variable"):
+        return "var"
+    if s.startswith("1/"):
+        s = s[2:]
+    try:
+        v = float(s)
+    except ValueError:
+        raise ValueError(f"smoothing must be 'var' or N for 1/N octave, got {spec!r}") from None
+    n = v if v >= 1 else 1.0 / v if v > 0 else 0.0
+    if not 1 <= n <= 96:
+        raise ValueError(f"smoothing 1/{n:g} octave is outside 1/1 .. 1/96")
+    return f"{n:g}"
+
+
+def smooth(freqs: np.ndarray, magnitude_db: np.ndarray, smoothing="3") -> Tuple[np.ndarray, np.ndarray]:
+    """smooth_octave by a smoothing setting (see parse_smoothing)."""
+    s = parse_smoothing(smoothing)
+    if s == "var":
+        f = np.asarray(freqs, dtype=float)
+        if np.any(np.diff(f) < 0):
+            raise ValueError("variable smoothing needs an ascending frequency axis")
+        return smooth_octave(freqs, magnitude_db, fraction=variable_fraction(f))
+    return smooth_octave(freqs, magnitude_db, fraction=1.0 / float(s))
+
+
 # ── Microphone calibration ────────────────────────────────────────────────────
 
 def load_calibration(path: str) -> Tuple[np.ndarray, np.ndarray]:

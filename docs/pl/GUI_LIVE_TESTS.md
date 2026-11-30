@@ -93,11 +93,21 @@ Niczego nie odtwarza.
     **Auto-EQ from this IR**.
   - Filtry są tylko do odczytu. Każdy ma pole włącz/wyłącz.
   - Ponowne dopasowanie zastępuje tylko tę warstwę.
-  - **Precise part as FIR** (domyślnie wyłączone) dopasowuje najwyżej cztery
-    szerokie dzwony, a mody pomieszczenia kładzie w FIR, do częstotliwości
-    z pola obok (0 = cały zakres). Equalizer APO dostaje je jako drugą linię
-    `GraphicEQ`. Nie zostało to jeszcze zmierzone w pomieszczeniu: przed
-    zostawieniem zmierz AFTER (krok 10) z tym i z domyślnym dopasowaniem.
+  - **Mode** wybiera, jak budowana jest korekcja. **Parametric filters** to
+    ustawienie domyślne. **Wide filters + precise FIR** dopasowuje najwyżej
+    cztery szerokie dzwony, a mody pomieszczenia kładzie w FIR. **Inverse**
+    nie używa filtrów: zmierzona odpowiedź odwrócona względem celu jako
+    jeden FIR, z pominięciem martwych stref głośnika, podbiciami w granicach
+    maksymalnego wzmocnienia i preampem biorącym największe. W obu trybach
+    FIR sięga do **FIR up to (Hz, 0 = all)**, a Equalizer APO dostaje go
+    jako linię `GraphicEQ`. Żaden nie został jeszcze zmierzony w
+    pomieszczeniu: przed zostawieniem zmierz AFTER (krok 10) z nim i z
+    domyślnym dopasowaniem.
+  - **Fit to** ustala, jak dokładnie dopasowanie podąża za pomiarem: od 1/3
+    do 1/48 oktawy albo zmienne (1/48 w basie, 1/3 powyżej 10 kHz).
+    Domyślnie 1/3 dla parametrycznego, 1/12 dla wide + FIR i 1/24 dla
+    inverse. Drobniejsze podąża za węższymi dołkami i szczytami; preamp
+    rośnie z tym, co podbija.
 - **Warstwa 2: Korektor graficzny.**
   - Pasma ISO, 10, 15 lub 31 (domyślnie 31). Każdy suwak obejmuje ±12 dB.
   - Zmiana zestawu pasm zachowuje kształt krzywej. **Flat** zeruje warstwę.
