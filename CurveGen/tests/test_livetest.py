@@ -295,13 +295,33 @@ class FakeSounddevice(types.ModuleType):
     def check_output_settings(self, **kw):
         pass
 
+    # Output channel counts a stream opens with; None = any.
+    opens_with = None
+    opened = None
+    in_opens_with = None     # input channel counts a stream opens with; None = any
+    mic_on = 0               # the input the microphone is on
+
+    def Stream(self, samplerate, device, channels, dtype, extra_settings):
+        if self.opens_with is not None and channels[1] not in self.opens_with:
+            raise RuntimeError("Error opening Stream: Invalid device [PaErrorCode -9996]")
+        if channels[0] and self.in_opens_with is not None and channels[0] not in self.in_opens_with:
+            raise RuntimeError("Error opening Stream: Invalid device [PaErrorCode -9996]")
+        if self.opened is not None:
+            self.opened.append(channels[1])
+        return types.SimpleNamespace(close=lambda: None)
+
+    def OutputStream(self, samplerate, device, channels, dtype, extra_settings):
+        return self.Stream(samplerate, (None, device), (0, channels), dtype, extra_settings)
+
     def playrec(self, play, samplerate, channels, device, dtype, extra_settings, blocking):
         self.played.append(play.copy())
         mono = play.sum(axis=1).astype(np.float64)
         out = np.concatenate([np.zeros(self.latency), filt(mono, self.room, samplerate)])
         rng = np.random.default_rng(len(self.played))
         out = out[:len(mono)] * 0.5 + rng.normal(0, 1e-5, len(mono))
-        return out.astype(np.float32)[:, None]
+        rec = rng.normal(0, 1e-5, (len(mono), channels))
+        rec[:, self.mic_on] = out
+        return rec.astype(np.float32)
 
 
 @pytest.fixture
@@ -316,7 +336,8 @@ def fake_sd(monkeypatch):
 def test_devices_lists_wasapi_outputs_and_inputs_with_mix_rates(fake_sd):
     r = livetest.devices_report()
     assert r["data"]["devices"] == [
-        {"name": "Speakers (DC04U)", "kind": "output", "channels": 2, "mix_rate": SR},
+        {"name": "Speakers (DC04U)", "kind": "output", "channels": 2, "mix_rate": SR,
+         "playable_channels": 2},
         {"name": "Mikrofon (UMIK-1)", "kind": "input", "channels": 1, "mix_rate": SR}]
 
 
@@ -354,11 +375,10 @@ def fake_sd4(fake_sd):
 def test_a_4_channel_device_is_opened_with_4_channels(fake_sd4, tmp_path):
     # Opened shared-mode without auto_convert, the stream must have the
     # device's own channel count; a fixed 2 made every such interface fail.
-    seen = []
-    fake_sd4.check_output_settings = lambda **kw: seen.append(kw["channels"])
+    fake_sd4.opened = []
     r = livetest.capture_report("Quad", "UMIK", 0.03, "L", 1, str(tmp_path / "before_L"))
     assert r["verdict"] != "error", r["summary"]
-    assert seen == [4]
+    assert fake_sd4.opened[0] == 4
     assert fake_sd4.played[0].shape[1] == 4
 
 
@@ -373,6 +393,73 @@ def test_each_quad_position_plays_on_its_own_output(fake_sd4, tmp_path, label, c
 def test_all_plays_on_all_four_outputs(fake_sd4, tmp_path):
     livetest.level_report("Quad", "UMIK", 0.03, "all")
     assert all(np.any(fake_sd4.played[0][:, c] != 0) for c in range(4))
+
+
+def test_a_4_channel_device_that_opens_only_as_stereo_falls_back_to_2(fake_sd4, tmp_path):
+    # The MAYA44 USB: reports 4 outputs, but (with Windows set to stereo) a
+    # 4-channel stream fails to open. Nothing may play until a count opens.
+    fake_sd4.opens_with = {2}
+    livetest.level_report("Quad", "UMIK", 0.03, "L")
+    assert fake_sd4.played[0].shape[1] == 2
+    assert np.any(fake_sd4.played[0][:, 0] != 0) and not np.any(fake_sd4.played[0][:, 1] != 0)
+
+
+@pytest.fixture
+def maya44(fake_sd4):
+    """MAYA44 USB: 4 out, a 4-channel Line input that opens only as all 4."""
+    fake_sd4._devs[1] = dict(fake_sd4._devs[1], name="Line (MAYA44 USB)", max_input_channels=4)
+    fake_sd4.in_opens_with = {4}
+    return fake_sd4
+
+
+def test_an_input_that_opens_only_with_all_its_channels_is_recorded_whole(maya44, tmp_path):
+    r = livetest.level_report("Quad", "MAYA44", 0.03, "L")
+    assert r["verdict"] == "pass", r["summary"]
+    assert maya44.played[0].shape[1] == 4
+    assert r["data"]["in_channel"] == 1 and len(r["data"]["input_peaks_dbfs"]) == 4
+    c = livetest.capture_report("Quad", "MAYA44", 0.03, "RL", 1, str(tmp_path / "x"))
+    assert c["verdict"] != "error", c["summary"]
+
+
+def test_the_level_check_points_at_the_input_the_mic_is_on(maya44):
+    maya44.mic_on = 2
+    r = livetest.level_report("Quad", "MAYA44", 0.03, "L")
+    assert r["verdict"] == "fail"                         # input 1 hears nothing
+    assert any("seems to be on input 3" in s for s in r["summary"]), r["summary"]
+
+
+def test_in_channel_picks_the_mic_input(maya44, tmp_path):
+    maya44.mic_on = 2
+    out = tmp_path / "l.json"
+    livetest.main(["level", "--out-dev", "Quad", "--in-dev", "MAYA44", "--amp", "0.03",
+                   "--channel", "L", "--in-channel", "3", "--json", str(out)])
+    import json
+    r = json.loads(out.read_text())
+    assert r["verdict"] == "pass", r["summary"]
+
+
+def test_the_device_list_says_what_each_output_opens_with(fake_sd4):
+    fake_sd4.opens_with = {2}
+    r = livetest.devices_report()
+    out = r["data"]["devices"][0]
+    assert (out["channels"], out["playable_channels"]) == (4, 2)
+    assert "opens as 2 ch" in r["summary"][0]
+    fake_sd4.opens_with = None
+    assert livetest.devices_report()["data"]["devices"][0]["playable_channels"] == 4
+
+
+def test_a_device_that_opens_with_no_count_is_refused_before_anything_plays(fake_sd4, tmp_path):
+    fake_sd4.opens_with = set()
+    with pytest.raises(SystemExit, match="would not open with 4 or 2 output channels"):
+        livetest.capture_report("Quad", "UMIK", 0.03, "L", 1, str(tmp_path / "x"))
+    assert fake_sd4.played == []
+
+
+def test_rear_channels_need_the_device_to_open_with_four(fake_sd4, tmp_path):
+    fake_sd4.opens_with = {2}
+    with pytest.raises(SystemExit, match="out of range for 2"):
+        livetest.capture_report("Quad", "UMIK", 0.03, "RL", 1, str(tmp_path / "x"))
+    assert fake_sd4.played == []
 
 
 def test_a_rear_channel_on_a_stereo_device_is_refused_before_anything_plays(fake_sd, tmp_path):

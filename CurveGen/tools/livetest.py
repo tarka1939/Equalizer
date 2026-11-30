@@ -489,15 +489,27 @@ def devices_report():
     wasapi = next((i for i, a in enumerate(apis) if "WASAPI" in a["name"]), None)
     if wasapi is None:
         return make_report("devices", "Audio devices", "error", ["no WASAPI host API found"])
+    import capture
     devs = []
     for d in apis[wasapi]["devices"]:
         info = sd.query_devices(d)
         for kind, key in (("output", "max_output_channels"), ("input", "max_input_channels")):
             if info[key] > 0:
-                devs.append({"name": info["name"], "kind": kind, "channels": int(info[key]),
-                             "mix_rate": int(info["default_samplerate"])})
-    summary = [f"{d['kind']:<6} {d['name']}  ({d['channels']} ch, {d['mix_rate']} Hz)"
-               for d in devs]
+                dev = {"name": info["name"], "kind": kind, "channels": int(info[key]),
+                       "mix_rate": int(info["default_samplerate"])}
+                if kind == "output":
+                    # What it really opens with (plug and play): the GUI offers
+                    # the speaker positions of this many channels.
+                    dev["playable_channels"] = capture.playable_channels(d)
+                devs.append(dev)
+    summary = []
+    for d in devs:
+        line = f"{d['kind']:<6} {d['name']}  ({d['channels']} ch, {d['mix_rate']} Hz)"
+        if d.get("playable_channels") == 0:
+            line += "  -- does not open: check its format in Windows"
+        elif d.get("playable_channels", d["channels"]) != d["channels"]:
+            line += f"  -- opens as {d['playable_channels']} ch"
+        summary.append(line)
     if not loopback_ok:
         summary.append("soundcard is not installed: loopback checks unavailable "
                        "(pip install soundcard)")
@@ -567,12 +579,24 @@ def level_report(out_dev, in_dev, amp, channel=None, out_channels=None):
     else:
         play[:, idx] = sig
     progress(1, 1, f"level check: {20 * np.log10(amp):+.1f} dBFS on {channel or 'all'}")
-    rec = sd.playrec(play, samplerate=sr, channels=1, device=(i, o), dtype="float32",
-                     extra_settings=extra, blocking=True)[:, 0].astype(np.float64)
+    full = sd.playrec(play, samplerate=sr, channels=capture.input_channels(i), device=(i, o),
+                      dtype="float32", extra_settings=extra, blocking=True)
+    rec = capture.mic(full).astype(np.float64)
     verdict, summary, criteria, plot, data = level_assessment(rec, sr, pre, LEVEL_DUR, amp)
-    summary.insert(0, f"out: {sd.query_devices(o)['name']}  in: {sd.query_devices(i)['name']}"
+    summary.insert(0, f"out: {sd.query_devices(o)['name']} ({out_channels} ch)  "
+                      f"in: {sd.query_devices(i)['name']} input {capture.IN_CHANNEL + 1}"
                       f"  {sr} Hz, channel {channel or 'all'}")
-    data.update(sample_rate=sr, channel=channel or "all")
+    peaks = [float(20 * np.log10(np.max(np.abs(full[:, k])) + 1e-12))
+             for k in range(full.shape[1])]
+    if len(peaks) > 1:
+        summary.append("input peaks: " + ", ".join(
+            f"{k + 1}: {p:+.1f} dBFS" for k, p in enumerate(peaks)))
+        loudest = int(np.argmax(peaks))
+        if loudest != capture.IN_CHANNEL and peaks[loudest] > peaks[capture.IN_CHANNEL] + 20:
+            summary.append(f"the microphone seems to be on input {loudest + 1}, not "
+                           f"{capture.IN_CHANNEL + 1}: choose it in Input channel")
+    data.update(sample_rate=sr, channel=channel or "all", out_channels=out_channels,
+                in_channel=capture.IN_CHANNEL + 1, input_peaks_dbfs=peaks)
     return make_report("level", "Level check", verdict, summary, criteria, [plot], data=data)
 
 
@@ -796,8 +820,11 @@ def build_parser():
         sp.add_argument("--channel", default=None,
                         help="L, R, RL, RR (or another Equalizer APO position), "
                              "a 1-based number, or all")
+        sp.add_argument("--in-channel", type=int, default=1,
+                        help="Input the microphone is on, 1-based (default 1)")
         sp.add_argument("--out-channels", type=int, default=None,
-                        help="Output channels to open (default: the device's own count)")
+                        help="Output channels to open (default: the device's own count "
+                             "if it opens with it, else 2)")
 
     common(sub.add_parser("devices", help="List WASAPI devices and mix rates"), cal=False)
     sp = sub.add_parser("level", help="Short quiet sweep: input peak, SNR, clipping")
@@ -858,6 +885,11 @@ def run(args):
     if getattr(args, "mic_cal", None):
         cal = measurement.load_calibration(args.mic_cal)
     smoothing = getattr(args, "smoothing", 6)
+    if getattr(args, "in_channel", None):
+        import capture
+        if args.in_channel < 1:
+            raise SystemExit("--in-channel is 1-based")
+        capture.IN_CHANNEL = args.in_channel - 1
     if args.cmd == "devices":
         return devices_report()
     if args.cmd == "level":

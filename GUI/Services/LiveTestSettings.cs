@@ -18,6 +18,8 @@ public sealed class LiveTestSettings
     public string EqApoConfigDir { get; set; } = "";
     public string OutputDevice { get; set; } = "";
     public string InputDevice { get; set; } = "";
+    /// <summary>The input the microphone is on, 1-based.</summary>
+    public int InChannel { get; set; } = 1;
     public string LoopbackDevice { get; set; } = "";
     public string MicCalPath { get; set; } = "";
     public string TargetCurvePath { get; set; } = "";

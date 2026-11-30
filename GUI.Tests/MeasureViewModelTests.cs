@@ -95,7 +95,7 @@ public class MeasureViewModelTests : IDisposable
         var vm = Vm();
         new EqApoSession(_apo).Begin();
         vm.EqApoConfigDir = _apo; // re-read the live_test.txt label
-        vm.ChannelIndex = 4; // L then R
+        vm.ChannelIndex = 2; // L then R (a stereo device)
         int asked = 0;
         _dialogs.Answer = true;
         _runner.Behaviour = r =>
@@ -116,13 +116,31 @@ public class MeasureViewModelTests : IDisposable
         var vm = Vm();
         new EqApoSession(_apo).Begin();
         vm.EqApoConfigDir = _apo;
+        vm.SelectedOutput = new AudioDevice("Spk", "output", 4, 48000, 4);
         vm.ChannelIndex = 5; // L, R, RL, RR
+        vm.InChannelIndex = 2;
         _dialogs.Answer = true;
         _runner.Behaviour = r =>
             FakeRunner.WriteReport(r, "pass", files: new() { ["take1"] = FakeRunner.Arg(r, "--prefix") + "_take1.wav" });
         await vm.MeasureAsync("before");
         Assert.Equal(new[] { "L", "R", "RL", "RR" }, _runner.Calls.Select(c => FakeRunner.Arg(c, "--channel")));
         Assert.Equal(new[] { "L", "R", "RL", "RR" }, vm.BeforeIrs.Keys.OrderBy(k => k.Length).ThenBy(k => k));
+        Assert.All(_runner.Calls, c => Assert.Equal("3", FakeRunner.Arg(c, "--in-channel")));
+    }
+
+    [Fact]
+    public void ChannelMenu_FollowsWhatTheOutputOpensWith()
+    {
+        var vm = Vm();
+        Assert.DoesNotContain(vm.ChannelOptions, o => o.StartsWith("RL"));
+        vm.SelectedOutput = new AudioDevice("Quad", "output", 4, 48000, 4);
+        Assert.Contains(vm.ChannelOptions, o => o.StartsWith("RL"));
+        vm.ChannelIndex = 1;                                   // R
+        // Reports 4, but Windows has it as stereo: only what opens is offered,
+        // and the chosen position is kept.
+        vm.SelectedOutput = new AudioDevice("Quad", "output", 4, 48000, 2);
+        Assert.DoesNotContain(vm.ChannelOptions, o => o.StartsWith("RL"));
+        Assert.Equal(new[] { "R" }, vm.SelectedChannels);
     }
 
     [Fact]

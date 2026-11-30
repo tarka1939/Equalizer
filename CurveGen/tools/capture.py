@@ -65,11 +65,38 @@ def measurement_sweep(sr, dur=DUR):
 # are reassigned whenever any endpoint appears or disappears, and a stale one
 # silently measures a different speaker (LIVE_TEST_PLAN.md F1).
 OUT_DEV, IN_DEV = "DC04U", "Zestaw mikrofonów"
-# Output channels to open. None = the device's own count (its shared-mode mix
-# format, which is what PortAudio reports as max_output_channels for WASAPI).
-# The output stream is opened without auto_convert, so a stream with any other
-# count is refused: a fixed 2 made every 4-channel interface fail.
+# Output channels to open. None = whichever count the device actually opens
+# with (see open_devices): its reported count first, then stereo. The output
+# is opened without auto_convert, so only the endpoint's own format works,
+# and neither max_output_channels nor check_output_settings says which that
+# is: on a MAYA44 USB a fixed 2 failed the check, then (after a change in
+# Windows' speaker setup) 4 passed the check and failed to open.
 OUT_CHANNELS = None
+
+# out_dev -> the output channel count open_devices found it opens with, and
+# in_dev -> the input channel count. An interface's input can refuse a mono
+# stream as well: the MAYA44 USB's Line input opens a duplex stream only with
+# all 4 of its channels, whatever the output has.
+_OPENED = {}
+_IN_OPENED = {}
+
+# 0-based input channel the microphone is on (livetest --in-channel). The
+# others are recorded, because the device may insist, and dropped.
+IN_CHANNEL = 0
+
+
+def input_channels(in_dev):
+    """The input channel count open_devices found `in_dev` opens with (1 if
+    it was not probed)."""
+    return _IN_OPENED.get(in_dev, 1)
+
+
+def mic(rec):
+    """The microphone's column of a playrec recording."""
+    if IN_CHANNEL >= rec.shape[1]:
+        raise SystemExit(f"input channel {IN_CHANNEL + 1} is not there: the input opened with "
+                         f"{rec.shape[1]} channel(s)")
+    return rec[:, IN_CHANNEL]
 
 
 def resolve_channel(name, out_channels=2):
@@ -96,11 +123,42 @@ def resolve_channel(name, out_channels=2):
 
 
 def output_channels(out_dev, out_channels=OUT_CHANNELS):
-    """The channel count to open `out_dev` with: `out_channels`, or the
-    device's own count when that is None."""
+    """The channel count to open `out_dev` with: `out_channels`, else the
+    count open_devices found it opens with, else its reported count."""
     if out_channels:
         return int(out_channels)
+    if out_dev in _OPENED:
+        return _OPENED[out_dev]
     return int(sd.query_devices(out_dev)["max_output_channels"])
+
+
+def playable_channels(out_dev):
+    """How many output channels `out_dev` opens with on its own (its
+    reported count, else 2), or 0 if neither: what the GUI offers positions
+    for. Opened and closed, never started; nothing plays."""
+    sr = int(sd.query_devices(out_dev)["default_samplerate"])
+    reported = int(sd.query_devices(out_dev)["max_output_channels"])
+    for n in dict.fromkeys([reported, 2]):
+        try:
+            s = sd.OutputStream(samplerate=sr, device=out_dev, channels=n, dtype="float32",
+                                extra_settings=sd.WasapiSettings())
+        except Exception:  # noqa: BLE001 -- PortAudioError, or a refused format
+            continue
+        s.close()
+        return n
+    return 0
+
+
+def _opens(in_dev, out_dev, sr, n, extra, n_in=1):
+    """True if a duplex stream (`n_in` in, `n` out) on these devices opens.
+    It is opened and closed, never started: nothing plays."""
+    try:
+        s = sd.Stream(samplerate=sr, device=(in_dev, out_dev), channels=(n_in, n),
+                      dtype="float32", extra_settings=extra)
+    except Exception:  # noqa: BLE001 -- PortAudioError, or a refused format
+        return False
+    s.close()
+    return True
 
 
 def find_device(substr, kind):
@@ -130,10 +188,24 @@ def open_devices(out_name=OUT_DEV, in_name=IN_DEV, out_channels=OUT_CHANNELS):
     extra = (sd.WasapiSettings(auto_convert=True), sd.WasapiSettings())
     sd.check_input_settings(device=in_dev, channels=1, dtype="float32",
                             extra_settings=extra[0], samplerate=sr)
-    sd.check_output_settings(device=out_dev, channels=output_channels(out_dev, out_channels),
-                             dtype="float32",
-                             extra_settings=extra[1], samplerate=sr)
-    return out_dev, in_dev, sr, extra
+    reported = int(sd.query_devices(out_dev)["max_output_channels"])
+    tries = [int(out_channels)] if out_channels else list(dict.fromkeys([reported, 2]))
+    in_reported = int(sd.query_devices(in_dev)["max_input_channels"])
+    in_tries = list(dict.fromkeys([1, in_reported, 2]))
+    for n in tries:
+        for n_in in in_tries:
+            if _opens(in_dev, out_dev, sr, n, extra, n_in):
+                _OPENED[out_dev], _IN_OPENED[in_dev] = n, n_in
+                if IN_CHANNEL >= n_in:
+                    raise SystemExit(f"input channel {IN_CHANNEL + 1} is not there: "
+                                     f"{sd.query_devices(in_dev)['name']!r} opens with {n_in}")
+                return out_dev, in_dev, sr, extra
+    name = sd.query_devices(out_dev)["name"]
+    raise SystemExit(
+        f"{name!r} with {sd.query_devices(in_dev)['name']!r} would not open with "
+        f"{' or '.join(map(str, tries))} output channels at {sr} Hz. Check both formats in "
+        f"Windows (Sound settings > the device > Properties > Advanced, and Configure "
+        f"speakers), close any program using them exclusively, or pass --out-channels.")
 
 
 METHODS = ("sweep", "mls", "noise")
@@ -210,9 +282,10 @@ def measure_take(out_wav, amp=0.10, pre=0.5, post=1.0, channel=None, out_channel
     else:
         play[:, idx] = sig
 
-    rec = sd.playrec(play, samplerate=sr, channels=1, device=(in_dev, out_dev),
-                     dtype='float32', extra_settings=extra, blocking=True)
-    r = rec[:, 0].astype(np.float64)
+    rec = sd.playrec(play, samplerate=sr, channels=input_channels(in_dev),
+                     device=(in_dev, out_dev), dtype='float32', extra_settings=extra,
+                     blocking=True)
+    r = mic(rec).astype(np.float64)
 
     peak = float(np.max(np.abs(r)))
     noise = float(np.sqrt(np.mean(r[:int(pre * sr * 0.8)] ** 2))) + 1e-12
@@ -259,7 +332,8 @@ def main(argv=None):
     p.add_argument("--prefix", default=None,
                    help="Filename prefix for --channels; writes <prefix>_<CH>.wav")
     p.add_argument("--out-channels", type=int, default=OUT_CHANNELS,
-                   help="Output channels to open (default: the device's own count)")
+                   help="Output channels to open (default: the device's own count "
+                        "if it opens with it, else 2)")
     p.add_argument("--out-dev", default=OUT_DEV,
                    help=f"Playback device, WASAPI name substring (default {OUT_DEV!r})")
     p.add_argument("--in-dev", default=IN_DEV,

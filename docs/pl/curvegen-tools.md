@@ -70,14 +70,29 @@ eq-curvegen eqapo --channel-input L=room_L.wav --channel-input R=room_R.wav --ir
 ```
 
 `--channel` przyjmuje `L`, `R`, `C`, `LFE`, `RL`, `RR`, `SL`, `SR`, numer
-liczony od 1 albo `all`. Wyjście otwierane jest z liczbą kanałów samego
-urządzenia (jego formatem miksu w Windows: 4 w 4-kanałowym interfejsie), bo
-strumień w trybie współdzielonym z inną liczbą kanałów jest odrzucany;
-`--out-channels` to nadpisuje. Pozycja jest umieszczana według układu
-Equalizer APO dla tej liczby kanałów, więc w urządzeniu 4-kanałowym `RL` i `RR`
-to wyjścia 3 i 4 (w 7.1 to 5 i 6), a pozycja, której urządzenie nie ma, jest
-odrzucana, zanim cokolwiek zagra. Zakładka Measure & Test w GUI oferuje dla
-takiego urządzenia `RL`, `RR` oraz *L, R, RL, RR*.
+liczony od 1 albo `all`. Liczby kanałów są wykrywane (plug and play):
+strumienie otwierane są bez konwersji formatu, więc działają tylko własne
+formaty urządzeń, a ani zgłaszana liczba kanałów, ani sprawdzenie ustawień w
+PortAudio nie mówi, jakie to są. Zanim cokolwiek zagra, narzędzia otwierają (i
+zamykają, bez uruchamiania) strumień odtwarzania z nagrywaniem z liczbą kanałów
+wyjścia zgłaszaną przez urządzenie, potem 2, a wejście z 1, jego zgłaszaną
+liczbą, potem 2, i używają pierwszej pary, która się otworzy; `--out-channels`
+wymusza liczbę kanałów wyjścia. MAYA44 USB otwiera się tylko ze wszystkimi 4
+wejściami Line. Mikrofon to wejście 1 albo `--in-channel N`; sprawdzenie
+poziomu podaje szczyt każdego wejścia i mówi, jeśli mikrofon wydaje się być na
+innym. Pozycja jest umieszczana według układu Equalizer APO dla liczby kanałów
+wyjścia, więc przy 4 kanałach `RL` i `RR` to wyjścia 3 i 4 (w 7.1 to 5 i 6), a
+pozycja, z którą urządzenie się nie otwiera, jest odrzucana, zanim cokolwiek
+zagra. `livetest.py devices` podaje, z iloma kanałami otwiera się każde wyjście
+(`playable_channels`); zakładka Measure & Test w GUI oferuje `RL`, `RR` i
+*L, R, RL, RR* tylko dla wyjścia, które otwiera się z 4, oraz wybór *Microphone
+is on*.
+
+Sweep biegnie od 20 Hz do 0,95 x Nyquista (22,8 kHz przy 48 kHz), a jego
+wyciszenie obejmuje tylko ostatnie 2% częstotliwości. Wcześniej kończył się
+dokładnie na 20 kHz z wyciszeniem 50 ms, które dekonwolucja podnosi do
+kwadratu: płaski układ dawał -59 dB przy 20 kHz, a auto-EQ brał to za
+głośnik.
 
 O kanałach wie tylko routing odtwarzania — generowanie i dekonwolucja w
 `sweep.py` są nietknięte, więc opisana niżej walidacja nadal obejmuje to, co
