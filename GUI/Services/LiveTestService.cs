@@ -247,14 +247,18 @@ public sealed class LiveTestService
     /// folder gets the combined config, the report and a copy of the project
     /// as it was fitted.
     /// </summary>
-    /// <param name="firMode">--mode fir: the filters stay wide (Q 0.4-1.4) and the
-    /// precise rest becomes curve points the engine runs as its FIR (Equalizer
-    /// APO: a second GraphicEQ line).</param>
-    /// <param name="firMaxHz">With firMode, the highest frequency the precise part
+    /// <param name="mode">--mode: "parametric"; "fir" (the filters stay wide,
+    /// Q 0.4-1.4, and the precise rest becomes curve points the engine runs as
+    /// its FIR, Equalizer APO a second GraphicEQ line); or "inverse" (no
+    /// filters, the whole correction as those points).</param>
+    /// <param name="firMaxHz">In the FIR modes, the highest frequency the FIR
     /// corrects (--fir-max-hz); null or &lt;= 0 = the whole fit range.</param>
+    /// <param name="fitSmoothing">--fit-smoothing (N for 1/N octave, or "var");
+    /// null = the mode's default.</param>
     public async Task<RunEntry> AutoEqAsync(string ir, string project, int bands, int filters, double maxGainDb,
                                             bool harman, string? micCal, Action<string>? onLine, CancellationToken ct,
-                                            string? target = null, bool firMode = false, double? firMaxHz = null)
+                                            string? target = null, string mode = "parametric", double? firMaxHz = null,
+                                            string? fitSmoothing = null)
     {
         var p = _paths();
         var dir = Store.CreateRunDir("autoeq");
@@ -265,9 +269,10 @@ public sealed class LiveTestService
             "--bands", bands.ToString(CultureInfo.InvariantCulture),
             "--filters", filters.ToString(CultureInfo.InvariantCulture),
             "--max-gain", F(maxGainDb), "--eqapo", config,
-            "--mode", firMode ? "fir" : "parametric",
+            "--mode", mode,
         };
-        if (firMode && firMaxHz is > 0) args.AddRange(new[] { "--fir-max-hz", F(firMaxHz.Value) });
+        if (mode != "parametric" && firMaxHz is > 0) args.AddRange(new[] { "--fir-max-hz", F(firMaxHz.Value) });
+        if (!string.IsNullOrWhiteSpace(fitSmoothing)) args.AddRange(new[] { "--fit-smoothing", fitSmoothing });
         args.AddRange(TargetArgs(target, harman));
         if (!string.IsNullOrWhiteSpace(micCal)) args.AddRange(new[] { "--mic-cal", micCal });
         var run = await RunInDirAsync(dir, "autoeq", "Auto-EQ", p.Python, args, p.CurveGenDir, onLine, ct);

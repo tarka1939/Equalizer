@@ -104,8 +104,18 @@ ISO_BANDS: Dict[int, List[float]] = {
 }
 _BANDWIDTH_OCT = {10: 1.0, 15: 2.0 / 3.0, 31: 1.0 / 3.0}
 
-#: How the auto layer is realised: all biquads, or wide biquads + an FIR.
-AUTO_MODES = ("parametric", "fir")
+#: How the auto layer is realised: all biquads, wide biquads + an FIR, or
+#: the whole correction as an FIR ("inverse": the measured response flipped
+#: around the target, within the speaker's range and the gain limits).
+AUTO_MODES = ("parametric", "fir", "inverse")
+#: The smoothing each mode fits to by default (measurement.parse_smoothing).
+#: "inverse" fits at 1/24: on the 2026-11-30 anechoic runs it came within
+#: 0.10 dB RMS of flat at 1/24 octave, where "var" (1/3 octave by 10 kHz)
+#: left the treble ripple and 0.95 dB.
+MODE_SMOOTHING = {"parametric": "3", "fir": "12", "inverse": "24"}
+#: "inverse" mode cuts peaks down to this (boosts stay within max_gain): a
+#: peak can be cut in full without costing headroom.
+INVERSE_MAX_CUT_DB = 24.0
 #: "fir" mode's IIR part: a few wide bells. Q 1.4 is about an octave wide.
 FIR_MODE_FILTERS = 4
 FIR_MODE_Q_RANGE = (0.4, 1.4)
@@ -442,6 +452,8 @@ def fit_auto(project: Dict, freqs: np.ndarray, magnitude_db: np.ndarray, **setti
     mode = settings.pop("mode", None) or "parametric"
     if mode not in AUTO_MODES:
         raise ValueError(f"mode must be one of {AUTO_MODES}, got {mode!r}")
+    if mode == "inverse":
+        return _fit_inverse(project, freqs, magnitude_db, target, settings)
     fir_mode = mode == "fir"
     s = {"mode": mode,
          "filters": FIR_MODE_FILTERS if fir_mode else parametric.DEFAULT_FILTERS,
@@ -449,7 +461,8 @@ def fit_auto(project: Dict, freqs: np.ndarray, magnitude_db: np.ndarray, **setti
          "harman": False, "harman_blend": 0.5,
          "q_range": list(FIR_MODE_Q_RANGE if fir_mode else parametric.DEFAULT_Q_RANGE),
          "freq_range": list(parametric.DEFAULT_FREQ_RANGE),
-         "fir_max_hz": None}
+         "fir_max_hz": None, "smoothing": MODE_SMOOTHING[mode],
+         "min_dip": parametric.MIN_DIP_DB}
     s.update({k: v for k, v in settings.items() if v is not None})
     s["target"] = target.to_dict() if target is not None else None
     broad_db = magnitude_db
@@ -462,7 +475,8 @@ def fit_auto(project: Dict, freqs: np.ndarray, magnitude_db: np.ndarray, **setti
         q_range=tuple(s["q_range"]), freq_range=tuple(s["freq_range"]),
         max_gain_db=float(s["max_gain"]), use_harman_target=bool(s["harman"]),
         harman_blend=float(s["harman_blend"]), auto_preamp=False,
-        sample_rate=float(project["sample_rate"]), target=target)
+        sample_rate=float(project["sample_rate"]), target=target,
+        min_dip_db=None if s["min_dip"] in (None, 0) else float(s["min_dip"]))
     project["auto"]["settings"] = s
     project["auto"]["filters"] = [
         make_filter(t, fc, q, g)
@@ -476,8 +490,36 @@ def fit_auto(project: Dict, freqs: np.ndarray, magnitude_db: np.ndarray, **setti
     return project
 
 
+def _fit_inverse(project: Dict, freqs: np.ndarray, magnitude_db: np.ndarray,
+                 target: Optional[TargetCurve], settings: Dict) -> Dict:
+    """The "inverse" auto layer: no filters, the whole correction as the
+    residual (an FIR in the engine, a GraphicEQ line in Equalizer APO).
+
+    It is the measured response (smoothed as `smoothing` says, 1/24 octave
+    by default) flipped around the target: what `_target_curve` wants, which is
+    already faded to 0 outside the speaker's range (flatten.passband) so a
+    roll-off or a dead zone is never boosted, with boosts limited to
+    `max_gain` and cuts to INVERSE_MAX_CUT_DB. The preamp (layers.preamp_db)
+    then takes the largest boost, so nothing clips.
+    """
+    s = {"mode": "inverse", "filters": 0, "max_gain": parametric.MAX_GAIN_DB,
+         "max_cut": INVERSE_MAX_CUT_DB, "harman": False, "harman_blend": 0.5,
+         "q_range": list(parametric.DEFAULT_Q_RANGE),
+         "freq_range": list(parametric.DEFAULT_FREQ_RANGE), "fir_max_hz": None,
+         "smoothing": MODE_SMOOTHING["inverse"]}
+    s.update({k: v for k, v in settings.items() if v is not None and k in s})
+    s["target"] = target.to_dict() if target is not None else None
+    project["auto"]["settings"] = s
+    project["auto"]["filters"] = []
+    project["auto"]["residual"] = {"points": _residual_points(
+        [], freqs, magnitude_db, s, target, float(project["sample_rate"]),
+        max_cut=float(s["max_cut"]))}
+    return project
+
+
 def _residual_points(broad: List[Dict], freqs: np.ndarray, magnitude_db: np.ndarray,
-                     s: Dict, target: Optional[TargetCurve], sr: float) -> List[List[float]]:
+                     s: Dict, target: Optional[TargetCurve], sr: float,
+                     max_cut: Optional[float] = None) -> List[List[float]]:
     """What the broad filters leave of the wanted correction, as curve points."""
     lo, hi = (float(x) for x in s["freq_range"])
     hi = min(hi, float(s["fir_max_hz"] or hi), 0.45 * sr)
@@ -492,9 +534,19 @@ def _residual_points(broad: List[Dict], freqs: np.ndarray, magnitude_db: np.ndar
     for f in broad:
         have += filter_response_db(grid, f, sr)
     r = want - have
-    r -= np.mean(r)                     # level is not shape; the preamp takes it
+    # Level is not shape; the preamp takes it. Centred over the speaker's own
+    # range only: centring over the dead zones too moved them by the mean
+    # (-1.8 dB below 46 Hz on a 2026-11-30 inverse fit).
+    from .flatten import passband
+    p_lo, p_hi = passband(np.asarray(freqs, dtype=float), np.asarray(magnitude_db, dtype=float))
+    inside = (grid >= p_lo) & (grid <= p_hi)
+    mean = np.mean(r[inside]) if np.any(inside) else np.mean(r)
+    # ... and blended out over RESIDUAL_TAPER_OCT past each edge, so a dead
+    # zone keeps the 0 dB its target has instead of a step of -mean.
+    past = np.maximum(np.log2(p_lo / grid), np.log2(grid / p_hi))
+    r -= mean * np.clip(1.0 - np.maximum(past, 0.0) / RESIDUAL_TAPER_OCT, 0.0, 1.0)
     m = float(s["max_gain"])
-    r = np.clip(r, -m, m)
+    r = np.clip(r, -(m if max_cut is None else float(max_cut)), m)
     # Raised-cosine taper in log-f over RESIDUAL_TAPER_OCT at each end, so the
     # curve is 0 dB at lo and hi and stays 0 past them (curves hold their ends).
     octs = np.log2(grid / lo)
@@ -519,7 +571,8 @@ def project_target(project: Dict) -> Optional[TargetCurve]:
 
 
 def attach_measurement(project: Dict, ir_path: str, channel: int = 0,
-                       mic_cal: Optional[str] = None, fraction: float = 1 / 3):
+                       mic_cal: Optional[str] = None, fraction: float = 1 / 3,
+                       smoothing=None):
     """Load an IR (with optional mic calibration), store its view in the project.
 
     Returns (freqs, smoothed_db) at full resolution, for fit_auto. What is
@@ -529,7 +582,10 @@ def attach_measurement(project: Dict, ir_path: str, channel: int = 0,
     freqs, mag, sr = measurement.load_impulse_response(ir_path, channel)
     if mic_cal:
         mag = measurement.apply_calibration(freqs, mag, measurement.load_calibration(mic_cal))
-    freqs, sm = measurement.smooth_octave(freqs, mag, fraction=fraction)
+    if smoothing is not None:
+        freqs, sm = measurement.smooth(freqs, mag, smoothing)
+    else:
+        freqs, sm = measurement.smooth_octave(freqs, mag, fraction=fraction)
     grid = display_grid(sr)
     ref = float(np.interp(1000.0, freqs, sm))
     project["measurement"] = {

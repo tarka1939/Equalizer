@@ -111,6 +111,21 @@ GRID_POINTS: int = 256
 # on any of them, and it keeps the solve under ~2.5 s in the worst case.
 MIN_IMPROVEMENT_DB: float = 0.02
 
+# A filter tried at the worst point that does not buy MIN_IMPROVEMENT_DB
+# because it hit max_gain_db or the top of q_range (a dip the bounds cannot
+# fill) does not end the search: that point and SKIP_OCT around it are set
+# aside and the next worst point is tried, up to MAX_MISSES in a row.
+# A filter that fills a dip (or flattens a peak) of at least MIN_DIP_DB is
+# kept even below MIN_IMPROVEMENT_DB: within DIP_WINDOW_OCT of the point its
+# worst error must drop to DIP_FILL_RATIO of what it was. None turns it off.
+MIN_DIP_DB: float = 1.0
+DIP_WINDOW_OCT: float = 1 / 6
+DIP_FILL_RATIO: float = 0.6
+
+SKIP_OCT: float = 1 / 6
+SKIP_MIN_DB: float = 1.0      # ... and only where at least this much is left
+MAX_MISSES: int = 4
+
 # Filters weaker than this are dropped from the result rather than emitted as
 # near-inaudible clutter in the config file.
 PRUNE_BELOW_DB: float = 0.1
@@ -333,6 +348,7 @@ def solve_parametric_filters(
     min_improvement_db: float = MIN_IMPROVEMENT_DB,
     prune_below_db: float = PRUNE_BELOW_DB,
     weight: Optional[np.ndarray] = None,
+    min_dip_db: Optional[float] = MIN_DIP_DB,
 ) -> Tuple[np.ndarray, np.ndarray, np.ndarray, float]:
     """
     Fit up to `n_filters` peaking filters to `target_db`, choosing each
@@ -391,10 +407,18 @@ def solve_parametric_filters(
     found: list[np.ndarray] = []
     resid = _centred(target)
     prev_rms = _rms(resid)
+    # Where a filter was tried and did not pay. The seeding always starts at
+    # the worst point left, so without this one dip the bounds cannot fill (a
+    # notch deeper than max_gain_db, narrower than q_hi) ends the whole search
+    # and every other dip goes uncorrected: a live run (2026-11-30, 1/24 oct)
+    # stopped at 3 of 50 filters on the side of a -13.7 dB notch at 2.8 kHz.
+    skip = np.zeros(grid.size, dtype=bool)
+    misses = 0
 
-    for _ in range(n_filters):
-        i = int(np.argmax(np.abs(resid)))
-        if abs(resid[i]) < 1e-3:
+    while len(found) < n_filters:
+        cand = np.where(skip, 0.0, np.abs(resid))
+        i = int(np.argmax(cand))
+        if cand[i] < 1e-3:
             break
         seed = [
             float(np.clip(np.log10(grid[i]), log_lo, log_hi)),
@@ -407,8 +431,26 @@ def solve_parametric_filters(
             max_nfev=_nfev_cap(3),
         )
         stepped = _centred(resid - _one(grid, 10.0 ** sol.x[0], sol.x[1], sol.x[2], sr))
-        if found and (prev_rms - _rms(stepped)) < min_improvement_db:
-            break
+        gain = prev_rms - _rms(stepped)
+        # A narrow dip barely moves the RMS over ten octaves, so a filter is
+        # also kept when it fills one: at least `min_dip_db` deep, its worst
+        # error within DIP_WINDOW_OCT cut to DIP_FILL_RATIO or less, and the
+        # RMS no worse (live runs, 2026-11-30: -3 dB at 900 Hz left alone).
+        win = np.abs(np.log2(grid / grid[i])) <= DIP_WINDOW_OCT
+        fills = (min_dip_db is not None and abs(resid[i]) >= min_dip_db and gain > 0
+                 and np.max(np.abs(stepped[win])) <= DIP_FILL_RATIO * np.max(np.abs(resid[win])))
+        if found and gain < min_improvement_db and not fills:
+            # Only a point the bounds keep from being fixed is set aside;
+            # anything else is the ordinary end of the search.
+            pinned = sol.x[1] >= q_hi * 0.999 or abs(sol.x[2]) >= max_gain_db * 0.999
+            if not pinned or abs(resid[i]) < SKIP_MIN_DB:
+                break
+            skip |= np.abs(np.log2(grid / grid[i])) <= SKIP_OCT
+            misses += 1
+            if misses >= MAX_MISSES:
+                break
+            continue
+        misses = 0
         found.append(sol.x)
         resid = stepped
         prev_rms = _rms(resid)
@@ -503,6 +545,7 @@ def compute_parametric_correction(
     target=None,
     rolloff_db: Optional[float] = ROLLOFF_DB,
     shelves: bool = True,
+    min_dip_db: Optional[float] = MIN_DIP_DB,
 ) -> ParametricCurve:
     """
     Parametric counterpart to `flatten.compute_correction`.
@@ -537,7 +580,7 @@ def compute_parametric_correction(
     fc, q, gains, offset = solve_parametric_filters(
         target_hz, target_db,
         n_filters=n_filters, q_range=q_range, freq_range=freq_range,
-        max_gain_db=max_gain_db, sample_rate=sr, weight=weight,
+        max_gain_db=max_gain_db, sample_rate=sr, weight=weight, min_dip_db=min_dip_db,
     )
     types = ["PK"] * len(fc)
 
@@ -566,6 +609,7 @@ def compute_parametric_correction(
                     target_hz, rest_db,
                     n_filters=n_filters - len(sh), q_range=q_range, freq_range=freq_range,
                     max_gain_db=max_gain_db, sample_rate=sr, weight=weight,
+                    min_dip_db=min_dip_db,
                 )
                 n_fc = np.concatenate([s_fc, p_fc])
                 n_q = np.concatenate([s_q, p_q])

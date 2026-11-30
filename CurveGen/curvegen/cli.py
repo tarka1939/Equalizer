@@ -69,7 +69,8 @@ def _load(args: argparse.Namespace, path: str, channel: int):
         mag_db = measurement.apply_calibration(
             freqs, mag_db, measurement.load_calibration(cal_path))
         print(f"[curvegen] Microphone calibration applied: {cal_path}")
-    freqs, mag_db = measurement.smooth_octave(freqs, mag_db, fraction=1 / 3)
+    freqs, mag_db = measurement.smooth(
+        freqs, mag_db, getattr(args, "fit_smoothing", None) or measurement.DEFAULT_FIT_SMOOTHING)
     return freqs, mag_db, sr
 
 
@@ -126,7 +127,29 @@ def _solve_parametric(args: argparse.Namespace, freqs, mag_db, sr):
         target=_target(args),
         rolloff_db=_rolloff(args),
         shelves=not getattr(args, "no_shelves", False),
+        min_dip_db=_min_dip(args),
     )
+
+
+def _min_dip(args: argparse.Namespace):
+    """--min-dip: keep a filter that fills a dip this deep; 0 = off."""
+    v = getattr(args, "min_dip", parametric.MIN_DIP_DB)
+    return None if not v else float(v)
+
+
+def _smoothing_arg(v: str) -> str:
+    try:
+        return measurement.parse_smoothing(v)
+    except ValueError as e:
+        raise argparse.ArgumentTypeError(str(e)) from None
+
+
+SMOOTHING_HELP = ("Smoothing the measurement is fitted to: N for 1/N octave (3, 6, 12, 24, 48) "
+                  "or var (1/48 octave below 100 Hz to 1/3 above 10 kHz). Finer follows "
+                  "narrower dips and peaks; ")
+MIN_DIP_HELP = ("Keep adding filters while each fills a dip (or flattens a peak) at least this "
+                "deep, even when it barely moves the RMS over the whole range "
+                f"(default {parametric.MIN_DIP_DB:g} dB; 0 = off)")
 
 
 def _rolloff(args: argparse.Namespace):
@@ -585,12 +608,13 @@ def cmd_autoeq(args: argparse.Namespace) -> int:
         project["sample_rate"] = int(sr)
     else:
         project = layers.new_project(sr, args.bands or layers.DEFAULT_ISO_BANDS)
-    fir_mode = args.mode == "fir"
-    freqs, sm = layers.attach_measurement(
-        project, args.ir, args.channel, args.mic_cal,
-        fraction=layers.FIR_MODE_SMOOTHING if fir_mode else 1 / 3)
+    fir_mode = args.mode in ("fir", "inverse")
+    smoothing = args.fit_smoothing or layers.MODE_SMOOTHING[args.mode]
+    freqs, sm = layers.attach_measurement(project, args.ir, args.channel, args.mic_cal,
+                                          smoothing=smoothing)
     layers.fit_auto(project, freqs, sm, mode=args.mode, filters=args.filters,
-                    max_gain=args.max_gain,
+                    max_gain=args.max_gain, smoothing=smoothing,
+                    min_dip=args.min_dip, max_cut=args.max_cut,
                     harman=args.harman, harman_blend=args.harman_blend,
                     target=_target(args),
                     q_range=list(args.q_range) if args.q_range else None,
@@ -765,6 +789,10 @@ def main(argv: "list[str] | None" = None) -> None:
                           help="Leave the speaker's own roll-off alone: correct only between the "
                                "lowest and highest frequency within DB of the mid band (default "
                                f"{flatten.ROLLOFF_DB:g}; 0 = the whole range)")
+    p_eqapo.add_argument("--fit-smoothing", type=_smoothing_arg, default=None, metavar="N|var",
+                         help=SMOOTHING_HELP + f"default {measurement.DEFAULT_FIT_SMOOTHING}")
+    p_eqapo.add_argument("--min-dip", type=float, default=parametric.MIN_DIP_DB, metavar="DB",
+                         help=MIN_DIP_HELP)
     p_eqapo.add_argument("--no-preamp", action="store_true", help="Disable auto preamp headroom")
     p_eqapo.add_argument("--q",        type=float, default=eqapo_export.DEFAULT_Q,
                           help=f"Shared Q for every band in graphic mode (default: "
@@ -873,11 +901,22 @@ def main(argv: "list[str] | None" = None) -> None:
                         help="parametric (default): every correction a biquad. fir: a few "
                              "wide bells (Q <= 1.4) for the broad shape and the precise rest "
                              "as an FIR (this engine) / a GraphicEQ line (Equalizer APO), "
-                             "fitted to a 1/12-octave smoothed measurement")
+                             "fitted to a 1/12-octave smoothed measurement. inverse: no "
+                             "filters; the measured response flipped around the target as one "
+                             "FIR / GraphicEQ line (variable smoothing, the speaker's dead zones "
+                             "left alone, boosts within --max-gain, the preamp takes the largest)")
     p_auto.add_argument("--filters", type=int, default=None,
                         help=f"Most filters (default: {parametric.DEFAULT_FILTERS}; "
                              f"{layers.FIR_MODE_FILTERS} with --mode fir)")
     p_auto.add_argument("--max-gain", type=float, default=parametric.MAX_GAIN_DB)
+    p_auto.add_argument("--max-cut", type=float, default=None, metavar="DB",
+                        help=f"inverse mode: deepest cut (default {layers.INVERSE_MAX_CUT_DB:g} dB; "
+                             "boosts stay within --max-gain)")
+    p_auto.add_argument("--fit-smoothing", type=_smoothing_arg, default=None, metavar="N|var",
+                        help=SMOOTHING_HELP + "default " + ", ".join(
+                            f"{k} {v}" for k, v in layers.MODE_SMOOTHING.items()))
+    p_auto.add_argument("--min-dip", type=float, default=parametric.MIN_DIP_DB, metavar="DB",
+                        help=MIN_DIP_HELP)
     p_auto.add_argument("--harman", action="store_true")
     p_auto.add_argument("--harman-blend", type=float, default=0.5)
     p_auto.add_argument("--target", default=None, metavar="FILE",

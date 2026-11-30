@@ -778,11 +778,16 @@ smooth_octave               optional Harman)       joint refine of
   **Naturalny spadek charakterystyki głośnika zostaje nietknięty, a żaden
   punkt nie żąda większego podbicia niż `--max-gain`.** `flatten._target_curve`,
   przez który przechodzi każdy solver i reszta FIR, wygasza żądaną korekcję
-  do 0 poza `flatten.passband`: najniższą i najwyższą częstotliwością, której
-  poziom w 1/3 oktawy mieści się w `ROLLOFF_DB` (10 dB) od mediany pasma
-  środkowego (200 Hz - 2 kHz), z wygaszeniem o szerokości 1/3 oktawy
-  *wewnątrz* każdej krawędzi, by nie podbijać też samego zbocza. Dołek między
-  krawędziami, nawet głęboki, nadal jest korygowany. Następnie ogranicza
+  do 0 poza `flatten.passband`: idąc od pasma środkowego (200 Hz - 2 kHz,
+  jego mediana jest odniesieniem) na zewnątrz, pierwszym punktem, w którym
+  poziom w 1/3 oktawy spada o `ROLLOFF_DB` (10 dB) poniżej niej, z
+  wygaszeniem o szerokości 1/3 oktawy *wewnątrz* każdej krawędzi, by nie
+  podbijać też samego zbocza. To, co dalej znów rośnie, nie jest głośnikiem:
+  wcześniej była to najniższa i najwyższa częstotliwość w granicach 10 dB
+  gdziekolwiek, i w pomiarze MLS z 2026-11-30 szum na poziomie -7,5 dB przy
+  25 Hz przesunął krawędź głośnika grającego od 45 Hz do 3 Hz, więc auto-EQ
+  podbijał zbocze o 12 dB. Dołek wewnątrz pasma środkowego nigdy jej nie
+  kończy. Następnie ogranicza
   podbicie celu do `max_gain_db`, bo nakładające się filtry się sumują, a
   preamp płaci za tę sumę. Powód: pierwszy test na żywo z MAYA44 USB
   (2026-11-30). Głośnik zmierzono na -33 dB przy 20 Hz i -60 dB przy 20 kHz,
@@ -861,7 +866,41 @@ smooth_octave               optional Harman)       joint refine of
   pozwolenie solverowi go gonić marnuje filtry; a liczbą filtrów steruje
   **wczesne zatrzymanie**, a nie kara za wzmocnienie — kara L2 nagradza
   dzielenie jednego filtra na kilka, czyli dokładnie tę degenerację, której
-  miała zapobiegać.
+  miała zapobiegać. `--filters` jest więc górną granicą. Jeden wyjątek od
+  zatrzymania: wybór startowy zaczyna zawsze od najgorszego punktu, więc
+  dołek, którego granice nie pozwalają wypełnić (głębszy niż `max_gain_db`,
+  węższy niż górna granica `q_range`), kończył całe szukanie. Przy
+  dopasowaniu w 1/24 oktawy tego samego pomiaru zatrzymało się na 3 z 50
+  filtrów na zboczu notcha -13,7 dB przy 2,8 kHz. Teraz próba chybiona
+  *dlatego, że trafiła w granicę*, gdy zostało co najmniej `SKIP_MIN_DB`
+  (1 dB), odkłada ten punkt i `SKIP_OCT` (1/6 oktawy) wokół niego i próbuje
+  następnego najgorszego, do `MAX_MISSES` (4) razy z rzędu; każde inne
+  chybienie nadal kończy szukanie.
+
+  **Wąskie dołki i to, jak dokładnie dopasowanie widzi pomiar.** Dwie
+  kolejne rzeczy trzymały krzywą po korekcji z dala od celu w bezechowych
+  przebiegach z 2026-11-30 (-3 dB przy 900 Hz, między +2 przy 800 Hz a +1
+  przy 1 kHz, pozostawione bez zmian). *(1)* Dołek szeroki na 1/6 oktawy
+  ledwo rusza RMS na dziesięciu oktawach, więc żaden filtr nigdy nie był wart
+  `MIN_IMPROVEMENT_DB`. Teraz filtr zostaje także wtedy, gdy taki dołek
+  wypełnia (`min_dip_db`, domyślnie `MIN_DIP_DB` = 1 dB): największy błąd w
+  promieniu `DIP_WINDOW_OCT` (1/6 oktawy) od jego punktu spada do
+  `DIP_FILL_RATIO` (0,6) tego, czym był, a RMS się nie pogarsza
+  (`eqapo` / `autoeq --min-dip`, 0 = wyłączone). *(2)* Każde dopasowanie
+  widziało pomiar wygładzony do 1/3 oktawy, co uśrednia taki dołek i szczyt
+  obok niego niemal do zera (+0,1 dB przy 900 Hz). Wygładzanie jest teraz
+  ustawieniem: `eqapo` / `autoeq --fit-smoothing N|var` (`measurement.smooth`,
+  `parse_smoothing`), N dla 1/N oktawy lub `var` (jak w Room EQ Wizard:
+  1/48 oktawy do 100 Hz, 1/3 od 10 kHz, szerokość liniowa w log-f
+  pomiędzy, `measurement.variable_fraction`). Domyślne zależą od trybu
+  (`layers.MODE_SMOOTHING`): parametryczny 1/3 (bez zmian), fir 1/12,
+  inverse 1/24; `eqapo` zostaje przy 1/3. Na pomiarze z 12:45, ocenianym w
+  1/24 oktawy w zakresie 58 Hz-16 kHz, dopasowanie parametryczne przeszło z
+  1,19 dB RMS (1/3, bez reguły dołków) do 1,05 (var + reguła dołków, 13
+  filtrów); `--mode fir` osiągnął 0,46, a `--mode inverse` 0,10
+  (`tests/test_fit_resolution.py`; wykresy w wynikach z 2026-11-30). Ta
+  ostatnia liczba jest oceniana w tej samej rozdzielczości, w jakiej
+  dopasowano, więc to górna granica tego, co pokaże ponowny pomiar.
 
   **Gdzie krzywa parametryczna może trafić.** Do Equalizer APO (`eqapo`,
   `layers --eqapo`), a od poszerzenia silnika także do demona tego projektu:
@@ -1302,6 +1341,28 @@ jeszcze nie domyślny. Kroki w stronę zamierzonego ustawienia, po kolei:
    więc oba hosty uruchamiają minimalnofazowy FIR tej samej krzywej.
    Domyślnie zostaje parametryczny, dopóki L2 (loopback) i L3
    (pomieszczenie) nie zmierzą `--mode fir`.
+   **2b. Odwrotność.** *Zrobione 2026-11-30 w CurveGen i GUI; jeszcze nie
+   zmierzone.* `autoeq --mode inverse` (`layers.fit_auto(mode="inverse")`,
+   w zakładce EQ **Mode: Inverse**) nie używa filtrów: cała korekcja, czyli
+   zmierzona odpowiedź odwrócona względem celu, trafia do
+   `auto.residual.points`, a więc do tego samego FIR / linii `GraphicEQ:` co
+   w kroku 2. To `_target_curve` przy domyślnym wygładzeniu 1/24 oktawy, więc
+   martwe strefy głośnika (`flatten.passband`) dostają 0 dB, nie podbicie.
+   Podbicia są obcinane do `max_gain`, cięcia dopiero do
+   `INVERSE_MAX_CUT_DB` (24 dB), bo cięcie nie kosztuje zapasu, a preamp
+   bierze największe podbicie. Poziom jest centrowany tylko w paśmie i
+   wygaszany za jego krawędziami, więc martwa strefa nie przesuwa się o
+   średnią (przy pierwszym dopasowaniu było to -1,8 dB). Dlaczego zwykła
+   odwrotność to nie koniec: głęboki wąski dołek to zwykle znoszenie się
+   dwóch ścieżek (nakładanie zwrotnicy, odbicie), którego podbicie nie
+   wypełnia, a tylko kosztuje zapas; powyżej kilkuset Hz odpowiedź zmienia
+   się z położeniem mikrofonu, więc dokładna odwrotność w jednym punkcie
+   tworzy obok nowe szczyty; odwrócić bez pre-ringingu da się tylko część
+   minimalnofazową. Domyślne 1/24 oktawy, limit podbicia i martwe strefy to
+   odpowiedź tego trybu na dwa pierwsze w warunkach bezechowych; prawdziwe
+   pomieszczenie wymaga przed nim pomiarów uśrednionych przestrzennie, a
+   notch przy 2,8 kHz z przebiegu 12:45 zabiera całe 12 dB podbicia (preamp
+   -11,9 dB).
 3. **Opcjonalna korekcja fazy.** FIR mieszanofazowy projektowany z
    zmierzonej odpowiedzi impulsowej (faza nadmiarowa odwracana tylko tam,
    gdzie jest wiarygodna, z oknem w czasie), z jawnym budżetem opóźnienia,

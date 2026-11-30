@@ -350,7 +350,14 @@ English paths below; every file has a Polish twin under `docs/pl/`.
   `layers.fir_points` sums with the curve layer into the one engine FIR and
   `render_eqapo` writes as a second `GraphicEQ:` line, not a
   `Convolution:` WAV, so `parse_eqapo` still models the config), but the
-  default stays parametric until L2/L3 measure it. The plan, in order, is in
+  default stays parametric until L2/L3 measure it. `autoeq --mode inverse`
+  is the other end: no filters, the whole correction (the response flipped
+  around the target, 1/24-octave by default, dead zones at 0 dB, boosts
+  within `max_gain`, cuts to 24 dB) as those same residual points. Fit
+  smoothing is a setting (`--fit-smoothing N|var`, defaults per mode in
+  `layers.MODE_SMOOTHING`), and the parametric solver keeps a filter that
+  fills a dip of `MIN_DIP_DB` or more even below `MIN_IMPROVEMENT_DB` — so
+  `--filters` is still a ceiling, not a count. The plan, in order, is in
   `ARCHITECTURE.md` §6.4 — keep it current when any step lands.
 - **`set_bands` and `set_filters` replace each other — last wins.** They are
   two ways of setting the one IIR curve, not two stacked stages;

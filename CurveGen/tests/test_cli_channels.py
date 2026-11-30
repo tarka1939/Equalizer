@@ -25,7 +25,7 @@ N = 16384
 CHANNEL_RE = re.compile(r"^Channel:\s+(.+?)\s*$")
 PREAMP_RE = re.compile(r"^Preamp:\s+(-?[0-9.]+)\s+dB\s*$")
 FILTER_RE = re.compile(
-    r"^Filter\s+\d+:\s+ON\s+PK\s+Fc\s+([0-9.]+)\s+Hz\s+Gain\s+(-?[0-9.]+)\s+dB\s+Q\s+([0-9.]+)\s*$"
+    r"^Filter\s+\d+:\s+ON\s+(?:PK|LSC|HSC)\s+Fc\s+([0-9.]+)\s+Hz\s+Gain\s+(-?[0-9.]+)\s+dB\s+Q\s+([0-9.]+)\s*$"
 )
 
 # Two clearly different rooms, one per speaker: a low boom on the left and a

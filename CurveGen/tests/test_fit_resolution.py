@@ -1,0 +1,235 @@
+"""How closely the auto-EQ follows the measurement (2026-11-30 anechoic runs).
+
+Four things kept the post-EQ curve away from the target there:
+  * the speaker's range came out as 3 Hz - 24 kHz on a 45 Hz speaker, because
+    the noise floor rose again to -7.5 dB at 25 Hz (flatten.passband);
+  * one notch the gain / Q bounds cannot fill ended the whole filter search;
+  * a narrow dip (-3 dB at 900 Hz) barely moves the RMS over ten octaves,
+    so no filter was ever "worth" adding for it (parametric.MIN_DIP_DB);
+  * every fit saw a 1/3-octave smoothed measurement (measurement.smooth).
+And the "inverse" auto mode: the measured response flipped around the target
+as one FIR, with the dead zones left alone.
+"""
+
+import json
+import sys
+from pathlib import Path
+
+import numpy as np
+import pytest
+from scipy.io import wavfile
+from scipy.signal import butter, lfilter, sosfilt
+
+from curvegen import cli, filters, fir, flatten, layers, measurement, parametric
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
+import loopback  # noqa: E402
+
+SR = 48000
+# A speaker's own narrow ripple, like the MAYA44 runs' (800 Hz +2, 900 Hz -3).
+RIPPLE = [("PK", 110, 8, -3), ("PK", 400, 6, 2.5), ("PK", 900, 8, -3.5),
+          ("PK", 2000, 6, 2.5), ("PK", 5000, 5, -3)]
+
+
+def ir(room, n=32768, hp=45.0, lp=19000.0):
+    x = np.zeros(n)
+    x[0] = 1.0
+    if hp:
+        x = sosfilt(butter(8, hp, "highpass", fs=SR, output="sos"), x)
+    if lp:
+        x = sosfilt(butter(12, lp, "lowpass", fs=SR, output="sos"), x)
+    for t, fc, q, g in room:
+        b0, b1, b2, a1, a2 = filters.coeffs(t, fc, q, g, SR)
+        x = lfilter([b0, b1, b2], [1.0, a1, a2], x)
+    return x
+
+
+def write(tmp_path, x, name="m.wav"):
+    p = tmp_path / name
+    wavfile.write(str(p), SR, x.astype(np.float32))
+    return p
+
+
+def raw(path):
+    f, db, _ = measurement.load_impulse_response(str(path), 0)
+    return f, db
+
+
+def flat_err(f, db, eq_db_at, lo=60.0, hi=16000.0, fraction=1 / 24):
+    """RMS and worst deviation from flat after EQ, at `fraction` octave."""
+    fs, ds = measurement.smooth_octave(f, db, fraction=fraction)
+    g = np.geomspace(lo, hi, 1500)
+    after = np.interp(np.log10(g), np.log10(np.maximum(fs, 1e-6)), ds) + eq_db_at(g)
+    r = after - after.mean()
+    return float(np.sqrt(np.mean(r ** 2))), float(np.max(np.abs(r)))
+
+
+def curve_eq(curve):
+    return lambda g: parametric.filters_response_db(g, curve.fc_hz, curve.q, curve.gains_db,
+                                                    curve.type_list(), SR)
+
+
+# ── smoothing as a setting ────────────────────────────────────────────────────
+
+@pytest.mark.parametrize("spec,want", [("3", "3"), ("1/6", "6"), (12, "12"), ("0.25", "4"),
+                                       ("var", "var"), ("Variable", "var")])
+def test_smoothing_settings_parse(spec, want):
+    assert measurement.parse_smoothing(spec) == want
+
+
+@pytest.mark.parametrize("bad", ["0", "200", "fine", "-3"])
+def test_bad_smoothing_settings_are_refused(bad):
+    with pytest.raises(ValueError):
+        measurement.parse_smoothing(bad)
+
+
+def test_variable_smoothing_is_fine_in_the_bass_and_coarse_in_the_treble():
+    w = measurement.variable_fraction(np.array([20.0, 100.0, 1000.0, 10000.0, 20000.0]))
+    assert w[0] == w[1] == pytest.approx(1 / 48)
+    assert w[3] == w[4] == pytest.approx(1 / 3)
+    assert w[1] < w[2] < w[3]
+
+
+def test_finer_fit_smoothing_follows_narrow_ripple(tmp_path):
+    f, db = raw(write(tmp_path, ir(RIPPLE)))
+    errs = {}
+    for sm in ("3", "var", "24"):
+        fs, ds = measurement.smooth(f, db, sm)
+        c = parametric.compute_parametric_correction(fs, ds, sample_rate=SR, n_filters=20)
+        errs[sm] = flat_err(f, db, curve_eq(c))[0]
+    assert errs["24"] < errs["3"] / 2, errs
+
+
+# ── the speaker's range ───────────────────────────────────────────────────────
+
+def noisy_speaker():
+    """A 45 Hz speaker's response (1/48-octave points) whose measurement
+    noise floor comes back up to -8 dB at 25 Hz, as on the 12:45 run."""
+    from scipy.signal import sosfreqz
+    f = np.geomspace(5, 24000, 2000)
+    _, h = sosfreqz(butter(8, 45.0, "highpass", fs=SR, output="sos"), worN=f, fs=SR)
+    db = 20 * np.log10(np.abs(h) + 1e-12)
+    for t, fc, q, g in RIPPLE:
+        db += filters.biquad_response_db(f, t, fc, q, g, SR)
+    bump = -8.0 - 40.0 * np.log2(f / 25.0) ** 2
+    return f, np.maximum(db, bump)
+
+
+def test_a_noise_floor_below_the_roll_off_is_not_the_speaker():
+    f, db = noisy_speaker()
+    fs, ds = measurement.smooth_octave(f, db, fraction=1 / 3)
+    lvl = np.interp([25.0, 35.0], fs, ds)
+    assert lvl[0] > -10 > lvl[1], f"the fixture lost its rebound: {lvl}"
+    lo, _ = flatten.passband(fs, ds)
+    assert 35 < lo < 60, lo
+
+
+def test_the_auto_eq_does_not_boost_below_that_noise_floor():
+    f, db = noisy_speaker()
+    fs, ds = measurement.smooth_octave(f, db, fraction=1 / 3)
+    c = parametric.compute_parametric_correction(fs, ds, sample_rate=SR)
+    assert np.max(curve_eq(c)(np.geomspace(20, 32, 20))) < 3.0
+    assert c.preamp_db > -8.0
+
+
+# ── the filter search ─────────────────────────────────────────────────────────
+
+def test_narrow_dips_get_filters(tmp_path):
+    f, db = raw(write(tmp_path, ir(RIPPLE)))
+    fs, ds = measurement.smooth_octave(f, db, fraction=1 / 24)
+    on = parametric.compute_parametric_correction(fs, ds, sample_rate=SR, n_filters=20)
+    off = parametric.compute_parametric_correction(fs, ds, sample_rate=SR, n_filters=20,
+                                                   min_dip_db=None)
+    g = np.geomspace(800, 1000, 30)
+    base = np.interp(np.log10(g), np.log10(np.maximum(fs, 1e-6)), ds)
+    base -= np.interp(np.log10(1500.0), np.log10(np.maximum(fs, 1e-6)), ds)
+    left_on = np.min(base + curve_eq(on)(g))
+    assert left_on > -1.5, f"the 900 Hz dip is still {left_on:.1f} dB"
+    assert flat_err(f, db, curve_eq(on))[0] <= flat_err(f, db, curve_eq(off))[0] + 0.02
+
+
+def test_an_unfillable_notch_does_not_end_the_search(tmp_path):
+    # A -20 dB, Q 25 notch (deeper than max_gain, narrower than Q 12) and the
+    # ripple elsewhere: the ripple must still be corrected.
+    f, db = raw(write(tmp_path, ir([("PK", 2800, 25, -20)] + RIPPLE)))
+    fs, ds = measurement.smooth_octave(f, db, fraction=1 / 24)
+    c = parametric.compute_parametric_correction(fs, ds, sample_rate=SR, n_filters=20)
+    assert len(c) >= 5, list(np.round(c.fc_hz))
+    near = [fc for fc in c.fc_hz if abs(np.log2(fc / 900)) < 0.2]
+    assert near, f"no filter near the 900 Hz dip: {list(np.round(c.fc_hz))}"
+
+
+# ── the inverse mode ──────────────────────────────────────────────────────────
+
+def run(argv):
+    try:
+        code = cli.main(argv)
+    except SystemExit as e:
+        code = e.code
+    assert code in (0, None), code
+
+
+def inverse_project(path, **kw):
+    p = layers.new_project(SR)
+    fr, sd = layers.attach_measurement(p, str(path), 0, smoothing=kw.get("smoothing", "24"))
+    layers.fit_auto(p, fr, sd, mode="inverse", **kw)
+    return p
+
+
+def fir_eq(project):
+    taps = fir.minimum_phase_fir(layers.fir_points(project), SR)
+    return lambda g: fir.fir_response_db(taps, g, SR)
+
+
+def test_inverse_is_the_response_flipped(tmp_path):
+    path = write(tmp_path, ir(RIPPLE + [("HSC", 6000, 0.7, -4)]))
+    f, db = raw(path)
+    p = inverse_project(path)
+    assert p["auto"]["filters"] == [] and p["auto"]["settings"]["mode"] == "inverse"
+    # Clear of the fades inside the 45 Hz and 19 kHz roll-offs.
+    rms, worst = flat_err(f, db, fir_eq(p), lo=80.0, hi=12000.0)
+    assert rms < 0.25 and worst < 1.2, (rms, worst)
+    fs, ds = measurement.smooth_octave(f, db, fraction=1 / 3)
+    c = parametric.compute_parametric_correction(fs, ds, sample_rate=SR)
+    assert rms < flat_err(f, db, curve_eq(c), lo=80.0, hi=12000.0)[0] / 2
+
+
+def test_inverse_leaves_the_dead_zones_alone(tmp_path):
+    path = write(tmp_path, ir(RIPPLE))
+    p = inverse_project(path)
+    pts = np.array(layers.fir_points(p))
+    below = pts[pts[:, 0] < 30]
+    assert below.size and np.max(np.abs(below[:, 1])) < 0.5, below[:, 1]
+    assert np.max(pts[:, 1]) <= 12.0 + 1e-6
+
+
+def test_inverse_boosts_stay_within_max_gain_and_the_preamp_takes_them(tmp_path):
+    path = write(tmp_path, ir([("PK", 1000, 4, -15), ("PK", 3000, 3, 8)]))
+    p = inverse_project(path, max_gain=6.0)
+    db = np.array(layers.fir_points(p))[:, 1]
+    assert db.max() <= 6.0 + 1e-6
+    assert db.min() < -6.0                      # a peak is cut in full
+    assert layers.preamp_db(p) <= -db.max() + 0.5
+
+
+def test_inverse_reaches_both_engines(tmp_path):
+    path = write(tmp_path, ir(RIPPLE))
+    proj, cfg, preset = tmp_path / "p.json", tmp_path / "c.txt", tmp_path / "c.json"
+    run(["autoeq", "--ir", str(path), "--project", str(proj), "--mode", "inverse",
+         "--eqapo", str(cfg), "--preset", str(preset)])
+    saved = json.loads(proj.read_text())
+    assert saved["auto"]["settings"]["smoothing"] == "24"
+    assert "GraphicEQ:" in cfg.read_text()
+    loopback.parse_eqapo(str(cfg))                       # L2 can model it
+    assert json.loads(preset.read_text())["fir"]["taps"]
+
+
+def test_fit_smoothing_on_the_cli(tmp_path):
+    path = write(tmp_path, ir(RIPPLE))
+    out = tmp_path / "c.txt"
+    run(["eqapo", "--input", str(path), "--ir", "--output", str(out),
+         "--fit-smoothing", "1/24", "--filters", "20"])
+    assert out.read_text().count("Filter") >= 5
+    with pytest.raises(SystemExit):
+        cli.main(["eqapo", "--input", str(path), "--ir", "--output", str(out),
+                  "--fit-smoothing", "fine"])

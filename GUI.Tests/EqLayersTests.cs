@@ -260,6 +260,35 @@ public class EqLayersTests : IDisposable
     }
 
     [Fact]
+    public async Task AutoEq_InverseModeAndFitSmoothingReachTheCli()
+    {
+        var vm = Vm();
+        vm.Eq.IrPath = Ir();
+        await vm.Eq.AutoEqAsync();
+        Assert.DoesNotContain("--fit-smoothing", Assert.Single(_runner.Calls).Arguments);
+
+        _runner.Calls.Clear();
+        vm.Eq.AutoModeIndex = 2;
+        Assert.False(vm.Eq.AutoFirMode);
+        Assert.False(vm.Eq.AutoUsesFilters);
+        Assert.True(vm.Eq.AutoUsesFir);
+        vm.Eq.FitSmoothingIndex = 6;
+        await vm.Eq.AutoEqAsync();
+        var call = Assert.Single(_runner.Calls);
+        Assert.Equal("inverse", FakeRunner.Arg(call, "--mode"));
+        Assert.Equal("var", FakeRunner.Arg(call, "--fit-smoothing"));
+
+        _runner.Calls.Clear();
+        vm.Eq.FitSmoothingIndex = 4;
+        vm.Eq.AutoModeIndex = 0;
+        Assert.Equal(15, vm.Eq.AutoFilterCount);
+        await vm.Eq.AutoEqAsync();
+        call = Assert.Single(_runner.Calls);
+        Assert.Equal("parametric", FakeRunner.Arg(call, "--mode"));
+        Assert.Equal("24", FakeRunner.Arg(call, "--fit-smoothing"));
+    }
+
+    [Fact]
     public async Task AutoEq_PassesTheTargetCurveFromTheMeasureTab()
     {
         var vm = Vm();

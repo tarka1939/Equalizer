@@ -72,16 +72,21 @@
                         <Button Grid.Column="1" Content="..." Command="{Binding BrowseIrCommand}"/>
                     </Grid>
                     <StackPanel Orientation="Horizontal" Spacing="8">
-                        <TextBlock Text="Filters" VerticalAlignment="Center"/>
-                        <NumericUpDown Value="{Binding AutoFilterCount}" Minimum="1" Maximum="30" Increment="1" FormatString="0" Width="110"/>
-                        <Button Content="Auto-EQ from this IR" Command="{Binding AutoEqCommand}"/>
+                        <TextBlock Text="Mode" VerticalAlignment="Center"/>
+                        <ComboBox ItemsSource="{Binding AutoModeOptions}" SelectedIndex="{Binding AutoModeIndex}" Width="300"
+                                  ToolTip.Tip="Parametric: every correction a biquad. Wide filters + precise FIR: a few wide bells (Q up to 1.4) for the broad shape, the rest as an FIR (eq-daemon / the in-repo APO) or a GraphicEQ line (Equalizer APO). Inverse: no filters; the measured response flipped around the target as that FIR, with the speaker's dead zones left alone, boosts within the max gain and the preamp taking the largest. The FIR modes are not yet measured in a room."/>
+                        <TextBlock Text="Fit to" VerticalAlignment="Center"/>
+                        <ComboBox ItemsSource="{Binding FitSmoothingOptions}" SelectedIndex="{Binding FitSmoothingIndex}" Width="190"
+                                  ToolTip.Tip="How finely the fit follows the measurement. Finer follows narrower dips and peaks (and the preamp grows with them). Mode default: parametric 1/3, wide + FIR 1/12, inverse 1/24 octave. Variable: 1/48 octave below 100 Hz to 1/3 above 10 kHz."/>
                     </StackPanel>
                     <StackPanel Orientation="Horizontal" Spacing="8">
-                        <CheckBox IsChecked="{Binding AutoFirMode}" Content="Precise part as FIR"
-                                  ToolTip.Tip="A few wide bells (Q up to 1.4) for the broad shape; the room modes as an FIR (eq-daemon / the in-repo APO) or a GraphicEQ line (Equalizer APO). Not yet measured in a room."/>
-                        <TextBlock Text="up to (Hz, 0 = all)" VerticalAlignment="Center" IsEnabled="{Binding AutoFirMode}"/>
+                        <TextBlock Text="Filters" VerticalAlignment="Center" IsEnabled="{Binding AutoUsesFilters}"/>
+                        <NumericUpDown Value="{Binding AutoFilterCount}" Minimum="1" Maximum="30" Increment="1" FormatString="0" Width="110"
+                                       IsEnabled="{Binding AutoUsesFilters}"/>
+                        <TextBlock Text="FIR up to (Hz, 0 = all)" VerticalAlignment="Center" IsEnabled="{Binding AutoUsesFir}"/>
                         <NumericUpDown Value="{Binding AutoFirMaxHz}" Minimum="0" Maximum="20000" Increment="50" FormatString="0"
-                                       Width="120" IsEnabled="{Binding AutoFirMode}"/>
+                                       Width="120" IsEnabled="{Binding AutoUsesFir}"/>
+                        <Button Content="Auto-EQ from this IR" Command="{Binding AutoEqCommand}"/>
                     </StackPanel>
                     <ItemsControl ItemsSource="{Binding AutoFilters}">
                         <ItemsControl.ItemTemplate>
