@@ -273,7 +273,7 @@ public sealed class EqLayersViewModel : ReactiveObject
     private string _irPath = "";
     private bool _irBrowsed;
     public string IrPath { get => _irPath; set => this.RaiseAndSetIfChanged(ref _irPath, value); }
-    private int _autoFilterCount = 10;
+    private int _autoFilterCount = 15;    // CurveGen parametric.DEFAULT_FILTERS
     public int AutoFilterCount { get => _autoFilterCount; set => this.RaiseAndSetIfChanged(ref _autoFilterCount, Math.Clamp(value, 1, 30)); }
 
     /// <summary>Wide filters + the precise rest as an FIR (autoeq --mode fir).
@@ -288,7 +288,7 @@ public sealed class EqLayersViewModel : ReactiveObject
         {
             if (value == _autoFirMode) return;
             this.RaiseAndSetIfChanged(ref _autoFirMode, value);
-            AutoFilterCount = value ? 4 : 10;
+            AutoFilterCount = value ? 4 : 15;
         }
     }
     /// <summary>Highest frequency the FIR part corrects; 0 = the whole fit range.</summary>

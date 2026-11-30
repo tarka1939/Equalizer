@@ -84,17 +84,22 @@ def _format_hz(hz: float) -> str:
     return s
 
 
-def _filter_lines(band_hz, gains_db, q_values, start: int = 1) -> "list[str]":
+def _filter_lines(band_hz, gains_db, q_values, start: int = 1, types=None) -> "list[str]":
     """`Filter n: ...` lines, 1-indexed from `start`.
 
     Filter numbers are not interpreted by Equalizer APO (the docs state they
     "can be omitted"), so numbering restarts at 1 in each channel block -- it
     reads better against a per-channel curve than a running total would.
+    `types` gives each filter's type (PK, or the auto-EQ's LSC / HSC
+    shelves, which take the same Fc / Gain / Q); None means all PK.
     """
+    types = list(types) if types is not None else ["PK"] * len(band_hz)
+    if any(t not in ("PK", "LSC", "HSC") for t in types):
+        raise ValueError(f"filter types must be PK, LSC or HSC, got {types!r}")
     return [
-        f"Filter {i}: ON PK Fc {_format_hz(hz)} Hz "
+        f"Filter {i}: ON {t} Fc {_format_hz(hz)} Hz "
         f"Gain {float(gain):.2f} dB Q {qv:.2f}"
-        for i, (hz, gain, qv) in enumerate(zip(band_hz, gains_db, q_values), start=start)
+        for i, (hz, gain, qv, t) in enumerate(zip(band_hz, gains_db, q_values, types), start=start)
     ]
 
 
@@ -124,6 +129,7 @@ def render_eqapo_config(
     preamp_db: float = 0.0,
     q: Union[float, Sequence[float]] = DEFAULT_Q,
     comment: str = "",
+    types: Sequence[str] = None,
 ) -> str:
     """
     Render an Equalizer APO config file as a string.
@@ -160,7 +166,7 @@ def render_eqapo_config(
     lines = _comment_lines(comment)
     lines.append(f"Preamp: {float(preamp_db):.2f} dB")
     lines.append("")
-    lines.extend(_filter_lines(band_hz, gains_db, q_values))
+    lines.extend(_filter_lines(band_hz, gains_db, q_values, types=types))
 
     return "\n".join(lines) + "\n"
 
@@ -221,7 +227,7 @@ def render_multichannel_eqapo_config(
             lines.append("# (no filters needed for this channel)")
             continue
         q_values = _resolve_q(ch.q_list(), len(ch), what="band_hz")
-        lines.extend(_filter_lines(ch.band_hz, ch.gains_db, q_values))
+        lines.extend(_filter_lines(ch.band_hz, ch.gains_db, q_values, types=ch.types))
 
     lines.append("")
     lines.append("Channel: all")
@@ -236,6 +242,7 @@ def write_eqapo_config(
     preamp_db: float = 0.0,
     q: Union[float, Sequence[float]] = DEFAULT_Q,
     comment: str = "",
+    types: Sequence[str] = None,
 ) -> None:
     """
     Render and write an Equalizer APO config file to `path`.
@@ -245,7 +252,7 @@ def write_eqapo_config(
     the "Configurator" or a text editor) or reference it with an
     `Include: <path>` line from `config.txt`.
     """
-    _write(path, render_eqapo_config(gains_db, band_hz, preamp_db, q, comment))
+    _write(path, render_eqapo_config(gains_db, band_hz, preamp_db, q, comment, types))
 
 
 def write_multichannel_eqapo_config(

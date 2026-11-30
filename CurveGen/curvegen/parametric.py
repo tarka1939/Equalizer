@@ -92,12 +92,12 @@ from typing import Optional, Sequence, Tuple
 import numpy as np
 from scipy.optimize import least_squares
 
-from .flatten import MAX_GAIN_DB, MIN_FREQ_HZ, ROLLOFF_DB, _target_curve
+from .flatten import MAX_GAIN_DB, MIN_FREQ_HZ, ROLLOFF_DB, _target_curve, passband_fit
 from .response import DEFAULT_SAMPLE_RATE, cascade_peak_db, evaluate_eq_response_db
 
 # ── Defaults ──────────────────────────────────────────────────────────────────
 
-DEFAULT_FILTERS: int = 10
+DEFAULT_FILTERS: int = 15
 DEFAULT_Q_RANGE: Tuple[float, float] = (0.5, 12.0)
 DEFAULT_FREQ_RANGE: Tuple[float, float] = (20.0, 20000.0)
 
@@ -161,9 +161,15 @@ class ParametricCurve:
     #: the volume control. It is deliberately *not* folded into `preamp_db`,
     #: which exists to prevent clipping and must stay <= 0.
     offset_db: float
+    #: Engine filter type per filter: "PK", or "LSC" / "HSC" for the shelves
+    #: (see `fit_shelves`). None means every filter is a peaking filter.
+    types: Optional[list] = None
 
     def __len__(self) -> int:
         return len(self.fc_hz)
+
+    def type_list(self) -> list:
+        return list(self.types) if self.types is not None else ["PK"] * len(self.fc_hz)
 
 
 # ── Internals ─────────────────────────────────────────────────────────────────
@@ -250,6 +256,69 @@ def _merge_coincident(fc, q, gains, tol_decades: float = MERGE_DECADES):
     return np.asarray(out_fc), np.asarray(out_q), np.asarray(out_g)
 
 
+# ── Shelves ───────────────────────────────────────────────────────────────────
+
+# A broad step or tilt -- a treble roll-off, a bass lift -- is one shelf, but
+# peaking filters can only approximate it, spending several and sometimes a
+# cancelling pair (live run 14, F23: a -4 dB treble shelf cost a +9.5/-8.3 dB
+# pair at 15-16 kHz and lost to the 10-band graphic EQ). The auto-EQ therefore
+# also fits one low and one high shelf (RBJ, Equalizer APO's LSC / HSC) to the
+# broad shape and places its peaking filters on what they leave.
+SHELF_Q: float = 0.707              # slope S = 1 for small gains: no overshoot
+LOW_SHELF_HZ: Tuple[float, float] = (30.0, 400.0)
+HIGH_SHELF_HZ: Tuple[float, float] = (1500.0, 16000.0)
+# A shelf weaker than this is dropped: it is not a broad shape worth a filter.
+MIN_SHELF_DB: float = 1.0
+
+
+def filters_response_db(grid: np.ndarray, fc, q, gains, types, sr: float) -> np.ndarray:
+    """Summed dB response of filters of any engine type."""
+    from .filters import biquad_response_db
+    total = np.zeros_like(np.asarray(grid, dtype=float))
+    for f, qq, g, t in zip(fc, q, gains, types):
+        total = total + biquad_response_db(grid, t, float(f), float(qq), float(g), sr)
+    return total
+
+
+def fit_shelves(grid: np.ndarray, target: np.ndarray, max_gain_db: float, sr: float,
+                weight: Optional[np.ndarray] = None):
+    """One low and one high shelf fitted to the broad shape of `target`
+    (constant removed). Returns [(type, fc, q, gain)], dropping a shelf whose
+    gain is under MIN_SHELF_DB."""
+    lo_f = (max(LOW_SHELF_HZ[0], grid[0]), min(LOW_SHELF_HZ[1], grid[-1] / 8))
+    hi_f = (max(HIGH_SHELF_HZ[0], grid[0] * 8), min(HIGH_SHELF_HZ[1], grid[-1]))
+    shelves = []
+    if lo_f[1] > lo_f[0]:
+        shelves.append(("LSC", lo_f))
+    if hi_f[1] > hi_f[0]:
+        shelves.append(("HSC", hi_f))
+    if not shelves:
+        return []
+    from .filters import biquad_response_db
+    w = np.ones_like(grid) if weight is None else np.asarray(weight, dtype=float)
+    tgt = np.asarray(target, dtype=float)
+
+    def resid(p):
+        r = np.zeros_like(grid)
+        for k, (t, _) in enumerate(shelves):
+            r = r + biquad_response_db(grid, t, 10 ** p[2 * k], SHELF_Q, p[2 * k + 1], sr)
+        e = r - tgt
+        return (e - np.average(e, weights=w + 1e-12)) * w
+
+    x0, lo, hi = [], [], []
+    for t, (a, b) in shelves:
+        x0 += [np.log10(np.sqrt(a * b)), 0.0]
+        lo += [np.log10(a), -max_gain_db]
+        hi += [np.log10(b), max_gain_db]
+    sol = least_squares(resid, x0, bounds=(lo, hi), max_nfev=_nfev_cap(len(x0)))
+    out = []
+    for k, (t, _) in enumerate(shelves):
+        g = float(sol.x[2 * k + 1])
+        if abs(g) >= MIN_SHELF_DB:
+            out.append((t, float(10 ** sol.x[2 * k]), SHELF_Q, g))
+    return out
+
+
 # ── Public API ────────────────────────────────────────────────────────────────
 
 def solve_parametric_filters(
@@ -263,6 +332,7 @@ def solve_parametric_filters(
     grid_points: int = GRID_POINTS,
     min_improvement_db: float = MIN_IMPROVEMENT_DB,
     prune_below_db: float = PRUNE_BELOW_DB,
+    weight: Optional[np.ndarray] = None,
 ) -> Tuple[np.ndarray, np.ndarray, np.ndarray, float]:
     """
     Fit up to `n_filters` peaking filters to `target_db`, choosing each
@@ -276,6 +346,9 @@ def solve_parametric_filters(
     ascending centre frequency, and the last the constant dB offset between
     the delivered curve and the target (level, not shape -- see
     `ParametricCurve.offset_db`).
+
+    `weight` (at `target_hz`, >= 0) scales each point's error: 0 is "don't
+    care". Used for the speaker's passband edges (`passband_fit`).
     """
     n_filters = max(int(n_filters), 0)
     if n_filters == 0:
@@ -299,6 +372,16 @@ def solve_parametric_filters(
 
     grid = np.logspace(np.log10(f_lo), np.log10(f_hi), max(int(grid_points), 32))
     target = np.interp(np.log10(grid), np.log10(target_hz), target_db)
+    if weight is None:
+        w = np.ones_like(grid)
+    else:
+        w = np.clip(np.interp(np.log10(grid), np.log10(target_hz), weight), 0.0, None)
+        if not np.any(w > 0):
+            w = np.ones_like(grid)
+
+    def _centred(x):                      # weighted: the level is free, and
+        x = np.asarray(x, dtype=float)    # set where the fit is judged
+        return (x - np.average(x, weights=w + 1e-12)) * w
 
     log_lo, log_hi = np.log10(f_lo), np.log10(f_hi)
     lower = [log_lo, q_lo, -max_gain_db]
@@ -402,7 +485,7 @@ def solve_parametric_filters(
     order = np.argsort(fc)
     fc, q, gains = fc[order], q[order], gains[order]
 
-    offset = float(np.mean(target - _cascade(grid, fc, q, gains, sr)))
+    offset = float(np.average(target - _cascade(grid, fc, q, gains, sr), weights=w + 1e-12))
     return fc, q, gains, offset
 
 
@@ -419,6 +502,7 @@ def compute_parametric_correction(
     sample_rate: float = DEFAULT_SAMPLE_RATE,
     target=None,
     rolloff_db: Optional[float] = ROLLOFF_DB,
+    shelves: bool = True,
 ) -> ParametricCurve:
     """
     Parametric counterpart to `flatten.compute_correction`.
@@ -429,6 +513,11 @@ def compute_parametric_correction(
     point; `freq_range` and `q_range` bound the search instead. `target` is a
     `target.TargetCurve` to aim for instead of flat (see
     `flatten._target_curve`).
+
+    With `shelves` (the default) a second solution is tried: a low and a high
+    shelf for the broad shape (`fit_shelves`), peaking filters on the rest,
+    within the same `n_filters`. The flatter of the two is returned, so the
+    shelves can only help; `types` says which filters are shelves.
     """
     sr = float(sample_rate) if sample_rate else DEFAULT_SAMPLE_RATE
 
@@ -437,14 +526,56 @@ def compute_parametric_correction(
     if target_hz.size == 0:
         raise ValueError("no usable measurement points above MIN_FREQ_HZ")
 
+    # The speaker's passband is handled with weights here, not by fading the
+    # target (see flatten.passband_fit).
     target_db = _target_curve(target_hz, freqs, magnitude_db, use_harman_target, harman_blend,
-                              target, rolloff_db=rolloff_db, max_boost_db=max_gain_db)
+                              target, rolloff_db=None, max_boost_db=max_gain_db)
+    weight = None
+    if rolloff_db:
+        target_db, weight = passband_fit(target_hz, freqs, magnitude_db, target_db, rolloff_db)
 
     fc, q, gains, offset = solve_parametric_filters(
         target_hz, target_db,
         n_filters=n_filters, q_range=q_range, freq_range=freq_range,
-        max_gain_db=max_gain_db, sample_rate=sr,
+        max_gain_db=max_gain_db, sample_rate=sr, weight=weight,
     )
+    types = ["PK"] * len(fc)
+
+    # Shelves stay inside the user's bounds: Fc in freq_range, and none at
+    # all if q_range excludes their Q.
+    if shelves and n_filters >= 2 and min(q_range) <= SHELF_Q <= max(q_range):
+        f_lo = max(float(min(freq_range)), MIN_FREQ_HZ, float(np.min(target_hz)))
+        f_hi = min(float(max(freq_range)), 20000.0, sr / 2.0 * 0.99, float(np.max(target_hz)))
+        if f_hi > f_lo * 4:
+            grid = np.logspace(np.log10(f_lo), np.log10(f_hi), GRID_POINTS)
+            want = np.interp(np.log10(grid), np.log10(target_hz), target_db)
+            wg = (np.ones_like(grid) if weight is None
+                  else np.interp(np.log10(grid), np.log10(target_hz), weight))
+
+            def score(fc_, q_, g_, t_):
+                e = want - filters_response_db(grid, fc_, q_, g_, t_, sr)
+                e = (e - np.average(e, weights=wg + 1e-12)) * wg
+                return _rms(e)
+
+            sh = fit_shelves(grid, want, max_gain_db, sr, wg)
+            if sh:
+                s_t, s_fc, s_q, s_g = (list(v) for v in zip(*sh))
+                rest_db = target_db - np.interp(np.log10(target_hz), np.log10(grid),
+                                                filters_response_db(grid, s_fc, s_q, s_g, s_t, sr))
+                p_fc, p_q, p_g, p_off = solve_parametric_filters(
+                    target_hz, rest_db,
+                    n_filters=n_filters - len(sh), q_range=q_range, freq_range=freq_range,
+                    max_gain_db=max_gain_db, sample_rate=sr, weight=weight,
+                )
+                n_fc = np.concatenate([s_fc, p_fc])
+                n_q = np.concatenate([s_q, p_q])
+                n_g = np.concatenate([s_g, p_g])
+                n_t = s_t + ["PK"] * len(p_fc)
+                if score(n_fc, n_q, n_g, n_t) < score(fc, q, gains, types):
+                    order = np.argsort(n_fc, kind="stable")
+                    fc, q, gains = n_fc[order], n_q[order], n_g[order]
+                    types = [n_t[i] for i in order]
+                    offset = p_off
 
     if len(fc) == 0:
         warnings.warn(
@@ -456,10 +587,16 @@ def compute_parametric_correction(
 
     preamp_db = 0.0
     if auto_preamp and len(fc):
-        peak_db = cascade_peak_db(fc, gains, q=list(q), sample_rate=sr)
+        if all(t == "PK" for t in types):
+            peak_db = cascade_peak_db(fc, gains, q=list(q), sample_rate=sr)
+        else:
+            fmax = min(20000.0, sr / 2.0 * 0.99)
+            dense = np.logspace(np.log10(min(10.0, fmax / 2)), np.log10(fmax), 1024)
+            peak_db = float(max(0.0, np.max(filters_response_db(dense, fc, q, gains, types, sr))))
         if peak_db > 0:
             preamp_db = -peak_db
 
     return ParametricCurve(
         fc_hz=fc, q=q, gains_db=gains, preamp_db=preamp_db, offset_db=offset,
+        types=None if all(t == "PK" for t in types) else list(types),
     )

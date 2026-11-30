@@ -792,6 +792,30 @@ smooth_octave               optional Harman)       joint refine of
   `eqapo --rolloff-db 0` znów koryguje cały zakres; `tests/test_rolloff.py`
   odtwarza ten głośnik.
 
+  **Auto-EQ traktuje krawędzie pasma jako „obojętne” i może używać półek.**
+  Wygaszenie *celu* do 0 na krawędzi (co nadal robią solver graficzny i reszta
+  FIR) zostawia urwisko, a dopasowanie parametryczne za nim goni: w sztucznym
+  pomieszczeniu z przebiegu 14 krawędź była przy 18 kHz, przy 15 kHz żądano
+  +5,6 dB, a przy 18 kHz 0, i solver wydał parę +9,5 / -8,3 dB przy
+  15-16 kHz, przegrywając z korektorem graficznym (L3.4, F23). Dlatego
+  `parametric.compute_parametric_correction` bierze niewygaszony cel, 0 dB
+  poza pasmem, z wagą (`flatten.passband_fit`), która wynosi 0 na każdej
+  prawdziwej krawędzi spadku i 1 od 1/3 oktawy dalej po obu stronach;
+  `solve_parametric_filters` ma do tego argument `weight`. Krawędź będąca
+  tylko końcem danych nie dostaje takiej strefy. Próbuje też drugiego
+  rozwiązania: jednej półki dolnej i jednej górnej (`fit_shelves`: RBJ LSC /
+  HSC, Q 0,707, Fc 30-400 Hz i 1,5-16 kHz, zostają powyżej 1 dB) na szeroki
+  kształt, filtry szczytowe na resztę, w tej samej liczbie filtrów, i zwraca
+  bardziej płaskie, więc półki mogą tylko pomóc. `ParametricCurve.types`,
+  `ChannelCurve.types`, konfiguracja, preset w wersji 2 i projekt niosą typ
+  każdego filtra; `eqapo --no-shelves` to same filtry szczytowe. Domyślna
+  liczba filtrów to 15 (było 10). Na pomieszczeniu z przebiegu 14
+  przewidywanie spadło z 1,32 dB RMS do 0,36 dB (graficzny: 1,06 dB); na
+  samym głośniku z 0,48 do 0,43 dB, przy preampie głębszym o 1,5 dB (filtr
+  +5 dB przy 52 Hz, wewnątrz zakresu głośnika od 45 Hz). Półki wygrywają na
+  szerokich kształtach (`tests/test_shelves.py`: półka -6 dB w górze); na
+  tamtym pomieszczeniu same filtry szczytowe dały płaściej.
+
   *(Uwaga historyczna: krok odniesienia miał kiedyś błąd znaku — `-=` zamiast
   `+=` — który sprawiał, że korekcja każdego pasma na prawdziwych pomiarach
   dochodziła do limitu obcinania. Naprawione; zob. historię git i sekcję

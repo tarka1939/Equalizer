@@ -169,6 +169,32 @@ def passband(freqs: np.ndarray, magnitude_db: np.ndarray,
     return float(grid[inside[0]]), float(grid[inside[-1]])
 
 
+def passband_fit(at_hz: np.ndarray, freqs: np.ndarray, magnitude_db: np.ndarray,
+                 want_db: np.ndarray, rolloff_db: float = ROLLOFF_DB):
+    """(target, weight) for a solver that takes weights (the auto-EQ):
+    `want_db` inside `passband`, 0 dB outside it, and a weight that is 0 at
+    each edge and 1 from ROLLOFF_TAPER_OCT away on either side. The fit holds
+    the EQ flat well outside the speaker's range and matches the target well
+    inside it, and does not care how it gets from one to the other. Fading
+    the target itself to 0 (passband_weight) leaves a cliff to chase: live
+    run 14 had +5.6 dB wanted at 15 kHz and 0 at 18 kHz, and the solver spent
+    a +9.5 / -8.3 dB pair on it (F23)."""
+    lo, hi = passband(freqs, magnitude_db, rolloff_db)
+    at = np.maximum(np.asarray(at_hz, dtype=float), 1e-6)
+    inside = (at >= lo) & (at <= hi)
+    target = np.where(inside, np.asarray(want_db, dtype=float), 0.0)
+    # Only a real roll-off gets a don't-care zone: an edge that is just the
+    # end of the data (or of the audible range) is not one.
+    f = np.asarray(freqs, dtype=float)
+    f = f[f > 0]
+    far = np.full_like(at, np.inf)
+    d_lo = np.abs(np.log2(at / lo)) if lo > max(f.min() * 1.2, 22.0) else far
+    d_hi = np.abs(np.log2(at / hi)) if hi < min(f.max() / 1.2, 18500.0) else far
+    dist = np.minimum(d_lo, d_hi)
+    weight = np.clip(dist / ROLLOFF_TAPER_OCT, 0.0, 1.0)
+    return target, weight
+
+
 def passband_weight(at_hz: np.ndarray, freqs: np.ndarray, magnitude_db: np.ndarray,
                     rolloff_db: float = ROLLOFF_DB) -> np.ndarray:
     """0 outside `passband`, 1 from ROLLOFF_TAPER_OCT inside each edge on,

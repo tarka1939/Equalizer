@@ -465,7 +465,8 @@ def fit_auto(project: Dict, freqs: np.ndarray, magnitude_db: np.ndarray, **setti
         sample_rate=float(project["sample_rate"]), target=target)
     project["auto"]["settings"] = s
     project["auto"]["filters"] = [
-        make_filter("PK", fc, q, g) for fc, q, g in zip(curve.fc_hz, curve.q, curve.gains_db)]
+        make_filter(t, fc, q, g)
+        for fc, q, g, t in zip(curve.fc_hz, curve.q, curve.gains_db, curve.type_list())]
     if fir_mode:
         project["auto"]["residual"] = {"points": _residual_points(
             project["auto"]["filters"], freqs, magnitude_db, s, target,

@@ -125,6 +125,7 @@ def _solve_parametric(args: argparse.Namespace, freqs, mag_db, sr):
         sample_rate=float(sr) if sr else parametric.DEFAULT_SAMPLE_RATE,
         target=_target(args),
         rolloff_db=_rolloff(args),
+        shelves=not getattr(args, "no_shelves", False),
     )
 
 
@@ -177,14 +178,19 @@ def _analyse_parametric(args: argparse.Namespace) -> "parametric.ParametricCurve
     freqs, mag_db, sr = _load(args, args.input, args.channel)
     curve = _solve_parametric(args, freqs, mag_db, sr)
 
-    print("\n  Filter   Fc (Hz)        Q   Gain (dB)")
-    print("  ------   -------   ------   ---------")
-    for i, (fc, q, g) in enumerate(zip(curve.fc_hz, curve.q, curve.gains_db), start=1):
-        print(f"  {i:>6}   {fc:>7.1f}   {q:>6.2f}   {g:>+9.2f}")
+    _print_filters(curve)
     print(f"\n Preamp:    {curve.preamp_db:+.2f} dB")
     print(f" Filters:   {len(curve)} of {args.filters} requested\n")
 
     return curve
+
+
+def _print_filters(curve) -> None:
+    print("\n  Filter  Type   Fc (Hz)        Q   Gain (dB)")
+    print("  ------  ----   -------   ------   ---------")
+    for i, (fc, q, g, t) in enumerate(zip(curve.fc_hz, curve.q, curve.gains_db,
+                                          curve.type_list()), start=1):
+        print(f"  {i:>6}  {t:<4} {fc:>9.1f}   {q:>6.2f}   {g:>+9.2f}")
 
 
 def _channel_sources(args: argparse.Namespace) -> "list[tuple[str, int, str, int]]":
@@ -259,15 +265,13 @@ def _analyse_channels(args: argparse.Namespace) -> "channels.MultiChannelCurve":
         print(f"\n[curvegen] -- solving {label} --")
         if args.mode == "parametric":
             pc = _solve_parametric(args, freqs, mag_db, sr)
-            print("\n  Filter   Fc (Hz)        Q   Gain (dB)")
-            print("  ------   -------   ------   ---------")
-            for i, (fc, q, g) in enumerate(zip(pc.fc_hz, pc.q, pc.gains_db), start=1):
-                print(f"  {i:>6}   {fc:>7.1f}   {q:>6.2f}   {g:>+9.2f}")
+            _print_filters(pc)
             print(f"\n Preamp:    {pc.preamp_db:+.2f} dB")
             print(f" Filters:   {len(pc)} of {args.filters} requested\n")
             curves.append(channels.ChannelCurve(
                 label=label, index=index, band_hz=pc.fc_hz, gains_db=pc.gains_db,
-                q=pc.q, preamp_db=pc.preamp_db, level_offset_db=offset))
+                q=pc.q, preamp_db=pc.preamp_db, level_offset_db=offset,
+                types=pc.types))
         else:
             band_hz, gains_db, preamp_db = _solve_graphic(args, freqs, mag_db, sr)
             print("\n Band (Hz)  Correction (dB)")
@@ -359,10 +363,11 @@ def cmd_eqapo(args: argparse.Namespace) -> int:
         eqapo_export.write_eqapo_config(
             args.output, list(curve.gains_db), band_hz=list(curve.fc_hz),
             preamp_db=curve.preamp_db, q=list(curve.q), comment=comment,
+            types=curve.types,
         )
         if args.preset:
             _write_peaking_preset(args, curve.fc_hz, curve.gains_db, curve.q,
-                                  curve.preamp_db, source)
+                                  curve.preamp_db, source, curve.type_list())
         return 0
 
     band_hz, gains_db, preamp_db = _analyse(args)
@@ -376,10 +381,12 @@ def cmd_eqapo(args: argparse.Namespace) -> int:
     return 0
 
 
-def _write_peaking_preset(args, band_hz, gains_db, q, preamp_db, source) -> None:
-    """eqapo --preset: the same peaking filters as a version-2 preset."""
-    filters = [{"type": "PK", "fc": float(f), "q": float(qq), "gain_db": float(g)}
-               for f, g, qq in zip(band_hz, gains_db, q)]
+def _write_peaking_preset(args, band_hz, gains_db, q, preamp_db, source, types=None) -> None:
+    """eqapo --preset: the same filters (peaking, and the auto-EQ's shelves)
+    as a version-2 preset."""
+    types = types or ["PK"] * len(band_hz)
+    filters = [{"type": t, "fc": float(f), "q": float(qq), "gain_db": float(g)}
+               for f, g, qq, t in zip(band_hz, gains_db, q, types)]
     export.write_filter_preset(args.preset, Path(args.output).stem, filters, preamp_db,
                                description=f"Correction from {source}")
 
@@ -751,6 +758,9 @@ def main(argv: "list[str] | None" = None) -> None:
                              "wanted after correction, instead of flat. Not with --harman.")
     p_eqapo.add_argument("--channel",  type=int, default=0, help="Audio channel to use (default: 0)")
     p_eqapo.add_argument("--max-gain", type=float, default=12.0, help="Max gain per band in dB")
+    p_eqapo.add_argument("--no-shelves", action="store_true",
+                          help="Parametric mode: peaking filters only (by default a low and a high "
+                               "shelf are also tried for the broad shape, and kept if flatter)")
     p_eqapo.add_argument("--rolloff-db", type=float, default=flatten.ROLLOFF_DB, metavar="DB",
                           help="Leave the speaker's own roll-off alone: correct only between the "
                                "lowest and highest frequency within DB of the mid band (default "
