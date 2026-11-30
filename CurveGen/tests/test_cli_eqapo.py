@@ -47,7 +47,8 @@ def test_eqapo_subcommand_writes_valid_config(tmp_path, monkeypatch):
     _write_wav(wav_path, 48000, _sine(1000.0, 48000, duration=2.0))
 
     code = _run_cli(
-        ["eqapo", "--input", str(wav_path), "--output", str(out_path)],
+        ["eqapo", "--input", str(wav_path), "--output", str(out_path),
+         "--rolloff-db", "0"],
         monkeypatch,
     )
 
@@ -57,7 +58,9 @@ def test_eqapo_subcommand_writes_valid_config(tmp_path, monkeypatch):
     text = out_path.read_text(encoding="utf-8")
     assert re.search(r"^Preamp:\s*[-\d.]+\s*dB\s*$", text, re.MULTILINE)
     filter_lines = [l for l in text.splitlines() if l.startswith("Filter")]
-    assert len(filter_lines) == 10
+    # A lone sine asks for boost everywhere but 1 kHz; capped at --max-gain
+    # that is a level (the preamp's) plus a notch, so few filters are needed.
+    assert 1 <= len(filter_lines) <= 10
     for line in filter_lines:
         assert "ON PK" in line
         assert "Fc" in line and "Hz" in line

@@ -75,6 +75,15 @@ _HARMAN_DB  = np.array([3.0, 4.0, 3.5, 2.0, 1.0, 0.5,  0.0, -1.0, -3.0, -5.0,  -
 
 # ── Target curve and cascade solver ───────────────────────────────────────────
 
+# A measured end this far below the mid band (200 Hz - 2 kHz) is the speaker's
+# roll-off, and is left alone (see passband). 10 dB rather than the -6 dB of a
+# speaker spec, so a room dip near the ends is still corrected.
+ROLLOFF_DB: float = 10.0
+# Inside a passband edge the correction fades in over this many octaves, so
+# the slope of the roll-off itself is not boosted either.
+ROLLOFF_TAPER_OCT: float = 1 / 3
+
+
 def _target_curve(
     at_hz: np.ndarray,
     freqs: np.ndarray,
@@ -82,6 +91,8 @@ def _target_curve(
     use_harman_target: bool,
     harman_blend: float,
     target=None,
+    rolloff_db: Optional[float] = ROLLOFF_DB,
+    max_boost_db: Optional[float] = None,
 ) -> np.ndarray:
     """
     The correction curve we *want* the EQ to produce, in dB, evaluated at
@@ -104,21 +115,69 @@ def _target_curve(
     response wanted after correction, used in place of flat as
     `+ T(f) - T(1 kHz)`. It and the Harman blend are alternatives; asking for
     both raises ValueError rather than guessing how to combine them.
+
+    Past the speaker's own passband (`passband`, `rolloff_db` below the mid
+    band; None or 0 = the whole range) the wanted correction fades to 0, and
+    no point asks for more than `max_boost_db` of boost.
     """
-    if target is not None:
+    if target is None:
+        log_freqs = np.log10(np.maximum(freqs, 1e-6))
+        ref_1khz_db = np.interp(np.log10(1000.0), log_freqs, magnitude_db)
+        want = ref_1khz_db - np.interp(np.log10(at_hz), log_freqs, magnitude_db)
+        if use_harman_target:
+            blend = float(np.clip(harman_blend, 0.0, 1.0))
+            want = want + blend * np.interp(at_hz, _HARMAN_HZ, _HARMAN_DB)
+    else:
         if use_harman_target:
             raise ValueError("choose either a target curve or the Harman target, not both")
         from .target import correction_target_db
-        return correction_target_db(at_hz, freqs, magnitude_db, target)
-    log_freqs = np.log10(np.maximum(freqs, 1e-6))
-    ref_1khz_db = np.interp(np.log10(1000.0), log_freqs, magnitude_db)
-    target = ref_1khz_db - np.interp(np.log10(at_hz), log_freqs, magnitude_db)
+        want = correction_target_db(at_hz, freqs, magnitude_db, target)
 
-    if use_harman_target:
-        blend = float(np.clip(harman_blend, 0.0, 1.0))
-        target = target + blend * np.interp(at_hz, _HARMAN_HZ, _HARMAN_DB)
+    # Only correct what the speaker plays. Its natural roll-off at either end
+    # is not a dip to fill: a live run asked for +33 dB at 20 Hz and +60 dB at
+    # 20 kHz, the parametric solver stacked +12 dB bells there, and the
+    # auto-preamp came out at -56 dB -- a muted speaker.
+    if rolloff_db:
+        want = want * passband_weight(at_hz, freqs, magnitude_db, rolloff_db)
+    # And never ask the EQ for more boost than one filter may give: stacked
+    # bells add up, and the preamp has to pay for their sum.
+    if max_boost_db is not None:
+        want = np.minimum(want, float(max_boost_db))
+    return want
 
-    return target
+
+def passband(freqs: np.ndarray, magnitude_db: np.ndarray,
+             rolloff_db: float = ROLLOFF_DB) -> Tuple[float, float]:
+    """(low, high) edges of what the measured speaker plays: the lowest and
+    highest frequency whose 1/3-octave level is within `rolloff_db` of the
+    mid band's (the median over 200 Hz - 2 kHz). A dip between them, however
+    deep, stays inside: only the ends count as roll-off."""
+    f = np.asarray(freqs, dtype=float)
+    m = np.asarray(magnitude_db, dtype=float)
+    ok = f > 0
+    f, m = f[ok], m[ok]
+    if f.size < 2:
+        return (float(f.min()) if f.size else 0.0, float(f.max()) if f.size else 0.0)
+    grid = np.geomspace(max(f.min(), 1.0), f.max(), int(np.log2(f.max() / max(f.min(), 1.0)) * 12) + 2)
+    lvl = np.interp(np.log10(grid), np.log10(f), m)
+    lvl = np.convolve(np.pad(lvl, 2, mode="edge"), np.ones(5) / 5, mode="valid")  # ~1/3 octave
+    mid = (grid >= 200) & (grid <= 2000)
+    ref = float(np.median(lvl[mid])) if np.any(mid) else float(np.median(lvl))
+    inside = np.nonzero(lvl >= ref - float(rolloff_db))[0]
+    if inside.size == 0:
+        return float(grid[0]), float(grid[-1])
+    return float(grid[inside[0]]), float(grid[inside[-1]])
+
+
+def passband_weight(at_hz: np.ndarray, freqs: np.ndarray, magnitude_db: np.ndarray,
+                    rolloff_db: float = ROLLOFF_DB) -> np.ndarray:
+    """0 outside `passband`, 1 from ROLLOFF_TAPER_OCT inside each edge on,
+    a raised cosine in log-f between."""
+    lo, hi = passband(freqs, magnitude_db, rolloff_db)
+    at = np.maximum(np.asarray(at_hz, dtype=float), 1e-6)
+    margin = np.minimum(np.log2(at / lo), np.log2(hi / at))   # octaves inside
+    x = np.clip(margin / ROLLOFF_TAPER_OCT, 0.0, 1.0)
+    return 0.5 * (1.0 - np.cos(np.pi * x))
 
 
 def solve_cascade_gains(
@@ -227,6 +286,7 @@ def compute_correction(
     sample_rate: float = DEFAULT_SAMPLE_RATE,
     solver: str = "cascade",
     target=None,
+    rolloff_db: Optional[float] = ROLLOFF_DB,
 ) -> Tuple[np.ndarray, float]:
     """
     Compute per-band correction gains that flatten the measured response.
@@ -299,7 +359,7 @@ def compute_correction(
         # module's docstring. Kept so the defect stays reproducible.
         gains_db = np.clip(
             _target_curve(bands, freqs, magnitude_db, use_harman_target, harman_blend,
-                          target),
+                          target, rolloff_db=rolloff_db),
             -max_gain_db, max_gain_db,
         )
     elif solver == "cascade":
@@ -310,7 +370,7 @@ def compute_correction(
         gains_db = solve_cascade_gains(
             target_hz,
             _target_curve(target_hz, freqs, magnitude_db, use_harman_target, harman_blend,
-                          target),
+                          target, rolloff_db=rolloff_db, max_boost_db=max_gain_db),
             bands, q=q, sample_rate=sr, max_gain_db=max_gain_db,
         )
     else:
