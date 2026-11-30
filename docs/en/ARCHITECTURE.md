@@ -739,11 +739,14 @@ smooth_octave               optional Harman)       joint refine of
   **The speaker's own roll-off is left alone, and no point asks for more
   boost than `--max-gain`.** `flatten._target_curve`, which every solver and
   the FIR residual go through, fades the wanted correction to 0 outside
-  `flatten.passband`: the lowest and highest frequency whose 1/3-octave
-  level is within `ROLLOFF_DB` (10 dB) of the mid band's median
-  (200 Hz - 2 kHz), with a 1/3-octave fade *inside* each edge so the slope is
-  not boosted either. A dip between the edges, however deep, is still
-  corrected. It then caps the target's boost at `max_gain_db`, since stacked
+  `flatten.passband`: walking outward from the mid band (200 Hz - 2 kHz,
+  whose median is the reference), the first point where the 1/3-octave level
+  falls `ROLLOFF_DB` (10 dB) below it, with a 1/3-octave fade *inside* each
+  edge so the slope is not boosted either. Whatever rises again beyond that
+  point is not the speaker: it used to be the lowest and highest frequency
+  within 10 dB anywhere, and on a 2026-11-30 MLS measurement a noise floor at
+  -7.5 dB at 25 Hz put the edge of a 45 Hz speaker at 3 Hz, so the auto-EQ
+  boosted the roll-off by 12 dB. A dip inside the mid band never ends it. It then caps the target's boost at `max_gain_db`, since stacked
   bells add up and the preamp pays for their sum. The first live run on a
   MAYA44 USB (2026-11-30) is why: the speaker measured -33 dB at 20 Hz and
   -60 dB at 20 kHz, the parametric solver put four +12 dB bells at 20-32 Hz
@@ -817,7 +820,15 @@ smooth_octave               optional Harman)       joint refine of
   rather than shape and letting the solver chase it wastes filters; and filter
   count is controlled by an **early stop**, not by a gain penalty — an L2
   penalty rewards splitting one filter into several, which is precisely the
-  degeneracy it was meant to prevent.
+  degeneracy it was meant to prevent. `--filters` is therefore a ceiling.
+  One exception to the stop: seeding always starts at the worst point left,
+  so a dip the bounds cannot fill (deeper than `max_gain_db`, narrower than
+  the top of `q_range`) used to end the whole search. On a 1/24-octave fit of
+  that same measurement it stopped at 3 of 50 filters on the side of a
+  -13.7 dB notch at 2.8 kHz. Now a try that misses *because a bound pinned
+  it*, where at least `SKIP_MIN_DB` (1 dB) is left, sets that point and
+  `SKIP_OCT` (1/6 octave) around it aside and the next worst point is tried,
+  up to `MAX_MISSES` (4) in a row; any other miss still ends the search.
 
   **Where a parametric curve can go.** Equalizer APO (`eqapo`, `layers
   --eqapo`), and since the engine was widened also this project's daemon:

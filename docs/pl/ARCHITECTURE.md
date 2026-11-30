@@ -778,11 +778,16 @@ smooth_octave               optional Harman)       joint refine of
   **Naturalny spadek charakterystyki głośnika zostaje nietknięty, a żaden
   punkt nie żąda większego podbicia niż `--max-gain`.** `flatten._target_curve`,
   przez który przechodzi każdy solver i reszta FIR, wygasza żądaną korekcję
-  do 0 poza `flatten.passband`: najniższą i najwyższą częstotliwością, której
-  poziom w 1/3 oktawy mieści się w `ROLLOFF_DB` (10 dB) od mediany pasma
-  środkowego (200 Hz - 2 kHz), z wygaszeniem o szerokości 1/3 oktawy
-  *wewnątrz* każdej krawędzi, by nie podbijać też samego zbocza. Dołek między
-  krawędziami, nawet głęboki, nadal jest korygowany. Następnie ogranicza
+  do 0 poza `flatten.passband`: idąc od pasma środkowego (200 Hz - 2 kHz,
+  jego mediana jest odniesieniem) na zewnątrz, pierwszym punktem, w którym
+  poziom w 1/3 oktawy spada o `ROLLOFF_DB` (10 dB) poniżej niej, z
+  wygaszeniem o szerokości 1/3 oktawy *wewnątrz* każdej krawędzi, by nie
+  podbijać też samego zbocza. To, co dalej znów rośnie, nie jest głośnikiem:
+  wcześniej była to najniższa i najwyższa częstotliwość w granicach 10 dB
+  gdziekolwiek, i w pomiarze MLS z 2026-11-30 szum na poziomie -7,5 dB przy
+  25 Hz przesunął krawędź głośnika grającego od 45 Hz do 3 Hz, więc auto-EQ
+  podbijał zbocze o 12 dB. Dołek wewnątrz pasma środkowego nigdy jej nie
+  kończy. Następnie ogranicza
   podbicie celu do `max_gain_db`, bo nakładające się filtry się sumują, a
   preamp płaci za tę sumę. Powód: pierwszy test na żywo z MAYA44 USB
   (2026-11-30). Głośnik zmierzono na -33 dB przy 20 Hz i -60 dB przy 20 kHz,
@@ -861,7 +866,16 @@ smooth_octave               optional Harman)       joint refine of
   pozwolenie solverowi go gonić marnuje filtry; a liczbą filtrów steruje
   **wczesne zatrzymanie**, a nie kara za wzmocnienie — kara L2 nagradza
   dzielenie jednego filtra na kilka, czyli dokładnie tę degenerację, której
-  miała zapobiegać.
+  miała zapobiegać. `--filters` jest więc górną granicą. Jeden wyjątek od
+  zatrzymania: wybór startowy zaczyna zawsze od najgorszego punktu, więc
+  dołek, którego granice nie pozwalają wypełnić (głębszy niż `max_gain_db`,
+  węższy niż górna granica `q_range`), kończył całe szukanie. Przy
+  dopasowaniu w 1/24 oktawy tego samego pomiaru zatrzymało się na 3 z 50
+  filtrów na zboczu notcha -13,7 dB przy 2,8 kHz. Teraz próba chybiona
+  *dlatego, że trafiła w granicę*, gdy zostało co najmniej `SKIP_MIN_DB`
+  (1 dB), odkłada ten punkt i `SKIP_OCT` (1/6 oktawy) wokół niego i próbuje
+  następnego najgorszego, do `MAX_MISSES` (4) razy z rzędu; każde inne
+  chybienie nadal kończy szukanie.
 
   **Gdzie krzywa parametryczna może trafić.** Do Equalizer APO (`eqapo`,
   `layers --eqapo`), a od poszerzenia silnika także do demona tego projektu:

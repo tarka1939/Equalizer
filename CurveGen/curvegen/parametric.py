@@ -111,6 +111,14 @@ GRID_POINTS: int = 256
 # on any of them, and it keeps the solve under ~2.5 s in the worst case.
 MIN_IMPROVEMENT_DB: float = 0.02
 
+# A filter tried at the worst point that does not buy MIN_IMPROVEMENT_DB
+# because it hit max_gain_db or the top of q_range (a dip the bounds cannot
+# fill) does not end the search: that point and SKIP_OCT around it are set
+# aside and the next worst point is tried, up to MAX_MISSES in a row.
+SKIP_OCT: float = 1 / 6
+SKIP_MIN_DB: float = 1.0      # ... and only where at least this much is left
+MAX_MISSES: int = 4
+
 # Filters weaker than this are dropped from the result rather than emitted as
 # near-inaudible clutter in the config file.
 PRUNE_BELOW_DB: float = 0.1
@@ -391,10 +399,18 @@ def solve_parametric_filters(
     found: list[np.ndarray] = []
     resid = _centred(target)
     prev_rms = _rms(resid)
+    # Where a filter was tried and did not pay. The seeding always starts at
+    # the worst point left, so without this one dip the bounds cannot fill (a
+    # notch deeper than max_gain_db, narrower than q_hi) ends the whole search
+    # and every other dip goes uncorrected: a live run (2026-11-30, 1/24 oct)
+    # stopped at 3 of 50 filters on the side of a -13.7 dB notch at 2.8 kHz.
+    skip = np.zeros(grid.size, dtype=bool)
+    misses = 0
 
-    for _ in range(n_filters):
-        i = int(np.argmax(np.abs(resid)))
-        if abs(resid[i]) < 1e-3:
+    while len(found) < n_filters:
+        cand = np.where(skip, 0.0, np.abs(resid))
+        i = int(np.argmax(cand))
+        if cand[i] < 1e-3:
             break
         seed = [
             float(np.clip(np.log10(grid[i]), log_lo, log_hi)),
@@ -408,7 +424,17 @@ def solve_parametric_filters(
         )
         stepped = _centred(resid - _one(grid, 10.0 ** sol.x[0], sol.x[1], sol.x[2], sr))
         if found and (prev_rms - _rms(stepped)) < min_improvement_db:
-            break
+            # Only a point the bounds keep from being fixed is set aside;
+            # anything else is the ordinary end of the search.
+            pinned = sol.x[1] >= q_hi * 0.999 or abs(sol.x[2]) >= max_gain_db * 0.999
+            if not pinned or abs(resid[i]) < SKIP_MIN_DB:
+                break
+            skip |= np.abs(np.log2(grid / grid[i])) <= SKIP_OCT
+            misses += 1
+            if misses >= MAX_MISSES:
+                break
+            continue
+        misses = 0
         found.append(sol.x)
         resid = stepped
         prev_rms = _rms(resid)

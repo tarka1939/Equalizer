@@ -148,10 +148,14 @@ def _target_curve(
 
 def passband(freqs: np.ndarray, magnitude_db: np.ndarray,
              rolloff_db: float = ROLLOFF_DB) -> Tuple[float, float]:
-    """(low, high) edges of what the measured speaker plays: the lowest and
-    highest frequency whose 1/3-octave level is within `rolloff_db` of the
-    mid band's (the median over 200 Hz - 2 kHz). A dip between them, however
-    deep, stays inside: only the ends count as roll-off."""
+    """(low, high) edges of what the measured speaker plays, found by walking
+    outward from the mid band (200 Hz - 2 kHz, whose median is the reference)
+    until the 1/3-octave level first falls `rolloff_db` below it. Whatever
+    comes back up beyond that point is not the speaker: on a live run
+    (2026-11-30) the noise floor rose again to -7.5 dB at 25 Hz, below a
+    speaker that ends at 45 Hz, and taking the *lowest* frequency within
+    `rolloff_db` put the edge at 3 Hz, so the auto-EQ boosted the roll-off by
+    12 dB. A dip inside the mid band never ends the passband."""
     f = np.asarray(freqs, dtype=float)
     m = np.asarray(magnitude_db, dtype=float)
     ok = f > 0
@@ -163,10 +167,19 @@ def passband(freqs: np.ndarray, magnitude_db: np.ndarray,
     lvl = np.convolve(np.pad(lvl, 2, mode="edge"), np.ones(5) / 5, mode="valid")  # ~1/3 octave
     mid = (grid >= 200) & (grid <= 2000)
     ref = float(np.median(lvl[mid])) if np.any(mid) else float(np.median(lvl))
-    inside = np.nonzero(lvl >= ref - float(rolloff_db))[0]
-    if inside.size == 0:
-        return float(grid[0]), float(grid[-1])
-    return float(grid[inside[0]]), float(grid[inside[-1]])
+    ok_lvl = lvl >= ref - float(rolloff_db)
+    mid_idx = np.nonzero(mid)[0]
+    if mid_idx.size == 0:
+        inside = np.nonzero(ok_lvl)[0]
+        if inside.size == 0:
+            return float(grid[0]), float(grid[-1])
+        return float(grid[inside[0]]), float(grid[inside[-1]])
+    lo_i, hi_i = int(mid_idx[0]), int(mid_idx[-1])
+    while lo_i > 0 and ok_lvl[lo_i - 1]:
+        lo_i -= 1
+    while hi_i < grid.size - 1 and ok_lvl[hi_i + 1]:
+        hi_i += 1
+    return float(grid[lo_i]), float(grid[hi_i])
 
 
 def passband_fit(at_hz: np.ndarray, freqs: np.ndarray, magnitude_db: np.ndarray,
