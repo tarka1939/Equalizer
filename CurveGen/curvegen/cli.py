@@ -559,15 +559,11 @@ def cmd_send(args: argparse.Namespace) -> int:
         curve_cmd = {"cmd": "set_bands", "gains_db": gains}
         fir_cmd = None
 
+    from . import daemon_ipc
     sock_path = args.socket
     try:
-        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
-            s.connect(sock_path)
-            reader = s.makefile("rb")
-
-            def ask(cmd: dict) -> str:
-                s.sendall((json.dumps(cmd) + "\n").encode())
-                return reader.readline().decode(errors="replace").strip()
+        with daemon_ipc.connect(sock_path) as conn:
+            ask = conn.ask_raw
 
             if fir:
                 state = ask({"cmd": "get_state"})
@@ -594,11 +590,8 @@ def cmd_send(args: argparse.Namespace) -> int:
                 if '"ok":true' not in resp:
                     return 1
 
-    except FileNotFoundError:
-        print(f"[ERROR] Daemon socket not found at {sock_path}. Is eq-daemon running?")
-        return 1
-    except ConnectionRefusedError:
-        print("[ERROR] Daemon is not accepting connections.")
+    except daemon_ipc.DaemonUnavailable as e:
+        print(f"[ERROR] {e}. Is eq-daemon running?")
         return 1
 
     return 0
@@ -916,8 +909,10 @@ def main(argv: "list[str] | None" = None) -> None:
     p_send.add_argument("--preset", required=True,
                         help="Preset JSON file: version 1 (10 bands, sent with set_bands) or "
                              "version 2 (a filter list, sent with set_filters)")
-    p_send.add_argument("--socket", default="/tmp/eq-daemon.sock",
-                        help="The daemon's IPC socket (default: /tmp/eq-daemon.sock)")
+    p_send.add_argument("--socket", default=None, metavar="ENDPOINT",
+                        help="The daemon's IPC endpoint (default: /tmp/eq-daemon.sock; on "
+                             "Windows the named pipe \\\\.\\pipe\\eq-daemon; or "
+                             "EQ_DAEMON_ENDPOINT)")
 
     # autoeq
     p_auto = sub.add_parser("autoeq", help="Best-fit auto-EQ from an IR -> EQ project (+ APO config)")

@@ -306,9 +306,10 @@ if ($Test) {
         $results.Add('Tests: CurveGen pytest passed')
     }
     if (-not $SkipGui) {
-        Write-Step 'Test: GUI.Tests (fake process runner; one test runs the real eq-curvegen offline)'
+        Write-Step 'Test: GUI.Tests (fake process runner; opt-in tests run the real eq-curvegen offline and eq-daemon --no-audio)'
         $env:EQGUI_PYTHON = $VenvPy
         $env:EQGUI_CURVEGEN = Join-Path $Root 'CurveGen'
+        $env:EQGUI_DAEMON = Join-Path $Dist 'bin\eq-daemon.exe'
         Invoke-Native 'dotnet' @('test', "$Root\GUI.Tests\GUI.Tests.csproj", '--nologo')
         $results.Add('Tests: GUI.Tests passed')
     }

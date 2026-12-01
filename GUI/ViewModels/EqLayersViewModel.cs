@@ -664,8 +664,8 @@ public sealed class EqLayersViewModel : ReactiveObject
     /// and read get_state back to check the daemon holds that chain. A FIR is
     /// only right at the rate it was designed for, so with one the daemon's
     /// rate is checked first and nothing is sent on a mismatch. Equalizer
-    /// APO's files are not touched. Windows has no transport to the daemon
-    /// yet, so there it only says so.
+    /// APO's files are not touched. On Windows the daemon is reached over
+    /// its named pipe.
     /// </summary>
     public Task ApplyToDaemonAsync() => _host.RunBusy("Apply to eq-daemon", async ct =>
     {
@@ -673,8 +673,7 @@ public sealed class EqLayersViewModel : ReactiveObject
         using var daemon = DaemonFactory();
         if (!daemon.IsSupported)
         {
-            Status = "eq-daemon runs on Linux (PipeWire); on Windows the GUI cannot reach it yet (no named pipe). " +
-                     "Use 'Apply to Equalizer APO' here.";
+            Status = "This build has no transport to eq-daemon. Use 'Apply to Equalizer APO' here.";
             return;
         }
         SaveProject();

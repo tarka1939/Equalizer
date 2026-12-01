@@ -894,6 +894,10 @@ std::string IpcServer::ProcessCommand(const std::string& line) {
            << ",\"sample_rate\":" << m_state->sample_rate.load()
            << ",\"channels\":"  << m_state->channels.load()
            << ",\"fir_length\":" << m_state->current_fir_length
+           << ",\"running\":" << (m_state->running.load() ? "true" : "false")
+           << ",\"underruns\":" << m_state->underruns.load()
+           << ",\"overruns\":" << m_state->overruns.load()
+           << ",\"latency_frames\":" << m_state->latency_frames.load()
            << ",\"curve\":\"" << (m_state->current_is_filters ? "filters" : "bands") << "\""
            << ",\"filters\":[";
         if (m_state->current_is_filters) {

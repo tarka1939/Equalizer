@@ -51,15 +51,25 @@ if(EQUALIZER_BUILD_TESTS)
         add_test(NAME ipc_pipe_tests COMMAND ipc_pipe_tests)
     endif()
 
-    # wasapi_backend.h is currently a stub (Open() just logs and returns
-    # false -- no real Win32/WASAPI calls), so it's safe to build and run
-    # this test on any platform by defining BACKEND_WASAPI locally, same as
-    # eq-daemon does for real on PLATFORM_WINDOWS below. See the comment at
-    # the top of tests/test_wasapi_backend.cpp: once a real implementation
-    # lands, move this target behind if(PLATFORM_WINDOWS).
-    add_executable(wasapi_backend_tests tests/test_wasapi_backend.cpp wasapi_backend.h eq_state.h)
-    target_include_directories(wasapi_backend_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
-    add_test(NAME wasapi_backend_tests COMMAND wasapi_backend_tests)
+    # The WASAPI backend's clock-drift FIFO: header-only, any platform.
+    add_executable(drift_buffer_tests tests/test_drift_buffer.cpp drift_buffer.h)
+    target_include_directories(drift_buffer_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+    add_test(NAME drift_buffer_tests COMMAND drift_buffer_tests)
+
+    # The WASAPI backend itself is real Win32 / COM code now (it used to be a
+    # stub that built anywhere), so its test is Windows-only like eq-daemon.
+    # It never opens an audio stream: device-name matching on a made-up
+    # list, and Open() on a name no endpoint has.
+    if(PLATFORM_WINDOWS)
+        add_executable(wasapi_backend_tests
+            tests/test_wasapi_backend.cpp wasapi_backend.cpp wasapi_backend.h
+            drift_buffer.h eq_state.h)
+        target_compile_definitions(wasapi_backend_tests PRIVATE BACKEND_WASAPI UNICODE _UNICODE)
+        target_include_directories(wasapi_backend_tests PRIVATE
+            ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_SOURCE_DIR}/DSP)
+        target_link_libraries(wasapi_backend_tests PRIVATE dsp ole32 avrt)
+        add_test(NAME wasapi_backend_tests COMMAND wasapi_backend_tests)
+    endif()
 endif()
 
 # ──────────────────────────────────────────────────────────────────────────────
@@ -107,12 +117,12 @@ elseif(PLATFORM_WINDOWS)
     # function is only emitted in a TU that odr-uses it, so a stub .cpp that
     # merely #includes the header would not fix that -- the calling TU has to
     # see the definition.
-    list(APPEND DAEMON_SOURCES wasapi_backend.h)
+    list(APPEND DAEMON_SOURCES wasapi_backend.cpp wasapi_backend.h drift_buffer.h)
 
     add_executable(eq-daemon ${DAEMON_SOURCES})
     target_compile_definitions(eq-daemon PRIVATE BACKEND_WASAPI UNICODE _UNICODE)
     target_include_directories(eq-daemon PRIVATE ${CMAKE_SOURCE_DIR}/DSP)
-    target_link_libraries(eq-daemon PRIVATE dsp ole32 ksuser avrt mmdevapi)
+    target_link_libraries(eq-daemon PRIVATE dsp ole32 avrt advapi32)
 
 else()
     # macOS and everything else: there is no backend source in the tree.

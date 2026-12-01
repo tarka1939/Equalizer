@@ -117,6 +117,14 @@ struct EqState {
     std::atomic<float>            sample_rate{48000.f};
     std::atomic<uint32_t>         channels{2};
 
+    // Stream health, written by a backend that bridges two clocks (WASAPI:
+    // DriftBuffer's counters), read by get_state. `running`: audio is
+    // flowing through the pipeline right now. Zero / false elsewhere.
+    std::atomic<bool>     running{false};
+    std::atomic<uint64_t> underruns{0};
+    std::atomic<uint64_t> overruns{0};
+    std::atomic<uint32_t> latency_frames{0};
+
     EqState() : pending_ir(kMaxFirTaps, 0.0f) {
         pending_gains.fill(0.f);
         current_gains.fill(0.f);
