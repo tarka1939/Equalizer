@@ -37,8 +37,18 @@ if(EQUALIZER_BUILD_TESTS)
         target_link_libraries(ipc_server_tests PRIVATE Threads::Threads)
         add_test(NAME ipc_server_tests COMMAND ipc_server_tests)
     else()
-        message(STATUS
-            "ipc_server_tests: POSIX-only (Unix domain sockets) — skipping on Windows.")
+        # The same server over its Windows named pipe. The command set is
+        # shared code and stays covered by ipc_server_tests on POSIX.
+        add_executable(ipc_pipe_tests
+            tests/test_ipc_pipe.cpp
+            ipc_server.cpp
+            ipc_server.h
+            eq_state.h
+        )
+        target_include_directories(ipc_pipe_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+        target_compile_definitions(ipc_pipe_tests PRIVATE UNICODE _UNICODE)
+        target_link_libraries(ipc_pipe_tests PRIVATE Threads::Threads advapi32)
+        add_test(NAME ipc_pipe_tests COMMAND ipc_pipe_tests)
     endif()
 
     # wasapi_backend.h is currently a stub (Open() just logs and returns
