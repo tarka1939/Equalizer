@@ -99,3 +99,32 @@ def test_no_daemon_is_a_clean_error(tmp_path, capsys):
     export.write_preset(str(preset), "x", [0.0] * 10, 0.0)
     assert run(["send", "--preset", str(preset), "--socket", missing]) == 1
     assert "eq-daemon" in capsys.readouterr().out
+
+
+# -- loopback.py's model of what the daemon applies ---------------------------
+
+def test_loopback_models_a_daemon_preset_fir_and_channels(tmp_path):
+    sys.path.insert(0, str(ROOT / "CurveGen" / "tools"))
+    import loopback
+    import numpy as np
+    from curvegen import fir as fir_mod
+    p = layers.new_project(48000)
+    p["user"]["filters"] = [layers.make_filter("PK", 1000, 2.0, -6.0)]
+    p["curve"]["points"] = [[100.0, 0.0], [200.0, 4.0], [400.0, 0.0]]
+    preset = tmp_path / "p.json"
+    assert run(["layers", "--project", str(_save(p, tmp_path)), "--preset", str(preset)]) == 0
+    chans = loopback.parse_engine_preset(str(preset))
+    assert chans[0]["fir"][1] == 48000 and len(chans[0]["filters"]) == 1
+    g = np.array([200.0, 1000.0, 5000.0])
+    got = loopback.expected_db(chans[0], g, 48000) - chans[0]["preamp"]
+    taps, _ = chans[0]["fir"]
+    assert got[1] == pytest.approx(-6.0 + fir_mod.fir_response_db(np.asarray(taps), g, 48000)[1], abs=1e-6)
+    assert got[0] > 3.0                                  # the curve layer's +4 dB at 200 Hz
+    with pytest.raises(SystemExit, match="44100"):
+        loopback.expected_db(chans[0], g, 44100)          # taps only fit their own rate
+
+
+def _save(project, tmp_path):
+    path = tmp_path / "proj.json"
+    layers.save_project(project, str(path))
+    return path

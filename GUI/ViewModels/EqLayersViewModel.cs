@@ -704,46 +704,14 @@ public sealed class EqLayersViewModel : ReactiveObject
         }
         if (!await daemon.ConnectAsync(ct))
         {
-            Status = "Cannot connect to eq-daemon (/tmp/eq-daemon.sock). Is it running?";
+            Status = "Cannot connect to eq-daemon. Is it running? (Measure & Test: engine eq-daemon, Start session.)";
             return;
         }
-        if (preset.Fir is { } fir)
-        {
-            var before = await daemon.GetStateAsync(ct);
-            if (before is null || (int)Math.Round(before.SampleRate) != fir.SampleRate)
-            {
-                Status = before is null
-                    ? "eq-daemon did not answer get_state; nothing sent."
-                    : $"eq-daemon runs at {before.SampleRate:0} Hz; the curve's FIR is designed for {fir.SampleRate} Hz. " +
-                      "Nothing sent. Make the EQ project's sample rate match the daemon's (Auto-EQ on a measurement " +
-                      "at that rate sets it).";
-                return;
-            }
-        }
-        if (!await daemon.SetPreampAsync(preset.PreampDb, ct))
-        {
-            Status = "eq-daemon refused the preamp; nothing changed.";
-            return;
-        }
-        if (!await daemon.SetFiltersAsync(preset.Filters, preset.FilterChannels, preset.ChannelGainsDb, ct))
-        {
-            Status = $"eq-daemon refused the filter list (its curve is unchanged, its preamp is now {preset.PreampDb:+0.00;-0.00} dB).";
-            return;
-        }
-        bool firOk = preset.Fir is { } t ? await daemon.SetFirAsync(t.Taps, ct) : await daemon.ClearFirAsync(ct);
-        if (!firOk)
-        {
-            Status = $"eq-daemon refused {(preset.Fir is null ? "clear_fir" : "the curve's FIR")}; " +
-                     "its preamp and filters are the new ones, its FIR stage is unchanged.";
-            return;
-        }
-        var state = await daemon.GetStateAsync(ct);
-        int taps = preset.Fir?.Taps.Count ?? 0;
-        Status = state is { Curve: "filters" } && state.Filters.Length == preset.Filters.Count && state.FirLength == taps
-            ? $"eq-daemon now runs {preset.Describe()} ({Path.GetFileName(Path.GetDirectoryName(path))})."
-            : "Sent, but eq-daemon's get_state does not show that chain" +
-              (state is null ? " (no reply)."
-                             : $" (curve '{state.Curve}', {state.Filters.Length} filters, FIR {state.FirLength} taps).");
+        var (ok, msg) = await DaemonApply.SendAsync(daemon, preset, ct);
+        Status = ok ? msg.TrimEnd('.') + $" ({Path.GetFileName(Path.GetDirectoryName(path))})." : msg;
+        // In a daemon test session this is now the applied curve that
+        // "Measure AFTER + compare" judges against (its Equalizer APO twin).
+        if (ok && run.Report.FilePath("config") is { } cfg) _host.MarkDaemonApplied(cfg, path);
     });
 
     // ── Apply to the Windows APO (in-repo Equalizer.dll) ─────────────────────

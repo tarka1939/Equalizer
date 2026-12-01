@@ -28,6 +28,14 @@ public sealed class LiveTestSettings
     public string ApoPresetPath { get; set; } = "";
     public int Takes { get; set; } = 3;
     public int SmoothingIndex { get; set; } = 3;
+    /// <summary>What the tests run through: "eqapo" (Equalizer APO's config.txt,
+    /// the default) or "daemon" (eq-daemon: the output device is its source,
+    /// <see cref="DaemonSink"/> the DAC it renders to).</summary>
+    public string Engine { get; set; } = "eqapo";
+    public string DaemonSink { get; set; } = "";
+    public int DaemonLatencyMs { get; set; } = 40;
+    /// <summary>eq-daemon's binary; empty = found next to the GUI (dist\bin).</summary>
+    public string DaemonExe { get; set; } = "";
 
     public static string DefaultPath =>
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),

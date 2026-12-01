@@ -469,7 +469,7 @@ public class EqLayersTests : IDisposable
         Assert.Empty(_runner.Calls);
         Assert.Empty(_dialogs.Asked);
         Assert.Empty(daemon.Sent);
-        Assert.Contains("Windows", vm.Eq.Status);
+        Assert.Contains("no transport", vm.Eq.Status);
     }
 
     [Fact]

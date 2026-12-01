@@ -18,10 +18,10 @@ public partial class App : Application
             var window = new MainWindow();
             // The Measure & Test view model only reads its settings here; it
             // runs nothing (and plays nothing) until a button is pressed.
-            window.DataContext = new MainViewModel
-            {
-                Measure = new MeasureViewModel(new AvaloniaDialogService(window)),
-            };
+            var measure = new MeasureViewModel(new AvaloniaDialogService(window));
+            window.DataContext = new MainViewModel { Measure = measure };
+            // An eq-daemon the GUI started must not outlive it.
+            desktop.Exit += (_, _) => measure.Shutdown();
             desktop.MainWindow = window;
         }
         base.OnFrameworkInitializationCompleted();

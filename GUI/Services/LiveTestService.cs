@@ -155,7 +155,9 @@ public sealed class LiveTestService
         var p = _paths();
         var dir = Store.CreateRunDir($"curve-{opt.Mode}");
         var config = Path.Combine(dir, "curve.txt");
+        // The same correction as a version-2 preset too, for eq-daemon (DaemonPresetName).
         var cg = new List<string> { "-m", "curvegen.cli", "eqapo", "--ir", "--output", config,
+                                    "--preset", Path.Combine(dir, CurvePresetName),
                                     "--mode", opt.Mode, "--max-gain", F(opt.MaxGainDb) };
         if (beforeIrs.Count == 1)
             cg.AddRange(new[] { "--input", beforeIrs.Values.First() });
@@ -218,12 +220,28 @@ public sealed class LiveTestService
             Prepend(_paths().LiveTest, new[] { "l2configs", "--out-dir", dir }), _paths().ToolsDir, null, ct);
     }
 
+    /// <summary>The curve's version-2 preset, next to its curve.txt, for eq-daemon.</summary>
+    public const string CurvePresetName = "curve.json";
+
+    /// <param name="recordDevice">eq-daemon: record this endpoint's loopback (the
+    /// daemon's sink) instead of <paramref name="device"/>'s (its source), check the
+    /// daemon's drift counters around each take, and judge against
+    /// <paramref name="expectPreset"/> (what was sent to it) rather than a config.</param>
     public Task<RunEntry> LoopbackAsync(string testId, string device, string? expectConfig, double amp,
-                                        Action<string>? onLine, CancellationToken ct)
+                                        Action<string>? onLine, CancellationToken ct,
+                                        string? recordDevice = null, string? expectPreset = null)
     {
         var dir = Store.CreateRunDir($"loopback-{testId}");
         var args = new List<string> { "--device", device, "--amp", F(amp) };
-        if (!string.IsNullOrWhiteSpace(expectConfig))
+        if (!string.IsNullOrWhiteSpace(recordDevice))
+            args.AddRange(new[] { "--record", recordDevice, "--daemon" });
+        if (!string.IsNullOrWhiteSpace(expectPreset))
+        {
+            var copy = Path.Combine(dir, "expected_preset.json");
+            File.Copy(expectPreset, copy, overwrite: true);
+            args.AddRange(new[] { "--expect-preset", copy });
+        }
+        else if (!string.IsNullOrWhiteSpace(expectConfig))
         {
             // Keep the exact expectation with the result, so a reopened run says what it judged against.
             var copy = Path.Combine(dir, "expected_config.txt");

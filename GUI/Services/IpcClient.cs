@@ -304,5 +304,6 @@ public interface IDaemonClient : IDisposable
                                IReadOnlyList<double>? channelGainsDb, CancellationToken ct = default);
     Task<bool> SetFirAsync(IReadOnlyList<double> taps, CancellationToken ct = default);
     Task<bool> ClearFirAsync(CancellationToken ct = default);
+    Task<bool> SetEnabledAsync(bool enabled, CancellationToken ct = default);
     Task<DaemonState?> GetStateAsync(CancellationToken ct = default);
 }
