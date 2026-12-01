@@ -285,10 +285,12 @@ public sealed class LiveTestService
     /// corrects (--fir-max-hz); null or &lt;= 0 = the whole fit range.</param>
     /// <param name="fitSmoothing">--fit-smoothing (N for 1/N octave, or "var");
     /// null = the mode's default.</param>
+    /// <param name="notchDepthDb">Inverse mode: --notch-depth (0 = fill every dip);
+    /// null = the tool's default.</param>
     public async Task<RunEntry> AutoEqAsync(string ir, string project, int bands, int filters, double maxGainDb,
                                             bool harman, string? micCal, Action<string>? onLine, CancellationToken ct,
                                             string? target = null, string mode = "parametric", double? firMaxHz = null,
-                                            string? fitSmoothing = null)
+                                            string? fitSmoothing = null, double? notchDepthDb = null)
     {
         var p = _paths();
         var dir = Store.CreateRunDir("autoeq");
@@ -303,6 +305,7 @@ public sealed class LiveTestService
         };
         if (mode != "parametric" && firMaxHz is > 0) args.AddRange(new[] { "--fir-max-hz", F(firMaxHz.Value) });
         if (!string.IsNullOrWhiteSpace(fitSmoothing)) args.AddRange(new[] { "--fit-smoothing", fitSmoothing });
+        if (mode == "inverse" && notchDepthDb is { } nd) args.AddRange(new[] { "--notch-depth", F(nd) });
         args.AddRange(MinSnrArgs);
         args.AddRange(TargetArgs(target, harman));
         if (!string.IsNullOrWhiteSpace(micCal)) args.AddRange(new[] { "--mic-cal", micCal });

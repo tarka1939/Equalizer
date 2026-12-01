@@ -305,7 +305,20 @@ public sealed class EqLayersViewModel : ReactiveObject
             this.RaisePropertyChanged(nameof(AutoFirMode));
             this.RaisePropertyChanged(nameof(AutoUsesFilters));
             this.RaisePropertyChanged(nameof(AutoUsesFir));
+            this.RaisePropertyChanged(nameof(AutoIsInverse));
         }
+    }
+    public bool AutoIsInverse => _autoModeIndex == 2;
+
+    /// <summary>Inverse mode: a dip at least this deep below its surroundings and at
+    /// most 1/3 octave wide is a notch (a cancellation) and is not filled
+    /// (autoeq --notch-depth); 0 = fill every dip.</summary>
+    public const double DefaultNotchDepthDb = 6.0;
+    private double _notchDepthDb = DefaultNotchDepthDb;
+    public double NotchDepthDb
+    {
+        get => _notchDepthDb;
+        set => this.RaiseAndSetIfChanged(ref _notchDepthDb, double.IsFinite(value) ? Math.Clamp(value, 0, 40) : DefaultNotchDepthDb);
     }
     public string AutoMode => AutoModes[_autoModeIndex];
     /// <summary>The "fir" mode (wide filters + precise FIR) on or off.</summary>
@@ -358,7 +371,8 @@ public sealed class EqLayersViewModel : ReactiveObject
         }
         var run = await _host.Service.AutoEqAsync(ir, path, BandSet, AutoFilterCount, _host.MaxGainDb, _host.Harman,
                                                   _host.MicCal, null, ct, _host.Target,
-                                                  AutoMode, AutoFirMaxHz > 0 ? AutoFirMaxHz : null, FitSmoothing);
+                                                  AutoMode, AutoFirMaxHz > 0 ? AutoFirMaxHz : null, FitSmoothing,
+                                                  AutoIsInverse ? NotchDepthDb : null);
         _host.AddRun(run);
         if (run.Report.IsError) { Show(run); return; }
         _project = EqProject.Load(path);

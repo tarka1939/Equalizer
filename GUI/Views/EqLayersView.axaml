@@ -86,6 +86,10 @@
                         <TextBlock Text="FIR up to (Hz, 0 = all)" VerticalAlignment="Center" IsEnabled="{Binding AutoUsesFir}"/>
                         <NumericUpDown Value="{Binding AutoFirMaxHz}" Minimum="0" Maximum="20000" Increment="50" FormatString="0"
                                        Width="120" IsEnabled="{Binding AutoUsesFir}"/>
+                        <TextBlock Text="Skip notches (dB, 0 = off)" VerticalAlignment="Center" IsVisible="{Binding AutoIsInverse}"/>
+                        <NumericUpDown Value="{Binding NotchDepthDb}" Minimum="0" Maximum="40" Increment="1" FormatString="0"
+                                       Width="100" IsVisible="{Binding AutoIsInverse}"
+                                       ToolTip.Tip="A dip at least this deep below its surroundings and at most 1/3 octave wide is usually a cancellation: boosting does not fill it, it only costs headroom. Inverse mode leaves it alone; the chart shades it. 0 = fill every dip."/>
                         <Button Content="Auto-EQ from this IR" Command="{Binding AutoEqCommand}"/>
                     </StackPanel>
                     <ItemsControl ItemsSource="{Binding AutoFilters}">

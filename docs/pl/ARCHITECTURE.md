@@ -1432,9 +1432,19 @@ jeszcze nie domyślny. Kroki w stronę zamierzonego ustawienia, po kolei:
    tworzy obok nowe szczyty; odwrócić bez pre-ringingu da się tylko część
    minimalnofazową. Domyślne 1/24 oktawy, limit podbicia i martwe strefy to
    odpowiedź tego trybu na dwa pierwsze w warunkach bezechowych; prawdziwe
-   pomieszczenie wymaga przed nim pomiarów uśrednionych przestrzennie, a
-   notch przy 2,8 kHz z przebiegu 12:45 zabiera całe 12 dB podbicia (preamp
-   -11,9 dB).
+   pomieszczenie wymaga przed nim pomiarów uśrednionych przestrzennie. Z
+   pierwszego powodu tryb pomija teraz **notche** (2026-12-01,
+   `layers.find_notches`): dołek co najmniej `notch_depth` (6 dB,
+   `--notch-depth`, w zakładce EQ **Skip notches**, 0 = wyłączone) poniżej
+   średniej odpowiedzi z 1 oktawy i nie szerszy niż 1/3 oktawy jest przed
+   odwróceniem zastępowany tą średnią, więc korekcja podąża tam za
+   otaczającym kształtem. Szersze dołki to kształt głośnika lub
+   pomieszczenia i są wypełniane jak dotąd, a liczą się tylko dołki w
+   paśmie. Notche trafiają do `auto.notches`. Na przebiegu 12:45 znajduje
+   jeden, 2757-2895 Hz, głęboki na 11,6 dB, który zabierał całe 12 dB
+   podbicia: preamp zmienia się z -11,9 na -5,9 dB. Raport warstw
+   zacienia je, razem z martwymi strefami, na swoich wykresach
+   (`layers.correction_spans`, `"spans"` raportu).
 3. **Opcjonalna korekcja fazy.** FIR mieszanofazowy projektowany z
    zmierzonej odpowiedzi impulsowej (faza nadmiarowa odwracana tylko tam,
    gdzie jest wiarygodna, z oknem w czasie), z jawnym budżetem opóźnienia,

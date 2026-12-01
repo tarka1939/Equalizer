@@ -452,7 +452,10 @@ English paths below; every file has a Polish twin under `docs/pl/`.
   smoothing is a setting (`--fit-smoothing N|var`, defaults per mode in
   `layers.MODE_SMOOTHING`), and the parametric solver keeps a filter that
   fills a dip of `MIN_DIP_DB` or more even below `MIN_IMPROVEMENT_DB` — so
-  `--filters` is still a ceiling, not a count. The plan, in order, is in
+  `--filters` is still a ceiling, not a count. Inverse mode leaves narrow
+  notches alone (`layers.find_notches`, `--notch-depth`, 6 dB, <= 1/3 oct,
+  passband only, listed in `auto.notches`); the layers report shades them
+  and the dead zones as plot `"spans"`, which `PlotView` draws. The plan, in order, is in
   `ARCHITECTURE.md` §6.4 — keep it current when any step lands.
 - **`set_bands` and `set_filters` replace each other — last wins.** They are
   two ways of setting the one IIR curve, not two stacked stages;

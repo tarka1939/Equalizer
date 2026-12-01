@@ -640,7 +640,7 @@ def cmd_autoeq(args: argparse.Namespace) -> int:
               f"{valid[1]:.0f} Hz; outside it nothing is corrected")
     layers.fit_auto(project, freqs, sm, mode=args.mode, filters=args.filters,
                     max_gain=args.max_gain, smoothing=smoothing,
-                    min_dip=args.min_dip, max_cut=args.max_cut,
+                    min_dip=args.min_dip, max_cut=args.max_cut, notch_depth=args.notch_depth,
                     harman=args.harman, harman_blend=args.harman_blend,
                     target=_target(args),
                     q_range=list(args.q_range) if args.q_range else None,
@@ -659,6 +659,8 @@ def cmd_autoeq(args: argparse.Namespace) -> int:
                   f"{residual[-1][0]:.0f} Hz, {min(db):+.2f} to {max(db):+.2f} dB")
         else:
             print(" Precise part (FIR): none (the range is too narrow)")
+        for lo, hi, depth in project["auto"].get("notches", []):
+            print(f" Notch left alone: {lo:.0f}-{hi:.0f} Hz, {depth:.1f} dB deep")
     print()
     print(f" Preamp:    {layers.preamp_db(project):+.2f} dB (all layers)")
     print()
@@ -944,6 +946,11 @@ def main(argv: "list[str] | None" = None) -> None:
     p_auto.add_argument("--max-cut", type=float, default=None, metavar="DB",
                         help=f"inverse mode: deepest cut (default {layers.INVERSE_MAX_CUT_DB:g} dB; "
                              "boosts stay within --max-gain)")
+    p_auto.add_argument("--notch-depth", type=float, default=None, metavar="DB",
+                        help=f"inverse mode: leave alone a dip at least DB below its surroundings "
+                             f"and at most 1/{round(1 / layers.NOTCH_MAX_WIDTH_OCT)} octave wide (a "
+                             f"cancellation boost cannot fill); default {layers.NOTCH_DEPTH_DB:g}, "
+                             "0 = fill every dip")
     p_auto.add_argument("--fit-smoothing", type=_smoothing_arg, default=None, metavar="N|var",
                         help=SMOOTHING_HELP + "default " + ", ".join(
                             f"{k} {v}" for k, v in layers.MODE_SMOOTHING.items()))

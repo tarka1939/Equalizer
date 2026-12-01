@@ -101,6 +101,17 @@ public sealed class PlotSpec
     [JsonPropertyName("y_max")]   public double? YMax { get; set; }
     [JsonPropertyName("series")]  public List<SeriesSpec> Series { get; set; } = new();
     [JsonPropertyName("hlines")]  public List<HLineSpec> HLines { get; set; } = new();
+    /// <summary>Shaded x ranges: where the auto-EQ corrects nothing ("dead"), a notch it left alone ("notch").</summary>
+    [JsonPropertyName("spans")]   public List<SpanSpec> Spans { get; set; } = new();
+}
+
+public sealed class SpanSpec
+{
+    [JsonPropertyName("x0")]    public double X0 { get; set; }
+    [JsonPropertyName("x1")]    public double X1 { get; set; }
+    [JsonPropertyName("label")] public string Label { get; set; } = "";
+    /// <summary>dead | notch</summary>
+    [JsonPropertyName("kind")]  public string Kind { get; set; } = "dead";
 }
 
 public sealed class SeriesSpec

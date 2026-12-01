@@ -325,6 +325,30 @@ public class EqLayersTests : IDisposable
         call = Assert.Single(_runner.Calls);
         Assert.Equal("parametric", FakeRunner.Arg(call, "--mode"));
         Assert.Equal("24", FakeRunner.Arg(call, "--fit-smoothing"));
+        Assert.Null(FakeRunner.Arg(call, "--notch-depth"));            // inverse mode only
+        Assert.False(vm.Eq.AutoIsInverse);
+
+        _runner.Calls.Clear();
+        vm.Eq.AutoModeIndex = 2;
+        Assert.True(vm.Eq.AutoIsInverse);
+        Assert.Equal(6, vm.Eq.NotchDepthDb);
+        vm.Eq.NotchDepthDb = 0;                                         // fill every dip
+        await vm.Eq.AutoEqAsync();
+        Assert.Equal("0", FakeRunner.Arg(Assert.Single(_runner.Calls), "--notch-depth"));
+        vm.Eq.NotchDepthDb = 99;
+        Assert.Equal(40, vm.Eq.NotchDepthDb);
+    }
+
+    [Fact]
+    public void ThePlotModel_ReadsShadedSpans()
+    {
+        var spec = System.Text.Json.JsonSerializer.Deserialize<PlotSpec>(
+            "{\"title\":\"EQ layers\",\"series\":[],\"spans\":[{\"x0\":10,\"x1\":42,\"kind\":\"dead\"," +
+            "\"label\":\"not corrected\"},{\"x0\":2700,\"x1\":2900,\"kind\":\"notch\",\"label\":\"notch\"}]}")!;
+        Assert.Equal(2, spec.Spans.Count);
+        Assert.Equal(("dead", 10.0, 42.0), (spec.Spans[0].Kind, spec.Spans[0].X0, spec.Spans[0].X1));
+        Assert.Equal("notch", spec.Spans[1].Kind);
+        Assert.Empty(System.Text.Json.JsonSerializer.Deserialize<PlotSpec>("{\"title\":\"x\"}")!.Spans);
     }
 
     [Fact]

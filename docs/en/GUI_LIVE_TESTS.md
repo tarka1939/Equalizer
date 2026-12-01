@@ -125,6 +125,12 @@ plays nothing.
     **FIR up to (Hz, 0 = all)**, and Equalizer APO gets it as a
     `GraphicEQ` line. Neither has been measured in a room yet: measure
     AFTER (step 10) with it and with the default fit before keeping it.
+  - **Skip notches (dB, 0 = off)**, inverse only: a dip at least this deep
+    below its surroundings and at most 1/3 octave wide (usually a
+    cancellation, which boost cannot fill) is left alone. Default 6.
+  - The charts shade what the auto-EQ leaves alone: grey for the dead zones
+    (the speaker's roll-off and where the measurement was below the noise
+    threshold), amber for a skipped notch.
   - **Fit to** sets how finely the fit follows the measurement: 1/3 to
     1/48 octave, or variable (1/48 in the bass, 1/3 above 10 kHz). Mode
     default is 1/3 for parametric, 1/12 for wide + FIR and 1/24 for

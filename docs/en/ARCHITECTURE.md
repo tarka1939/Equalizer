@@ -1347,8 +1347,19 @@ default. Moving towards the intended default, in order:
    peaks beside it; only the minimum-phase part can be inverted without
    pre-ringing. The 1/24-octave default, the boost cap and the dead zones
    are this mode's answer to the first two in an anechoic setup; a real
-   room needs spatially averaged measurements before it, and the 2.8 kHz
-   notch of the 12:45 run takes the whole 12 dB boost (preamp -11.9 dB).
+   room needs spatially averaged measurements before it. For the first
+   reason the mode now leaves **notches** alone (2026-12-01,
+   `layers.find_notches`): a dip at least `notch_depth` (6 dB,
+   `--notch-depth`, the EQ tab's **Skip notches**, 0 = off) below the
+   response's 1-octave average and at most 1/3 octave wide is replaced by
+   that average before the response is flipped, so the correction there
+   follows the surrounding shape. Wider dips are the speaker's or the
+   room's shape and are filled as before, and only dips inside the
+   passband count. The notches go to `auto.notches`. On the 12:45 run it
+   finds one, 2757-2895 Hz, 11.6 dB deep, which had taken the whole 12 dB
+   boost: the preamp goes from -11.9 to -5.9 dB. The layers report shades
+   them, and the dead zones, on its charts (`layers.correction_spans`,
+   the report's `"spans"`).
 3. **Optional phase correction.** A mixed-phase FIR designed from the
    measured impulse response (excess phase inverted only where it is
    reliable, windowed in time), with an explicit latency budget the user

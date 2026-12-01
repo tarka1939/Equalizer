@@ -130,6 +130,13 @@ Niczego nie odtwarza.
     jako linię `GraphicEQ`. Żaden nie został jeszcze zmierzony w
     pomieszczeniu: przed zostawieniem zmierz AFTER (krok 10) z nim i z
     domyślnym dopasowaniem.
+  - **Skip notches (dB, 0 = off)**, tylko inverse: dołek co najmniej tak
+    głęboki względem otoczenia i nie szerszy niż 1/3 oktawy (zwykle
+    znoszenie się ścieżek, którego podbicie nie wypełni) zostaje pominięty.
+    Domyślnie 6.
+  - Wykresy zacieniają to, czego auto-EQ nie rusza: na szaro martwe strefy
+    (opadanie głośnika i miejsca, gdzie pomiar był poniżej progu szumu), na
+    bursztynowo pominięty notch.
   - **Fit to** ustala, jak dokładnie dopasowanie podąża za pomiarem: od 1/3
     do 1/48 oktawy albo zmienne (1/48 w basie, 1/3 powyżej 10 kHz).
     Domyślnie 1/3 dla parametrycznego, 1/12 dla wide + FIR i 1/24 dla
