@@ -755,6 +755,29 @@ smooth_octave               optional Harman)       joint refine of
   -5.3 dB. `eqapo --rolloff-db 0` corrects the whole range again;
   `tests/test_rolloff.py` rebuilds that speaker.
 
+  **What the measurement did not hear above the room is a dead zone too.**
+  The level rule cannot tell a speaker's dip from noise it measured instead
+  of the speaker. So `capture.measure_take` records `SILENCE_S` (2 s,
+  `livetest capture --silence`) of silence before every take and writes,
+  next to the IR, `<stem>.snr.json` (`measurement.noise_spectra` /
+  `write_snr`): the 1/6-octave spectrum of that silence and of the
+  recording while the test signal played. `measurement.snr_range` walks
+  outward from the mid band, as `passband` does, to where the speaker is
+  less than `DEFAULT_MIN_SNR_DB` (10 dB) above the background, and
+  `flatten.passband(..., valid_hz=)` never reaches past that. Every fit
+  reads it: `eqapo` / `measure` through `--min-snr` (0 = ignore the
+  sidecar), `autoeq` through `layers.attach_measurement`, which stores the
+  ratio and `valid_hz` in the project's measurement, and `fit_auto`, which
+  uses them (and records them in the auto settings) for every mode. The
+  ratio is the recording's, before the deconvolution's processing gain, so
+  it is the cautious one: the IR is cleaner than it says. A range disjoint
+  from the level passband is ignored (the noise data is wrong then), and an
+  IR without a sidecar (every one measured before 2026-12-01) is fitted as
+  before. `tests/test_noise_floor.py`. The capture report plots the two
+  spectra and every take's ratio, and every measurement report (capture
+  and analyze) the impulse response: the impulse around its peak and its
+  energy-time curve (`livetest.ir_plots`).
+
   **The auto-EQ treats the passband edges as "don't care", and may use
   shelves.** Fading the *target* to 0 at an edge (what the graphic solver and
   the FIR residual still do) leaves a cliff, and a parametric fit chases it:

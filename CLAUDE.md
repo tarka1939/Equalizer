@@ -278,6 +278,14 @@ English paths below; every file has a Polish twin under `docs/pl/`.
   cancelling pair on (F23). It may also return LSC / HSC shelves
   (`ParametricCurve.types`): anything that turns its result into filters must
   read the type, not assume PK. Default 15 filters.
+- **An IR's `<stem>.snr.json` is part of the measurement.** `capture.measure_take`
+  records 2 s of silence before every take and writes the background noise
+  against the signal next to the IR; `flatten.passband(valid_hz=)` then keeps
+  every fit (all modes, `eqapo`, `measure`, `autoeq`; `--min-snr`, 0 = off)
+  out of what was not 10 dB above the room. A copied or renamed IR without
+  its sidecar is fitted as before, so noise can be "corrected" again. New
+  code that finds the speaker's range must take `valid_hz`, not just the
+  level rule. `tests/test_noise_floor.py`, `ARCHITECTURE.md` §6.
 - **Channel level imbalance is a gain, not a filter, and is off by default.**
   `--match-channels` trims louder channels down to the quietest via a `Preamp`
   line inside each channel block. Don't try to implement it by referencing the

@@ -797,6 +797,29 @@ smooth_octave               optional Harman)       joint refine of
   `eqapo --rolloff-db 0` znów koryguje cały zakres; `tests/test_rolloff.py`
   odtwarza ten głośnik.
 
+  **To, czego pomiar nie usłyszał ponad tłem pomieszczenia, też jest martwą
+  strefą.** Reguła poziomu nie odróżni dołka głośnika od szumu zmierzonego
+  zamiast głośnika. Dlatego `capture.measure_take` przed każdym pomiarem
+  nagrywa `SILENCE_S` (2 s, `livetest capture --silence`) ciszy i zapisuje
+  obok IR plik `<nazwa>.snr.json` (`measurement.noise_spectra` /
+  `write_snr`): widmo tej ciszy i nagrania podczas sygnału testowego, oba
+  wygładzone do 1/6 oktawy. `measurement.snr_range` idzie od pasma
+  środkowego na zewnątrz, tak jak `passband`, do miejsca, gdzie głośnik jest
+  mniej niż `DEFAULT_MIN_SNR_DB` (10 dB) ponad tłem, a
+  `flatten.passband(..., valid_hz=)` nigdy nie sięga dalej. Czyta to każde
+  dopasowanie: `eqapo` / `measure` przez `--min-snr` (0 = pomiń plik szumu),
+  `autoeq` przez `layers.attach_measurement`, które zapisuje stosunek i
+  `valid_hz` w pomiarze projektu, oraz `fit_auto`, które używa ich (i zapisuje
+  je w ustawieniach warstwy auto) w każdym trybie. Jest to stosunek dla
+  nagrania, przed zyskiem przetwarzania dekonwolucji, więc ostrożny: IR jest
+  czystsza, niż on wskazuje. Zakres rozłączny z pasmem z reguły poziomu jest
+  pomijany (wtedy błędne są dane szumu), a IR bez pliku szumu (każda
+  zmierzona przed 2026-12-01) jest dopasowywana jak dotąd.
+  `tests/test_noise_floor.py`. Raport pomiaru (capture) pokazuje oba widma i
+  stosunek dla każdego pomiaru, a każdy raport pomiarowy (capture i analyze)
+  odpowiedź impulsową: sam impuls wokół szczytu i jego krzywą energia-czas
+  (`livetest.ir_plots`).
+
   **Auto-EQ traktuje krawędzie pasma jako „obojętne” i może używać półek.**
   Wygaszenie *celu* do 0 na krawędzi (co nadal robią solver graficzny i reszta
   FIR) zostawia urwisko, a dopasowanie parametryczne za nim goni: w sztucznym

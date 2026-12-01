@@ -93,6 +93,7 @@ def _target_curve(
     target=None,
     rolloff_db: Optional[float] = ROLLOFF_DB,
     max_boost_db: Optional[float] = None,
+    valid_hz: Optional[Tuple[float, float]] = None,
 ) -> np.ndarray:
     """
     The correction curve we *want* the EQ to produce, in dB, evaluated at
@@ -118,7 +119,9 @@ def _target_curve(
 
     Past the speaker's own passband (`passband`, `rolloff_db` below the mid
     band; None or 0 = the whole range) the wanted correction fades to 0, and
-    no point asks for more than `max_boost_db` of boost.
+    no point asks for more than `max_boost_db` of boost. `valid_hz` (from
+    the noise recorded before the measurement, measurement.snr_range) narrows
+    that range further: outside it the speaker was not heard above the room.
     """
     if target is None:
         log_freqs = np.log10(np.maximum(freqs, 1e-6))
@@ -137,8 +140,8 @@ def _target_curve(
     # is not a dip to fill: a live run asked for +33 dB at 20 Hz and +60 dB at
     # 20 kHz, the parametric solver stacked +12 dB bells there, and the
     # auto-preamp came out at -56 dB -- a muted speaker.
-    if rolloff_db:
-        want = want * passband_weight(at_hz, freqs, magnitude_db, rolloff_db)
+    if rolloff_db or valid_hz:
+        want = want * passband_weight(at_hz, freqs, magnitude_db, rolloff_db, valid_hz)
     # And never ask the EQ for more boost than one filter may give: stacked
     # bells add up, and the preamp has to pay for their sum.
     if max_boost_db is not None:
@@ -147,7 +150,8 @@ def _target_curve(
 
 
 def passband(freqs: np.ndarray, magnitude_db: np.ndarray,
-             rolloff_db: float = ROLLOFF_DB) -> Tuple[float, float]:
+             rolloff_db: Optional[float] = ROLLOFF_DB,
+             valid_hz: Optional[Tuple[float, float]] = None) -> Tuple[float, float]:
     """(low, high) edges of what the measured speaker plays, found by walking
     outward from the mid band (200 Hz - 2 kHz, whose median is the reference)
     until the 1/3-octave level first falls `rolloff_db` below it. Whatever
@@ -155,7 +159,21 @@ def passband(freqs: np.ndarray, magnitude_db: np.ndarray,
     (2026-11-30) the noise floor rose again to -7.5 dB at 25 Hz, below a
     speaker that ends at 45 Hz, and taking the *lowest* frequency within
     `rolloff_db` put the edge at 3 Hz, so the auto-EQ boosted the roll-off by
-    12 dB. A dip inside the mid band never ends the passband."""
+    12 dB. A dip inside the mid band never ends the passband.
+
+    `valid_hz` is where the measurement is above the background noise
+    (measurement.snr_range, from the silence recorded before the take); the
+    passband never reaches past it. `rolloff_db` None or 0 turns the level
+    rule off, leaving only `valid_hz` (or the whole range)."""
+    lo, hi = _level_passband(freqs, magnitude_db, rolloff_db)
+    if valid_hz:
+        v_lo, v_hi = float(valid_hz[0]), float(valid_hz[1])
+        if v_lo < hi and v_hi > lo:          # disjoint: the noise data is wrong; ignore it
+            lo, hi = max(lo, v_lo), min(hi, v_hi)
+    return lo, hi
+
+
+def _level_passband(freqs, magnitude_db, rolloff_db) -> Tuple[float, float]:
     f = np.asarray(freqs, dtype=float)
     m = np.asarray(magnitude_db, dtype=float)
     ok = f > 0
@@ -165,6 +183,8 @@ def passband(freqs: np.ndarray, magnitude_db: np.ndarray,
     grid = np.geomspace(max(f.min(), 1.0), f.max(), int(np.log2(f.max() / max(f.min(), 1.0)) * 12) + 2)
     lvl = np.interp(np.log10(grid), np.log10(f), m)
     lvl = np.convolve(np.pad(lvl, 2, mode="edge"), np.ones(5) / 5, mode="valid")  # ~1/3 octave
+    if not rolloff_db:
+        return float(grid[0]), float(grid[-1])
     mid = (grid >= 200) & (grid <= 2000)
     ref = float(np.median(lvl[mid])) if np.any(mid) else float(np.median(lvl))
     ok_lvl = lvl >= ref - float(rolloff_db)
@@ -183,7 +203,8 @@ def passband(freqs: np.ndarray, magnitude_db: np.ndarray,
 
 
 def passband_fit(at_hz: np.ndarray, freqs: np.ndarray, magnitude_db: np.ndarray,
-                 want_db: np.ndarray, rolloff_db: float = ROLLOFF_DB):
+                 want_db: np.ndarray, rolloff_db: Optional[float] = ROLLOFF_DB,
+                 valid_hz: Optional[Tuple[float, float]] = None):
     """(target, weight) for a solver that takes weights (the auto-EQ):
     `want_db` inside `passband`, 0 dB outside it, and a weight that is 0 at
     each edge and 1 from ROLLOFF_TAPER_OCT away on either side. The fit holds
@@ -192,7 +213,7 @@ def passband_fit(at_hz: np.ndarray, freqs: np.ndarray, magnitude_db: np.ndarray,
     the target itself to 0 (passband_weight) leaves a cliff to chase: live
     run 14 had +5.6 dB wanted at 15 kHz and 0 at 18 kHz, and the solver spent
     a +9.5 / -8.3 dB pair on it (F23)."""
-    lo, hi = passband(freqs, magnitude_db, rolloff_db)
+    lo, hi = passband(freqs, magnitude_db, rolloff_db, valid_hz)
     at = np.maximum(np.asarray(at_hz, dtype=float), 1e-6)
     inside = (at >= lo) & (at <= hi)
     target = np.where(inside, np.asarray(want_db, dtype=float), 0.0)
@@ -209,10 +230,11 @@ def passband_fit(at_hz: np.ndarray, freqs: np.ndarray, magnitude_db: np.ndarray,
 
 
 def passband_weight(at_hz: np.ndarray, freqs: np.ndarray, magnitude_db: np.ndarray,
-                    rolloff_db: float = ROLLOFF_DB) -> np.ndarray:
+                    rolloff_db: Optional[float] = ROLLOFF_DB,
+                    valid_hz: Optional[Tuple[float, float]] = None) -> np.ndarray:
     """0 outside `passband`, 1 from ROLLOFF_TAPER_OCT inside each edge on,
     a raised cosine in log-f between."""
-    lo, hi = passband(freqs, magnitude_db, rolloff_db)
+    lo, hi = passband(freqs, magnitude_db, rolloff_db, valid_hz)
     at = np.maximum(np.asarray(at_hz, dtype=float), 1e-6)
     margin = np.minimum(np.log2(at / lo), np.log2(hi / at))   # octaves inside
     x = np.clip(margin / ROLLOFF_TAPER_OCT, 0.0, 1.0)
@@ -326,6 +348,7 @@ def compute_correction(
     solver: str = "cascade",
     target=None,
     rolloff_db: Optional[float] = ROLLOFF_DB,
+    valid_hz: Optional[Tuple[float, float]] = None,
 ) -> Tuple[np.ndarray, float]:
     """
     Compute per-band correction gains that flatten the measured response.
@@ -398,7 +421,7 @@ def compute_correction(
         # module's docstring. Kept so the defect stays reproducible.
         gains_db = np.clip(
             _target_curve(bands, freqs, magnitude_db, use_harman_target, harman_blend,
-                          target, rolloff_db=rolloff_db),
+                          target, rolloff_db=rolloff_db, valid_hz=valid_hz),
             -max_gain_db, max_gain_db,
         )
     elif solver == "cascade":
@@ -409,7 +432,8 @@ def compute_correction(
         gains_db = solve_cascade_gains(
             target_hz,
             _target_curve(target_hz, freqs, magnitude_db, use_harman_target, harman_blend,
-                          target, rolloff_db=rolloff_db, max_boost_db=max_gain_db),
+                          target, rolloff_db=rolloff_db, max_boost_db=max_gain_db,
+                          valid_hz=valid_hz),
             bands, q=q, sample_rate=sr, max_gain_db=max_gain_db,
         )
     else:

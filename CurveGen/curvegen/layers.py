@@ -52,8 +52,10 @@ Project file (JSON, ``"format": "curvegen-eq-project"``, ``"version": 1``)
       "preamp_db": "auto",                   # or a number (dB, <= 0 advised)
       "measurement": {                       # optional; what "auto" was fitted to
         "ir": "before_L.wav", "channel": 0, "mic_cal": null,
-        "freqs": [...], "magnitude_db": [...]   # 1/3-oct smoothed, 1 kHz = 0 dB
-      },
+        "freqs": [...], "magnitude_db": [...],  # 1/3-oct smoothed, 1 kHz = 0 dB
+        "snr": {"freqs": [...], "snr_db": [...], "min_snr_db": 10},  # optional: the
+        "valid_hz": [lo, hi]                    # IR's noise sidecar, and where it is
+      },                                        # above min_snr_db (else null)
       "auto":    {"enabled": true,
                   "settings": {"mode": "parametric",   # or "fir"
                                "filters": 10, "max_gain": 12.0, "harman": false,
@@ -447,13 +449,22 @@ def fit_auto(project: Dict, freqs: np.ndarray, magnitude_db: np.ndarray, **setti
     ``auto.residual``: points 1/48 octave apart that the engine runs as part
     of its FIR and Equalizer APO as a ``GraphicEQ:`` line. The residual is
     fitted to all the filters; switching one off later does not refit it.
+
+    `valid_hz` (lo, hi) is where the measurement is above the background
+    noise; by default the project's measurement's (attach_measurement reads
+    it from the IR's noise sidecar), None = no limit. Outside it every mode
+    treats the response as a dead zone, like the speaker's roll-off.
     """
     target = settings.pop("target", None)
     mode = settings.pop("mode", None) or "parametric"
     if mode not in AUTO_MODES:
         raise ValueError(f"mode must be one of {AUTO_MODES}, got {mode!r}")
+    valid = settings.pop("valid_hz", "project")
+    if valid == "project":
+        valid = (project.get("measurement") or {}).get("valid_hz")
+    valid = [float(valid[0]), float(valid[1])] if valid else None
     if mode == "inverse":
-        return _fit_inverse(project, freqs, magnitude_db, target, settings)
+        return _fit_inverse(project, freqs, magnitude_db, target, settings, valid)
     fir_mode = mode == "fir"
     s = {"mode": mode,
          "filters": FIR_MODE_FILTERS if fir_mode else parametric.DEFAULT_FILTERS,
@@ -465,6 +476,7 @@ def fit_auto(project: Dict, freqs: np.ndarray, magnitude_db: np.ndarray, **setti
          "min_dip": parametric.MIN_DIP_DB}
     s.update({k: v for k, v in settings.items() if v is not None})
     s["target"] = target.to_dict() if target is not None else None
+    s["valid_hz"] = valid
     broad_db = magnitude_db
     if fir_mode:
         _, broad_db = measurement.smooth_octave(np.asarray(freqs, dtype=float),
@@ -476,7 +488,8 @@ def fit_auto(project: Dict, freqs: np.ndarray, magnitude_db: np.ndarray, **setti
         max_gain_db=float(s["max_gain"]), use_harman_target=bool(s["harman"]),
         harman_blend=float(s["harman_blend"]), auto_preamp=False,
         sample_rate=float(project["sample_rate"]), target=target,
-        min_dip_db=None if s["min_dip"] in (None, 0) else float(s["min_dip"]))
+        min_dip_db=None if s["min_dip"] in (None, 0) else float(s["min_dip"]),
+        valid_hz=valid)
     project["auto"]["settings"] = s
     project["auto"]["filters"] = [
         make_filter(t, fc, q, g)
@@ -491,7 +504,8 @@ def fit_auto(project: Dict, freqs: np.ndarray, magnitude_db: np.ndarray, **setti
 
 
 def _fit_inverse(project: Dict, freqs: np.ndarray, magnitude_db: np.ndarray,
-                 target: Optional[TargetCurve], settings: Dict) -> Dict:
+                 target: Optional[TargetCurve], settings: Dict,
+                 valid: Optional[List[float]] = None) -> Dict:
     """The "inverse" auto layer: no filters, the whole correction as the
     residual (an FIR in the engine, a GraphicEQ line in Equalizer APO).
 
@@ -509,6 +523,7 @@ def _fit_inverse(project: Dict, freqs: np.ndarray, magnitude_db: np.ndarray,
          "smoothing": MODE_SMOOTHING["inverse"]}
     s.update({k: v for k, v in settings.items() if v is not None and k in s})
     s["target"] = target.to_dict() if target is not None else None
+    s["valid_hz"] = valid
     project["auto"]["settings"] = s
     project["auto"]["filters"] = []
     project["auto"]["residual"] = {"points": _residual_points(
@@ -528,8 +543,9 @@ def _residual_points(broad: List[Dict], freqs: np.ndarray, magnitude_db: np.ndar
         return []
     n = int(math.ceil(math.log2(hi / lo) * RESIDUAL_POINTS_PER_OCTAVE)) + 1
     grid = np.geomspace(lo, hi, n)
+    valid = s.get("valid_hz")
     want = _target_curve(grid, np.asarray(freqs, dtype=float), np.asarray(magnitude_db, dtype=float),
-                         bool(s["harman"]), float(s["harman_blend"]), target)
+                         bool(s["harman"]), float(s["harman_blend"]), target, valid_hz=valid)
     have = np.zeros_like(grid)
     for f in broad:
         have += filter_response_db(grid, f, sr)
@@ -538,7 +554,8 @@ def _residual_points(broad: List[Dict], freqs: np.ndarray, magnitude_db: np.ndar
     # range only: centring over the dead zones too moved them by the mean
     # (-1.8 dB below 46 Hz on a 2026-11-30 inverse fit).
     from .flatten import passband
-    p_lo, p_hi = passband(np.asarray(freqs, dtype=float), np.asarray(magnitude_db, dtype=float))
+    p_lo, p_hi = passband(np.asarray(freqs, dtype=float), np.asarray(magnitude_db, dtype=float),
+                          valid_hz=valid)
     inside = (grid >= p_lo) & (grid <= p_hi)
     mean = np.mean(r[inside]) if np.any(inside) else np.mean(r)
     # ... and blended out over RESIDUAL_TAPER_OCT past each edge, so a dead
@@ -572,12 +589,17 @@ def project_target(project: Dict) -> Optional[TargetCurve]:
 
 def attach_measurement(project: Dict, ir_path: str, channel: int = 0,
                        mic_cal: Optional[str] = None, fraction: float = 1 / 3,
-                       smoothing=None):
+                       smoothing=None, min_snr_db: Optional[float] = measurement.DEFAULT_MIN_SNR_DB):
     """Load an IR (with optional mic calibration), store its view in the project.
 
     Returns (freqs, smoothed_db) at full resolution, for fit_auto. What is
     stored is a 1 kHz-referenced copy on a 400-point log grid -- enough to
     plot "measured" and "predicted" without the WAV.
+
+    If the IR has a noise sidecar (measurement.load_snr: the silence recorded
+    before the take), its signal-to-noise ratio is stored too, and "valid_hz"
+    is where that is at least `min_snr_db` (measurement.snr_range); fit_auto
+    leaves the rest alone. `min_snr_db` None or 0 ignores the sidecar.
     """
     freqs, mag, sr = measurement.load_impulse_response(ir_path, channel)
     if mic_cal:
@@ -593,7 +615,17 @@ def attach_measurement(project: Dict, ir_path: str, channel: int = 0,
         "ir_sample_rate": int(sr),
         "freqs": [round(float(x), 2) for x in grid],
         "magnitude_db": [round(float(v), 3) for v in np.interp(grid, freqs, sm) - ref],
+        "valid_hz": None,
     }
+    snr = measurement.load_snr(ir_path) if min_snr_db else None
+    if snr is not None:
+        lo, hi = measurement.snr_range(snr["freqs"], snr["snr_db"], float(min_snr_db))
+        project["measurement"]["snr"] = {
+            "freqs": [round(float(x), 2) for x in grid],
+            "snr_db": [round(float(v), 2) for v in
+                       np.interp(np.log10(grid), np.log10(snr["freqs"]), snr["snr_db"])],
+            "min_snr_db": float(min_snr_db)}
+        project["measurement"]["valid_hz"] = [round(lo, 1), round(hi, 1)]
     return freqs, sm
 
 
@@ -759,6 +791,21 @@ def plot_report(project: Dict) -> Dict:
             summary.append(f"Deviation from the target, 100 Hz-10 kHz (RMS, level removed): "
                            f"measured {tb:.2f} dB, predicted {ta:.2f} dB")
             data.update(rms_measured_vs_target_db=tb, rms_predicted_vs_target_db=ta)
+        snr = m.get("snr")
+        if snr:
+            thr = float(snr.get("min_snr_db", measurement.DEFAULT_MIN_SNR_DB))
+            plots.append({"title": "Signal-to-noise ratio of the measurement "
+                                   "(silence recorded before the take)",
+                          "x_label": "Frequency (Hz)", "y_label": "SNR (dB)", "log_x": True,
+                          "series": [{"name": "speaker above the background", "x": snr["freqs"],
+                                      "y": snr["snr_db"], "style": "solid"}],
+                          "hlines": [{"y": thr, "label": f"dead zone below {thr:g} dB"}]})
+        if m.get("valid_hz"):
+            lo, hi = m["valid_hz"]
+            summary.append(f"Above the noise ({snr.get('min_snr_db', '?') if snr else '?'} dB SNR): "
+                           f"{lo:.0f} Hz - {hi / 1000:.1f} kHz; outside it the auto-EQ "
+                           "corrects nothing")
+            data["valid_hz"] = [lo, hi]
     return {"schema": "eq-livetest-report/1", "kind": "layers", "title": "EQ layers",
             "verdict": "info", "summary": summary, "criteria": [], "plots": plots,
             "files": {}, "data": data}

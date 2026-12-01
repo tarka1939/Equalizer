@@ -35,6 +35,7 @@ from sweep import make_sweep, inverse_filter, deconvolve
 sys.path.insert(1, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 from curvegen import excitation as exc  # noqa: E402
 from curvegen import channels  # noqa: E402
+from curvegen import measurement as exc_measurement  # noqa: E402
 
 DUR, F1, F2 = 6.0, 20.0, 20000.0
 # The measurement sweep runs past F2, to this fraction of Nyquist. Its fade-out
@@ -47,6 +48,13 @@ SWEEP_TOP = 0.95
 # at 44.1 kHz (top 20.95 kHz) 20 kHz is clear of it. A 50 ms fade on a 6 s
 # 20 Hz-21 kHz sweep spans 6%.
 SWEEP_FADE_OUT_RATIO = 1.02
+# Silence recorded before every take (seconds): the background noise the
+# take's signal-to-noise ratio, per frequency, is measured against
+# (measurement.noise_spectra; written next to the IR as <stem>.snr.json). The
+# auto-EQ leaves alone what the speaker did not rise above it. Its first
+# SILENCE_SKIP_S (the devices starting) and last SILENCE_GUARD_S are not used.
+SILENCE_S = 2.0
+SILENCE_SKIP_S, SILENCE_GUARD_S = 0.1, 0.05
 
 
 def sweep_f2(sr):
@@ -277,7 +285,7 @@ def recover_ir(e, recorded, sr, pre):
     return res["ir"], {"freqs": res["freqs"], "coherence": res["coherence"]}
 
 
-def measure_take(out_wav, amp=0.10, pre=0.5, post=1.0, channel=None, out_channels=OUT_CHANNELS,
+def measure_take(out_wav, amp=0.10, pre=SILENCE_S, post=1.0, channel=None, out_channels=OUT_CHANNELS,
                  devices=None, dur=DUR, method="sweep", noise="pink", mls_order=MLS_ORDER,
                  noise_dur=NOISE_DUR, pre_eq=None):
     """Play an excitation, record, recover the IR, write it; return (ir, stats).
@@ -285,8 +293,12 @@ def measure_take(out_wav, amp=0.10, pre=0.5, post=1.0, channel=None, out_channel
     `stats` holds what measure() prints -- input peak, SNR, clipping -- as
     numbers, for tools that report them (livetest.py). `channel` = None means
     all output channels. `method` is sweep (Farina), mls or noise (H1, pink
-    or white); every method's peak is at most `amp`.
+    or white); every method's peak is at most `amp`. The first `pre` seconds
+    are silence: the background noise, whose spectrum against the signal's
+    goes next to the IR (measurement.write_snr) and into `stats` (snr_*).
     """
+    if not 0.5 <= float(pre) <= 30.0:
+        raise SystemExit(f"silence before the take {pre} s outside 0.5..30 s")
     out_dev, in_dev, sr, extra = devices or open_devices(out_channels=out_channels)
     out_channels = output_channels(out_dev, out_channels)
     e = make_excitation(method, sr, dur, noise, mls_order, noise_dur=noise_dur)
@@ -319,18 +331,28 @@ def measure_take(out_wav, amp=0.10, pre=0.5, post=1.0, channel=None, out_channel
     r = mic(rec).astype(np.float64)
 
     peak = float(np.max(np.abs(r)))
-    noise = float(np.sqrt(np.mean(r[:int(pre * sr * 0.8)] ** 2))) + 1e-12
-    rms = float(np.sqrt(np.mean(r[int(pre * sr):int(pre * sr) + len(x)] ** 2)))
+    silence = r[int(SILENCE_SKIP_S * sr):int((pre - SILENCE_GUARD_S) * sr)]
+    during = r[int(pre * sr):int(pre * sr) + len(x)]
+    noise = float(np.sqrt(np.mean(silence ** 2))) + 1e-12
+    rms = float(np.sqrt(np.mean(during ** 2)))
 
     ir, more = recover_ir(e, r, sr, pre)
     wav.write(out_wav, sr, ir.astype(np.float32))
+    spectra = exc_measurement.noise_spectra(silence, during, sr)
+    exc_measurement.write_snr(out_wav, spectra, pre)
     stats = {"file": out_wav, "sample_rate": sr, "amp": amp, "method": method,
              "played_peak": float(amp * e["scale"]),
              "channel": "all" if idx is None else str(channel),
              "peak_dbfs": float(20 * np.log10(peak + 1e-12)),
              "noise_dbfs": float(20 * np.log10(noise)),
              "snr_db": float(20 * np.log10((rms + 1e-12) / noise)),
-             "clipped": bool(peak >= 0.999)}
+             "clipped": bool(peak >= 0.999),
+             "silence_s": float(pre),
+             "snr_file": exc_measurement.snr_sidecar_path(out_wav),
+             "snr_freqs": [float(v) for v in spectra["freqs"]],
+             "snr_signal_db": [float(v) for v in spectra["signal_db"]],
+             "snr_noise_db": [float(v) for v in spectra["noise_db"]],
+             "snr_db_curve": [float(v) for v in spectra["snr_db"]]}
     if pre_eq:
         stats["pre_eq_rescale_db"] = pre_eq_db
     if method == "noise":
@@ -340,7 +362,7 @@ def measure_take(out_wav, amp=0.10, pre=0.5, post=1.0, channel=None, out_channel
     return ir, stats
 
 
-def measure(out_wav, amp=0.10, pre=0.5, post=1.0, channel=None, out_channels=OUT_CHANNELS,
+def measure(out_wav, amp=0.10, pre=SILENCE_S, post=1.0, channel=None, out_channels=OUT_CHANNELS,
             devices=None):
     """Sweep, record, deconvolve, write an IR. `channel` = None means all."""
     ir, s = measure_take(out_wav, amp=amp, pre=pre, post=post, channel=channel,

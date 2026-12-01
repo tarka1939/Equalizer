@@ -546,6 +546,7 @@ def compute_parametric_correction(
     rolloff_db: Optional[float] = ROLLOFF_DB,
     shelves: bool = True,
     min_dip_db: Optional[float] = MIN_DIP_DB,
+    valid_hz: Optional[Tuple[float, float]] = None,
 ) -> ParametricCurve:
     """
     Parametric counterpart to `flatten.compute_correction`.
@@ -574,8 +575,9 @@ def compute_parametric_correction(
     target_db = _target_curve(target_hz, freqs, magnitude_db, use_harman_target, harman_blend,
                               target, rolloff_db=None, max_boost_db=max_gain_db)
     weight = None
-    if rolloff_db:
-        target_db, weight = passband_fit(target_hz, freqs, magnitude_db, target_db, rolloff_db)
+    if rolloff_db or valid_hz:
+        target_db, weight = passband_fit(target_hz, freqs, magnitude_db, target_db, rolloff_db,
+                                         valid_hz)
 
     fc, q, gains, offset = solve_parametric_filters(
         target_hz, target_db,

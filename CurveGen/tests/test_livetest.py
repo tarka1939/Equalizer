@@ -355,6 +355,34 @@ def test_capture_measures_the_known_room_through_the_fake_device(fake_sd, tmp_pa
         assert got[hz] == pytest.approx(truth[hz], abs=0.3)
 
 
+def test_capture_records_silence_first_and_reports_the_noise_and_the_ir(fake_sd, tmp_path):
+    # A room rumbling below 40 Hz, louder there than the speaker: the take's
+    # noise sidecar must mark it as a dead zone, and the report must show it.
+    real = fake_sd.playrec
+    lp = sg.butter(4, 40.0, "lowpass", fs=SR, output="sos")
+
+    def rumbling(play, **kw):
+        rec = real(play, **kw)
+        rng = np.random.default_rng(7)
+        rec[:, 0] += sg.sosfilt(lp, rng.normal(0, 0.2, len(rec))).astype(np.float32)
+        return rec
+    fake_sd.playrec = rumbling
+    r = livetest.capture_report("DC04U", "UMIK", 0.03, "L", 1, str(tmp_path / "m"), silence=1.5)
+    played = fake_sd.played[0][:, 0]
+    assert not np.any(played[:int(1.5 * SR)]), "something played during the silence"
+    side = tmp_path / "m_take1.snr.json"
+    assert side.exists() and r["files"]["take1_snr"] == str(side)
+    lo, hi = r["data"]["valid_hz"][0]
+    assert 35 < lo < 120 and hi > 15000, (lo, hi)
+    titles = [p["title"] for p in r["plots"]]
+    assert any(t.startswith("Signal-to-noise") for t in titles), titles
+    assert any(t.startswith("Impulse response (") for t in titles), titles
+    assert any("energy-time" in t for t in titles), titles
+    assert any("above the noise" in s for s in r["summary"]), r["summary"]
+    assert "snr_freqs" not in r["data"]["takes"][0]          # arrays stay in the plots
+    assert r["data"]["takes"][0]["silence_s"] == 1.5
+
+
 def test_nothing_plays_above_the_hard_cap(fake_sd, tmp_path):
     with pytest.raises(SystemExit, match="refused"):
         livetest.capture_report("DC04U", "UMIK", 0.6, "L", 1, str(tmp_path / "x"))

@@ -102,6 +102,13 @@ przesterowanie. Jeśli żaden poziom nie daje jednocześnie odpowiedniego
 szczytu i SNR, szum tła jest za wysoki — mierz, gdy jest ciszej, zamiast
 podnosić poziom.
 
+Każde nagranie zaczyna się od 2 s ciszy (`capture.SILENCE_S`; `livetest.py
+capture --silence SEK`). Jej widmo względem widma nagrania podczas sygnału
+trafia obok IR jako `<nazwa>.snr.json`, a auto-EQ (`eq-curvegen eqapo /
+measure / autoeq`, `--min-snr`, domyślnie 10 dB) nie koryguje żadnej
+częstotliwości, na której głośnik nie był o tyle ponad nią. Kopiując lub
+zmieniając nazwę IR, zabierz ten plik razem z nią.
+
 Uruchamiaj z tego katalogu: `capture.py` importuje `sweep` jako moduł
 sąsiedni.
 
