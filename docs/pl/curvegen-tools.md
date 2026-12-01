@@ -130,7 +130,16 @@ zachowany, więc sprawdzana jest też linia `Preamp:`:
 python loopback.py --list                                 # urządzenia i częstotliwości miksu
 python loopback.py --device DC04U                         # oczekuj płaskiej: nic nie zainstalowano
 python loopback.py --device DC04U --expect curve.txt      # oczekuj dokładnie tej konfiguracji
+# eq-daemon na Windows: graj na jego źródło, nagrywaj jego ujście, oceniaj względem presetu
+python loopback.py --device "CABLE Input" --record DAC --daemon --expect-preset curve.json
 ```
+
+`--record URZĄDZENIE` nagrywa loopback innego wyjścia niż to, na którym
+gra (ujście demona). `--expect-preset` przyjmuje preset w wersji 1 albo 2
+(filtry z ich kanałami i wzmocnieniami kanałów oraz FIR, który musi być dla
+częstotliwości strumienia) zamiast konfiguracji Equalizer APO. `--daemon
+[ENDPOINT]` czyta `get_state` przed każdym nagraniem i po nim i powtarza
+każde, w czasie którego demon policzył underrun albo overrun.
 
 Kończy się kodem niezerowym, chyba że każdy punkt od 30 Hz do 16 kHz mieści
 się w `--tolerance` (0,25 dB). Oba strumienie dostają bufor WASAPI długi na

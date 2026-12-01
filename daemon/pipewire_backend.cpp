@@ -418,7 +418,9 @@ bool PipeWireBackend::Open() {
     }
 
     std::cout << "[PipeWire] Filter connected — running main loop\n";
+    if (m_state) m_state->running.store(true);   // get_state "running"
     pw_main_loop_run(m_loop);  // blocks until Close() calls pw_main_loop_quit
+    if (m_state) m_state->running.store(false);
 
     // Teardown happens *here*, on the thread that ran the loop, only after
     // run() has returned. Close() used to destroy the filter and loop

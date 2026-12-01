@@ -326,9 +326,11 @@ for exactly what's covered and what isn't. The GUI's live-test and EQ-layer
 view models and services are tested in `GUI.Tests` (`dotnet test GUI.Tests`,
 against a fake process runner — no tool starts, nothing plays); its original
 Equalizer tab is not. The Windows APO/WASAPI paths are now partially covered (the
-gain/EQ/clamp math, the WASAPI stub, and COM/registry behavior each have
-tests) but `LockForProcess()`, `DllRegisterServer`/`DllUnregisterServer`, and
-the real PipeWire/CoreAudio backends are still untested.
+gain/EQ/clamp math, the WASAPI backend's device matching and drift buffer,
+the named-pipe IPC, and COM/registry behavior each have tests) but
+`DllRegisterServer`/`DllUnregisterServer` and the WASAPI backend's live
+streams are not (`LIVE_TEST_PLAN.md` L7); the PipeWire backend is tested in
+the `eq-linux` VM (L5).
 
 ---
 
@@ -345,9 +347,10 @@ Equalizer/
 │   ├── main.cpp
 │   ├── eq_state.h          # Lock-free RT↔non-RT state
 │   ├── audio_backend.h     # Abstract backend interface
-│   ├── ipc_server.{h,cpp}  # Unix socket JSON-line server
+│   ├── ipc_server.{h,cpp}  # JSON-line server: Unix socket / Windows named pipe
 │   ├── pipewire_backend.{h,cpp}  # Linux PipeWire filter
-│   └── wasapi_backend.h    # Windows WASAPI (stub)
+│   ├── wasapi_backend.{h,cpp}    # Windows: capture one output's loopback -> EQ -> render to another
+│   └── drift_buffer.h      # FIFO between the two WASAPI clocks
 ├── GUI/                    # Avalonia C# GUI
 │   ├── GUI.csproj
 │   ├── Views/

@@ -12,7 +12,7 @@ System Equalizer is a cross-platform, system-level audio equalizer with a room-c
 | CurveGen | `CurveGen/` | Python 3.11+ | Room-correction curve generation from measurements; live-test tools |
 | APO DLL (Windows) | `Equalizer/` | C++ | The in-repo Windows Audio Processing Object: runs `DSP::EqPipeline`, reads `apo_preset.json` |
 
-On Linux, the daemon runs as a PipeWire filter node. On Windows, WASAPI backend is currently a stub (`daemon/wasapi_backend.h`).
+On Linux, the daemon runs as a PipeWire filter node. On Windows it runs as a WASAPI loopback-capture -> render bridge (`daemon/wasapi_backend.cpp`): what plays on one output (the source, e.g. a virtual cable) is equalised and rendered to another (the DAC). Both use the same `DSP::EqPipeline` and the same JSON-line IPC (Unix socket / named pipe `\\.\pipe\eq-daemon`).
 
 The project goal is creating of audio processing sopftware that would allow for automated room correction curve generation, applying it and refining, in one swift package.
 It is targeted for audiophiles and music enjoyers that want to enhance their music listening experience. 
@@ -38,10 +38,11 @@ Equalizer/
 │   ├── main.cpp            # eq-daemon entry: backend + IPC server
 │   ├── eq_state.h          # Lock-free RT <-> non-RT state
 │   ├── audio_backend.h     # Abstract backend interface
-│   ├── ipc_server.{h,cpp}  # Unix socket JSON-line server
+│   ├── ipc_server.{h,cpp}  # JSON-line server: Unix socket (POSIX), named pipe (Windows)
 │   ├── pipewire_backend.{h,cpp}
-│   ├── wasapi_backend.h    # Windows WASAPI (stub -- see gotchas below)
-│   └── tests/              # eq_state, wasapi_backend (stub) cross-platform; ipc_server POSIX-only (see gotchas)
+│   ├── wasapi_backend.{h,cpp} # Windows: loopback/input capture -> EqPipeline -> render; --list-devices
+│   ├── drift_buffer.h      # FIFO between the capture and render clocks (target fill, drop / silence)
+│   └── tests/              # eq_state, drift_buffer anywhere; ipc_server POSIX; ipc_pipe, wasapi_backend Windows
 ├── GUI/                    # Avalonia C# GUI (MVVM: Views / ViewModels / Services)
 │   ├── Views/MainWindow.axaml   # Tabs: "Equalizer" (10 sliders, EqCurveView, KnobControl), "Measure & Test", "EQ"
 │   ├── Views/MeasureView.axaml  # "Measure & Test" tab: L2/L3 live tests from buttons
@@ -492,27 +493,56 @@ English paths below; every file has a Polish twin under `docs/pl/`.
   read the number at face value (F20). It writes two now;
   `test_eqapo_export.py` checks every frequency through a port of that
   parser.
-- **The WASAPI backend is a stub** (`daemon/wasapi_backend.h`) — `Open()`
-  just logs and returns `false`; there is no real WASAPI capture/render
-  code. Don't assume Windows daemon parity with the Linux/PipeWire path.
-  The CMake wiring now builds the header-only stub instead of referencing a
-  `wasapi_backend.cpp` that never existed. The Windows daemon target does now
-  configure, build, link and run (it starts, then exits 1 on
-  `"[IPC] Windows named pipe not yet implemented."`) — but note *how*:
-  `wasapi_backend.h` defines `CreateAudioBackend()` `inline`, and an inline
-  function is only emitted in a translation unit that odr-uses it, so
-  `main.cpp` includes that header directly under `#ifdef BACKEND_WASAPI`.
-  Listing the `.h` in `DAEMON_SOURCES` does *not* do this — CMake doesn't
-  compile headers — and for a while the target configured but failed at link
-  with `unresolved external symbol eq::CreateAudioBackend` while this file
-  claimed it linked fine. macOS and other platforms skip the `eq-daemon`
-  target entirely (no CoreAudio or stub backend source exists), with a
-  message rather than a configure-time failure.
-- **`daemon/tests/test_wasapi_backend.cpp` builds cross-platform *only
-  because* the backend is still a stub** (no real Win32/WASAPI calls in it).
-  Once it grows a real implementation, that test target needs to move behind
-  `if(PLATFORM_WINDOWS)` in `daemon/CMakeLists.txt` like `eq-daemon` itself —
-  it will stop building on Linux/macOS at that point.
+- **The Windows daemon is a bridge between two devices, not a system
+  effect.** `WasapiBackend` captures the *loopback* of an output (`--source`;
+  or an input with `--source-input`), runs `EqPipeline`, and renders to
+  another output (`--sink`). Apps must play to the source, which should be
+  silent itself (a virtual cable): with real speakers as the source you hear
+  them unprocessed *and* the DAC processed. `source == sink` is refused
+  (it would feed back). Shared-mode float32 at the source's rate and
+  channel count; the render stream uses `AUTOCONVERTPCM`, so a sink at
+  another rate is resampled by Windows. Event-driven by the render
+  endpoint, MMCSS "Pro Audio". The non-RT setters run on a control thread
+  as on PipeWire; `Prepare()` runs only between streams, under
+  `m_dspMutex`, never with a stream open. A stream that fails (device
+  unplugged, format change) is reopened after 1 s. It has passed unit
+  tests (device matching, no stream opened) and `--no-audio` IPC tests;
+  **it has not yet processed real audio** — check `TEST_RESULTS.md` before
+  claiming it does. `eq-daemon --list-devices` prints the names
+  `--source` / `--sink` match (exact name wins; an ambiguous substring is an
+  error, not a guess).
+- **`DriftBuffer` (`daemon/drift_buffer.h`) is the only thing between two
+  clocks.** Capture and render run on different devices, so one is always
+  slightly faster. It holds a target fill (`--latency-ms`, default 40): over
+  target + slack it drops back to target (an overrun), empty it renders
+  silence and primes again (an underrun). A source that just stops (nothing
+  playing; WASAPI loopback sends no packets) is *idle*, not an underrun:
+  running dry is judged when data comes back, within `kResumeReads` reads.
+  Counters are in `get_state` (`running`, `underruns`, `overruns`,
+  `latency_frames`); `loopback.py --daemon` retakes a measurement when
+  either count moves during it, so a glitch never becomes a curve.
+- **The Windows IPC is the named pipe `\\.\pipe\eq-daemon`** (`--ipc` for
+  another; tests always use a private one). Overlapped I/O, so `Stop()`
+  interrupts a blocked `ConnectNamedPipe`/`ReadFile`; one instance per
+  client; `PIPE_REJECT_REMOTE_CLIENTS`; a DACL for the daemon's user and
+  SYSTEM only; `FILE_FLAG_FIRST_PIPE_INSTANCE`, so a second daemon fails
+  to start instead of sharing the name. **Don't call
+  `DisconnectNamedPipe` before closing a client** — it discards replies the
+  client has not read yet; the handle is just closed. Line handling
+  (`DrainLines`, CRLF accepted, 4 MiB limit) is shared with the Unix
+  socket. Clients: `curvegen.daemon_ipc` (`send`, `loopback.py --daemon`;
+  `EQ_DAEMON_ENDPOINT`) and the GUI's `IpcClient`. `build.ps1 -Test` sets
+  `EQGUI_DAEMON` so `IpcClientTests` and `test_daemon_ipc.py` run the real
+  daemon with `--no-audio` (no device opened).
+- **The GUI's Measure & Test tab can test eq-daemon instead of Equalizer
+  APO** (section 6, "Engine under test"; `LiveTestSettings.Engine`). Then
+  the output device is the daemon's source and the picked DAC its sink;
+  Start session launches it bypassed (`set_enabled false`), Apply sends the
+  curve's version-2 preset (`--preset` next to the config) through
+  `DaemonApply`, Restore stops it, and Equalizer APO's folder is not
+  touched. `DaemonEngineTests` pin that with a fake `IDaemonHost`.
+- **macOS and other platforms skip the `eq-daemon` target** (no CoreAudio
+  backend exists), with a message rather than a configure-time failure.
 - **`daemon/pipewire_backend.cpp` is only proven against PipeWire 1.0.5.**
   It went years uncompiled (no machine here had `libpipewire-0.3-dev`), was
   "fixed by reading the API", and then *still* failed its first real compile
@@ -583,7 +613,7 @@ English paths below; every file has a Polish twin under `docs/pl/`.
   CMake/Ninja directories. This entry previously claimed the opposite, and
   that claim caused real bugs to sit unnoticed — the whole Windows build was
   broken and nobody could see it. Verified working: the full CMake build and
-  `ctest` (10 tests; 11 on Linux, where `ipc_server_tests` builds),
+  `ctest` (12 tests; 11 on Linux, which builds `ipc_server_tests` instead of `ipc_pipe_tests` and `wasapi_backend_tests`),
   `Equalizer.vcxproj` → `Equalizer.dll`, and both Windows-only test projects
   (`EqualizerRegistryUtilTests` 42 checks, `EqualizerComExportsTests` 236
   checks, 0 failures). `Equalizer.vcxproj` and `EqualizerComExportsTests.vcxproj`
@@ -640,9 +670,9 @@ English paths below; every file has a Polish twin under `docs/pl/`.
   the `eq-win` VM's `inrepo_register` step checks the real key after a real
   `regsvr32`. Write catalog values only through `ApoCatalogEntry`, filled from
   `GetRegistrationProperties()`, so the two cannot disagree.
-- **`daemon/tests/test_ipc_server.cpp` is POSIX-only** — it drives a real Unix
-  domain socket, matching `ipc_server.cpp`'s own `#ifndef _WIN32` body. Its
-  target is guarded by `if(NOT PLATFORM_WINDOWS)` in `daemon/CMakeLists.txt`;
-  it was previously unguarded, which broke the entire Windows CMake build on
-  `'sys/socket.h': No such file or directory`. Unguard it when the Windows
-  named-pipe implementation lands (`ARCHITECTURE.md` §7.2).
+- **`daemon/tests/test_ipc_server.cpp` is POSIX-only; `test_ipc_pipe.cpp`
+  is its Windows twin.** The first drives a real Unix domain socket and is
+  guarded by `if(NOT PLATFORM_WINDOWS)` (unguarded, it once broke the whole
+  Windows build on `'sys/socket.h'`); the second drives the named pipe and
+  is Windows-only. A protocol change needs a check in both, or in
+  `test_daemon_ipc.py`, which runs on either.

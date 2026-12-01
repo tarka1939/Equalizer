@@ -42,8 +42,8 @@ deliverable. Phase 4 is optional and mutates machine-global registry state.
 | Area | Status |
 |---|---|
 | `daemon/pipewire_backend.cpp` | Never compiled — no `libpipewire-0.3-dev` on any machine used so far. Unproven. |
-| Windows daemon audio | `wasapi_backend.h` is a stub; `Open()` logs and returns `false`. |
-| Windows IPC (daemon ↔ GUI) | Unimplemented on both ends (`ARCHITECTURE.md` §7.2). The GUI's **Connect** button cannot succeed on Windows — this is expected, not a defect. |
+| Windows daemon audio | `wasapi_backend.cpp` captures one output's loopback and renders to another. Unit-tested (device matching, drift buffer) but has not yet processed real audio — `LIVE_TEST_PLAN.md` L7. |
+| Windows IPC (daemon ↔ GUI) | Named pipe on both ends (`ARCHITECTURE.md` §7.2), tested against the real daemon with `--no-audio`. |
 | FIR / convolution path | Its one producer is an EQ project's curve layer (`curvegen/fir.py`, minimum phase, 16384 taps by default, at most 65536), sent by `eq-curvegen send` and the GUI's **Apply to eq-daemon**. The taps are designed for one sample rate. Room correction itself still goes through filters, not FIR. |
 | Sweep deconvolution | Not implemented. See the warning in Phase 3. |
 
@@ -207,19 +207,16 @@ dotnet build GUI/GUI.csproj -c Release --nologo
 ### 1.6 Daemon smoke test (Windows)
 
 ```cmd
-build\daemon\eq-daemon.exe --no-audio
+build\msvc\daemon\eq-daemon.exe --list-devices
+build\msvc\daemon\eq-daemon.exe --no-audio
 ```
 
-**Expected — this "failure" is the correct result:**
-
-```
-eq-daemon v1.0 starting
-[IPC] Windows named pipe not yet implemented.
-Failed to start IPC server — aborting.
-```
-
-Exit code 1. It proves the binary links and starts; the Windows IPC path is a
-known stub (`ARCHITECTURE.md` §7.2).
+**Expected:** the first lists the playback and recording devices and exits
+0. The second opens no device, listens on `\\.\pipe\eq-daemon` and runs
+until Ctrl+C; `eq-curvegen send --preset <preset>` from another window is
+answered. If a daemon is already running, the second one fails to start
+(one per pipe name). `build.ps1 -Test` covers the same on a private pipe
+(`test_daemon_ipc.py`, `IpcClientTests`).
 
 ---
 
@@ -620,7 +617,7 @@ sudo apt install cmake libpipewire-0.3-dev && cmake -B build -DCMAKE_BUILD_TYPE=
 | Every band pinned at ±12.00 dB | Non-IR input, or missing `--ir` | Re-export an IR from REW |
 | Correction sounds far too bright | Pink noise fed to `load_wav` | Use an IR with `--ir` |
 | 1 kHz always reads 0.00 dB | By construction | Not a bug — §7.4 |
-| GUI "Connect" fails on Windows | IPC is a stub on both ends | Expected — §7.2 |
+| GUI "Connect" fails on Windows | No `eq-daemon` running (or another user's) | Start it, or use the Measure & Test tab's eq-daemon engine |
 
 ---
 
@@ -635,7 +632,7 @@ sudo apt install cmake libpipewire-0.3-dev && cmake -B build -DCMAKE_BUILD_TYPE=
 [ ] 1.3  ComExportsTests ........ 42 checks, 0 failures
 [ ] 1.4  pytest ................. 188 passed, 2 expected warnings
 [ ] 1.5  GUI .................... 0 warnings, 0 errors
-[ ] 1.6  eq-daemon ............ starts, exits 1 on the IPC stub
+[ ] 1.6  eq-daemon ............ --list-devices lists; --no-audio answers on its pipe
 [ ] 2.2  Synthetic curve ........ 125 Hz ≈ -9.0, 2 kHz ≈ +4.8, preamp -4.07
 [ ] 3.1  "Before" IR captured from REW
 [ ] 3.2  Curve generated, no bands pinned at the clip limit

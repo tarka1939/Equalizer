@@ -40,6 +40,10 @@ The GUI enforces these, and `GUI.Tests` pins them:
     for Equalizer APO to reload.
   - **Restore config.txt** puts the original back.
   - **Always press Restore before you leave.**
+- **With eq-daemon as the engine, config.txt is not touched at all.**
+  Start session launches `eq-daemon` (after a confirmation naming the source
+  and the DAC), bypassed; **Restore / stop eq-daemon** stops it, and so does
+  closing the GUI.
 - **Cancel / stop** (bottom right) kills the running tool, and with it the
   playback.
 
@@ -78,6 +82,29 @@ The GUI enforces these, and `GUI.Tests` pins them:
 
 The loopback buttons (L2.1–L2.4) need a test session too. L2.3n is a
 negative control and is **expected to fail**.
+
+## Engine under test: Equalizer APO or eq-daemon
+
+**Measure & Test → 6. Engine under test** picks what the curve is applied
+with ([`LIVE_TEST_PLAN.md`](LIVE_TEST_PLAN.md) L7 for eq-daemon):
+
+| | Equalizer APO | eq-daemon |
+|---|---|---|
+| Where the curve goes | `live_test.txt` (through the session's `config.txt`) | over the named pipe, as the version-2 preset written next to the config |
+| Output device (step 1) | the DAC | the daemon's **source**: what plays there is equalised. A device nobody listens to, ideally a virtual cable |
+| DAC | the output device | **eq-daemon renders to** (must differ from the output device) |
+| Start session | backs up `config.txt`, bypass include | starts `eq-daemon` bypassed, waits until it reports `running` |
+| Bypass / Apply | rewrites `live_test.txt` | `set_enabled false` / the preset, then `set_enabled true` |
+| Loopback check | records the DAC's loopback | plays on the source, records the DAC's loopback, judges it against the preset; a take with an underrun or overrun is retaken |
+| Restore | puts `config.txt` back | stops `eq-daemon` |
+
+- **Buffer (ms)** is the daemon's target latency between the two clocks
+  (default 40). Raise it if `underruns` climb in the log.
+- The **eq-daemon log** expander shows what it printed: devices, rate,
+  refusals.
+- The engine cannot be switched while a session is active; Restore first.
+- The EQ tab's **Apply to eq-daemon** sends to the same daemon, and in a
+  daemon session that becomes the curve **Measure AFTER** compares with.
 
 ## EQ tab
 

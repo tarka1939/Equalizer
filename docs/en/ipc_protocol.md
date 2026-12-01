@@ -4,9 +4,17 @@
 
 The daemon exposes a JSON-line protocol over:
 - **Linux**: Unix domain socket at `/tmp/eq-daemon.sock`
-- **Windows**: Named pipe `\\.\pipe\eq-daemon`
+- **Windows**: Named pipe `\\.\pipe\eq-daemon` — local clients only, and only
+  the user the daemon runs as (and SYSTEM) may open it. One daemon per name:
+  a second one fails to start.
 
-Each message is a single UTF-8 JSON object followed by `\n`.
+`eq-daemon --ipc PATH` uses another socket path or pipe name (the tests do,
+so a running daemon is never touched). Clients: `curvegen.daemon_ipc`
+(`eq-curvegen send --socket`, `loopback.py --daemon`, or the
+`EQ_DAEMON_ENDPOINT` environment variable) and the GUI's `IpcClient`.
+
+Each message is a single UTF-8 JSON object followed by `\n` (`\r\n` is
+accepted too). One line may be up to 4 MiB, enough for a 65536-tap `set_fir`.
 
 ---
 
@@ -163,6 +171,10 @@ Query full current state.
   "channels": 2,
   "fir_length": 0,
   "fir": { "taps": 0, "sample_rate": 0, "dropped_for_rate": 0 },
+  "running": true,
+  "underruns": 0,
+  "overruns": 0,
+  "latency_frames": 1920,
   "curve": "filters",
   "filters": [ { "type": "PK", "fc": 1000, "q": 2, "gain_db": 6, "enabled": true,
                  "channels": [0] } ],
@@ -183,6 +195,16 @@ was designed for (`0` if none), and `dropped_for_rate`: non-zero when the
 backend removed a FIR designed for that rate because the graph moved to
 another one (it stays until the next `set_fir` / `clear_fir`). `fir_length`
 is unchanged and stays `0` after such a drop.
+`running` is true while the backend is moving audio (a PipeWire node in the
+graph, or the WASAPI capture and render streams open); false with
+`--no-audio`, before the first stream opens and while a failed one is being
+reopened. `underruns` and `overruns` count the WASAPI backend's drift-buffer
+events since start-up (a render period with no captured audio to give it,
+and captured audio dropped to bring the buffer back to its target);
+`latency_frames` is that target. All three stay `0` on PipeWire, which has a
+single clock. A client measuring through the daemon should compare the two
+counters before and after a take and discard the take if either moved
+(`loopback.py --daemon` does).
 `sample_rate` is the rate the DSP is currently *designed for*. On PipeWire it
 follows the graph clock: after the graph changes rate, the daemon re-prepares
 and redesigns the curve on its control thread, normally within 200 ms, and

@@ -122,7 +122,16 @@ is kept, so a `Preamp:` line is checked as well:
 python loopback.py --list                                 # endpoints and mix rates
 python loopback.py --device DC04U                         # expect flat: nothing installed
 python loopback.py --device DC04U --expect curve.txt      # expect exactly this config
+# eq-daemon on Windows: play on its source, record its sink, judge against the preset
+python loopback.py --device "CABLE Input" --record DAC --daemon --expect-preset curve.json
 ```
+
+`--record DEVICE` records another output's loopback than the one played on
+(the daemon's sink). `--expect-preset` takes a version-1 or version-2 preset
+(filters with their channels and channel gains, and a FIR, which must be
+for the stream's rate) instead of an Equalizer APO config. `--daemon
+[ENDPOINT]` reads `get_state` before and after each take and retakes any
+take during which the daemon counted an underrun or an overrun.
 
 It exits non-zero unless every point from 30 Hz to 16 kHz is within
 `--tolerance` (0.25 dB). Both streams get a WASAPI buffer as long as the

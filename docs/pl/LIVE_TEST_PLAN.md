@@ -124,6 +124,7 @@ jeszcze, że APO tam działa.
 | L4 | **Repozytoryjny `Equalizer.dll` przetwarza dźwięk na żywo** | agent, w VM `eq-win` | ✅ zaliczone w `eq-win` z przestarzałym kluczem `,5`, 0,014 dB — po naprawie F15–F17 (przebieg 4); sam klucz złożony — nie załadowane; ✅ **zaliczone na DC04U hosta, 0,014 dB** (przebieg 6) |
 | L5 | Demon linuksowy: pierwsza kompilacja, potem działający graf PipeWire | agent, w VM `eq-linux` | ✅ zaliczone — po naprawie F8–F10 (`TEST_RESULTS.md`, przebieg 3) |
 | L6 | Smoke test GUI na Windows | agent | ⏳ |
+| L7 | **eq-daemon na Windows** (WASAPI): przezroczystość, krzywa, FIR, dryf, powrót po awarii, przebieg w GUI | ty (trasa) → agent | ⏳ niewykonane — trasa (wirtualny kabel albo drugie wyjście) do wyboru |
 
 ---
 
@@ -161,7 +162,7 @@ został tam *zainstalowany* — to L2.2 dowodzi, że *działa*.
 Fazy 0–2 z `TEST_PLAN.md`, bez zmian. Nic poniżej nie ma sensu, jeśli to jest
 czerwone. Obecne oczekiwane liczby: ctest **7/7**, cztery konfiguracje DLL,
 **28** + **42** kontrole Windows, pytest **188 passed, 2 warnings**, GUI 0/0,
-`eq-daemon` kończy się kodem 1 na zaślepce IPC, syntetyczna krzywa fazy 2
+`eq-daemon --no-audio` odpowiada na swoim potoku (`build.ps1 -Test` to uruchamia), syntetyczna krzywa fazy 2
 **−9,01 dB @ 125 Hz / +4,84 dB @ 2 kHz / preamp −4,07 dB**.
 
 Wszystko poniżej wymaga `pip install soundcard sounddevice` w venv.
@@ -502,12 +503,50 @@ Scenariusze są w `vm/linux/pw_live_test.py`; każdy werdykt i liczba trafia do
 
 `dotnet run` z `GUI/`: okno się otwiera; preset zapisany przez
 `eq-curvegen measure` się wczytuje i ustawia dziesięć suwaków na swoje
-wzmocnienia; **Connect** kończy się czytelnym komunikatem (oczekiwane, IPC na
-Windows to zaślepka po obu stronach — `ARCHITECTURE.md` §7.2). Zakładki
+wzmocnienia; **Connect** łączy się z działającym `eq-daemon` (potok nazwany,
+`ARCHITECTURE.md` §7.2) i kończy się czytelnym komunikatem, gdy żaden nie
+działa. Zakładki
 **Measure & Test** i **EQ** renderują się bez uruchamiania żadnego narzędzia
 i bez odtwarzania czegokolwiek; ich logikę pokrywa `dotnet test GUI.Tests`
 (atrapa uruchamiania procesów i foldery tymczasowe zastępują Pythona i folder
 konfiguracji Equalizer APO).
+
+### L7 — eq-daemon na Windows (WASAPI) [ty: trasa → agent]
+
+Celem jest prowadzenie każdego późniejszego testu na żywo przez `eq-daemon`
+zamiast Equalizer APO. Backend (`ARCHITECTURE.md` §4.3) przechwytuje loopback
+wyjścia **źródłowego** i odtwarza na wyjście **docelowe**, więc test
+potrzebuje dwóch urządzeń odtwarzających, a źródła nikt nie powinien słuchać:
+
+- **A — wirtualny kabel (zalecane).** „CABLE Input” z VB-CABLE jako źródło,
+  przetwornik jako ujście. Instalacja VB-CABLE to instalacja sterownika:
+  **tylko za twoją zgodą**, z vb-audio.com.
+- **B — bez nowego sterownika.** Drugie prawdziwe wyjście jako źródło (np.
+  głośniki Realtek, ściszone) i przetwornik jako ujście. Jeszcze nie
+  wiadomo, czy loopback Windows z wyciszonego endpointu niesie sygnał
+  (jest pobierany przed głośnością, ale sprawdź w L7.1).
+
+Nic tu nie dotyka `config.txt` Equalizer APO ani rejestru; demon to zwykły
+proces użytkownika, a **Restore / stop eq-daemon** (GUI) albo jego zamknięcie
+kończy test. Poziomy zaczynają się od −30 dBFS jak wszędzie.
+
+```cmd
+dist\bin\eq-daemon.exe --list-devices
+dist\bin\eq-daemon.exe --source "CABLE Input" --sink "nazwa przetwornika" --latency-ms 40
+```
+
+| Krok | Kryterium zaliczenia |
+|---|---|
+| L7.0 Urządzenia | `--list-devices` wymienia oba; demon startuje, `get_state` pokazuje `"running": true`, częstotliwość i kanały strumienia, `underruns` 0 |
+| L7.1 Przezroczystość | z obejściem (`set_enabled false`): `loopback.py --device ŹRÓDŁO --record UJŚCIE --daemon` płasko w 0,25 dB na obu kanałach, przesunięcie ≈ 0 (własny resampling Windows, gdy urządzenia mają różne częstotliwości, widać tutaj) |
+| L7.2 Krzywa | `eq-curvegen send --preset P` (wersja 2: PK, półki, per kanał), potem `loopback.py ... --daemon --expect-preset P`: maks. \|błąd\| ≤ 0,25 dB, przesunięcie w ±0,05 dB, jak L2.2 |
+| L7.3 FIR | preset z FIR warstwy krzywej przy częstotliwości strumienia: to samo kryterium; preset dla innej częstotliwości odrzucają `send` i demon, który zostaje bez zmian |
+| L7.4 Dryf | 10 minut programu: `underruns` i `overruns` na minutę zapisane; `loopback.py --daemon` powtarza każde nagranie, w czasie którego któryś się zmienił, więc żaden zgrzyt nie trafia do wyniku |
+| L7.5 Powrót | ujście odłączone i podłączone z powrotem (albo zmieniony jego format w ustawieniach dźwięku): demon otwiera je ponownie w ~1 s, krzywa nadal działa |
+| L7.6 GUI | Measure & Test, silnik **eq-daemon**: Start session (obejście) → pomiar przed → generowanie → Apply → pomiar po → porównanie, ten sam przebieg co z Equalizer APO; **Apply to eq-daemon** z karty EQ trafia do tego samego demona |
+
+Stan: **niewykonane.** Backend ma tylko testy jednostkowe i testy IPC z
+`--no-audio`; L7 to jego pierwszy kontakt z prawdziwymi strumieniami.
 
 ---
 

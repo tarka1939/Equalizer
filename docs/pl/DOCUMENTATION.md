@@ -96,8 +96,8 @@ Kluczowe fakty:
 - APO i demon są **niezależne**. Nie dzielą procesu, stanu ani IPC; każde
   linkuje `DSP/` bezpośrednio.
 - Suwaki korektora w GUI i `eq-curvegen send` rozmawiają **wyłącznie z
-  demonem**. Na Windows IPC to zaślepka po obu stronach, więc suwaki niczym
-  tam nie sterują.
+  demonem**: przez gniazdo Unix na Linuksie, przez potok nazwany
+  `\\.\pipe\eq-daemon` na Windows.
 - Ścieżka, która dziś działa na Windows od początku do końca, omija oba
   silniki: CurveGen zapisuje **konfigurację Equalizer APO**, a Equalizer APO
   ją stosuje. Korzystają z niej karty Measure & Test i EQ w GUI.
@@ -190,8 +190,12 @@ Szczegóły: [`ARCHITECTURE.md`](ARCHITECTURE.md) §3 i §7.1/§7.7,
   Częstotliwość próbkowania jest odczytywana z zegara grafu, a pasma są
   przeprojektowywane przy każdej jej zmianie. Zbudowany i przetestowany na
   PipeWire 1.0.5.
-- **Windows:** backend WASAPI to zaślepka, podobnie jak IPC przez nazwany
-  potok. Binarka się buduje, startuje i kończy się kodem 1.
+- **Windows:** most WASAPI między dwoma urządzeniami: przechwytuje loopback
+  wyjścia źródłowego (najlepiej wirtualnego kabla, na który grają
+  aplikacje), korektuje go i odtwarza na przetwornik. Między dwoma zegarami
+  stoi bufor dryfu (`--latency-ms`, underruny i overruny w `get_state`). IPC
+  przez potok nazwany. Ma testy jednostkowe i IPC; jeszcze nie zmierzony na
+  prawdziwym dźwięku (`LIVE_TEST_PLAN.md` L7).
 - **macOS:** brak backendu; cel jest pomijany.
 
 **Protokół IPC:** JSON rozdzielany znakami nowej linii przez gniazdo Unix
@@ -318,7 +322,7 @@ Szczegóły: [`ARCHITECTURE.md`](ARCHITECTURE.md) §6,
 `cd GUI && dotnet run`. Są trzy karty:
 
 - **Equalizer:** 10 suwaków (±12 dB), preamp i włącznik, wysyłane do
-  demona. Działa tylko na Linuksie; na Windows IPC to zaślepka.
+  demona. Wymaga działającego `eq-daemon` (Linux albo Windows).
 - **Measure & Test:** uruchamia testy na żywo L2 (cyfrowy loopback) i L3
   (pętla akustyczna) przyciskami i rysuje raport każdego narzędzia. Kroki:
   konfiguracja → urządzenia → kontrola poziomu → nagranie → porównanie
@@ -410,7 +414,7 @@ Szczegóły: [`TEST_PLAN.md`](TEST_PLAN.md), faza 3,
 
 | Poziom | Co | Gdzie |
 |---|---|---|
-| Jednostkowe | Matematyka DSP, PartitionedConvolver, OverlapAdd, EqPipeline, matematyka bloku APO, EqState, IPC przez prawdziwe gniazdo, zaślepka WASAPI (ctest); COM i rejestr (projekty Visual Studio); CurveGen (pytest); modele widoków i usługi GUI (xUnit) | każda maszyna |
+| Jednostkowe | Matematyka DSP, PartitionedConvolver, OverlapAdd, EqPipeline, matematyka bloku APO, EqState, IPC przez prawdziwe gniazdo (POSIX) albo potok nazwany (Windows), bufor dryfu i dopasowanie urządzeń WASAPI (ctest); prawdziwy demon z `--no-audio` (pytest, xUnit); COM i rejestr (projekty Visual Studio); CurveGen (pytest); modele widoków i usługi GUI (xUnit) | każda maszyna |
 | L0 | Inwentaryzacja: urządzenia, zainstalowane APO, rejestr | maszyna testowa |
 | L1 | Bramka offline: wszystko powyżej przechodzi | maszyna testowa, VM |
 | L2 | **Cyfrowy loopback:** odtwarzanie przez działający silnik Windows i nagranie po APO. Sprawdza, czy Equalizer APO dokładnie stosuje każdą konfigurację z CurveGen; próg to 0,25 dB. | host, VM `eq-win` |
@@ -418,6 +422,7 @@ Szczegóły: [`TEST_PLAN.md`](TEST_PLAN.md), faza 3,
 | L4 | Repozytoryjne APO wewnątrz `audiodg.exe`, mierzone loopbackiem | host (administrator), VM `eq-win` |
 | L5 | Demon w działającym grafie PipeWire; próg to 0,05 dB od modelu | VM `eq-linux` |
 | L6 | Test dymny GUI na pulpicie Windows | jeszcze niewykonany |
+| L7 | eq-daemon na Windows (WASAPI): przezroczystość, krzywa, FIR, dryf, powrót po awarii, przebieg w GUI | jeszcze niewykonany |
 
 VM to jednorazowe maszyny VirtualBox, przywracane z czystego snapshotu przed
 każdym przebiegiem: `python vm/linux/run_tests.py` i
@@ -481,10 +486,10 @@ Defekty znalezione w tych przebiegach i naprawione (numerowane F1–F22 w
   dzwonów; kroki w tę stronę (dłuższy FIR partycjonowany, zrobiony;
   auto-EQ jako FIR; opcjonalna korekcja mieszanofazowa z
   budżetem opóźnienia) są w `ARCHITECTURE.md` §6.4.
-- **Windows:** backend WASAPI demona i oba końce IPC przez nazwany potok to
-  zaślepki, więc karta Equalizer w GUI niczym na Windows nie steruje.
-  Repozytoryjne APO nie ma IPC; krzywą czyta z pliku presetu
-  (`ARCHITECTURE.md` §3).
+- **Windows:** demon korektuje wyjście jednego urządzenia na drugie, a nie
+  cały system (to robi APO), a jego strumieniowania jeszcze nie zmierzono
+  (`LIVE_TEST_PLAN.md` L7). Repozytoryjne APO nie ma IPC; krzywą czyta z
+  pliku presetu (`ARCHITECTURE.md` §3).
 - **macOS:** brak backendu audio.
 - **Odniesienie do 1 kHz:** defekt dokładnie przy 1 kHz jest z konstrukcji
   niewidoczny dla korekcji.

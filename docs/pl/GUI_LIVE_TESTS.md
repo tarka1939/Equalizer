@@ -42,6 +42,10 @@ GUI ich pilnuje, a `GUI.Tests` je utrwala:
     czeka 3 s, aż Equalizer APO go przeładuje.
   - **Restore config.txt** przywraca oryginał.
   - **Zawsze naciśnij Restore przed wyjściem.**
+- **Z eq-daemon jako silnikiem config.txt nie jest w ogóle ruszany.**
+  Start session uruchamia `eq-daemon` (po potwierdzeniu, które wymienia
+  źródło i przetwornik) z obejściem; **Restore / stop eq-daemon** go
+  zatrzymuje, podobnie jak zamknięcie GUI.
 - **Cancel / stop** (prawy dolny róg) zabija działające narzędzie, a z nim
   odtwarzanie.
 
@@ -82,6 +86,29 @@ GUI ich pilnuje, a `GUI.Tests` je utrwala:
 
 Przyciski loopbacku (L2.1–L2.4) też potrzebują sesji testowej. L2.3n to
 kontrola negatywna i **ma nie przejść**.
+
+## Silnik pod testem: Equalizer APO albo eq-daemon
+
+**Measure & Test → 6. Engine under test** wybiera, czym krzywa jest
+stosowana ([`LIVE_TEST_PLAN.md`](LIVE_TEST_PLAN.md) L7 dla eq-daemon):
+
+| | Equalizer APO | eq-daemon |
+|---|---|---|
+| Dokąd idzie krzywa | `live_test.txt` (przez `config.txt` sesji) | przez potok nazwany, jako preset w wersji 2 zapisany obok konfiguracji |
+| Urządzenie wyjściowe (krok 1) | przetwornik | **źródło** demona: to, co tam gra, jest korektowane. Urządzenie, którego nikt nie słucha, najlepiej wirtualny kabel |
+| Przetwornik | urządzenie wyjściowe | **eq-daemon renders to** (musi się różnić od urządzenia wyjściowego) |
+| Start session | kopia `config.txt`, include z obejściem | uruchamia `eq-daemon` z obejściem, czeka, aż zgłosi `running` |
+| Bypass / Apply | przepisuje `live_test.txt` | `set_enabled false` / preset, potem `set_enabled true` |
+| Kontrola loopbackiem | nagrywa loopback przetwornika | gra na źródło, nagrywa loopback przetwornika, ocenia go względem presetu; nagranie z underrunem albo overrunem jest powtarzane |
+| Restore | przywraca `config.txt` | zatrzymuje `eq-daemon` |
+
+- **Buffer (ms)** to docelowe opóźnienie demona między dwoma zegarami
+  (domyślnie 40). Zwiększ je, jeśli w logu rosną `underruns`.
+- Rozwijany **eq-daemon log** pokazuje, co wypisał: urządzenia,
+  częstotliwość, odmowy.
+- Silnika nie da się zmienić w trakcie aktywnej sesji; najpierw Restore.
+- **Apply to eq-daemon** z karty EQ wysyła do tego samego demona, a w sesji
+  demona staje się krzywą, z którą porównuje **Measure AFTER**.
 
 ## Zakładka EQ
 

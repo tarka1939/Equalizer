@@ -102,21 +102,10 @@ if(PLATFORM_LINUX)
     target_compile_options(eq-daemon PRIVATE ${PIPEWIRE_CFLAGS_OTHER} -Wall -Wextra)
 
 elseif(PLATFORM_WINDOWS)
-    # wasapi_backend.h is header-only: the stub defines WasapiBackend and
-    # CreateAudioBackend() inline. This branch used to list a
-    # wasapi_backend.cpp that has never existed in the repo, so configuring
-    # the daemon on Windows failed outright. Add the .cpp back to this list
-    # at the same time you add the file.
-    #
-    # Listing the header here is for IDE/source-group visibility only -- CMake
-    # does not compile headers, so this line alone provides no definition of
-    # CreateAudioBackend(). main.cpp includes wasapi_backend.h directly under
-    # #ifdef BACKEND_WASAPI to get the inline definition; without that the
-    # target configured and compiled but failed at link with
-    # "unresolved external symbol eq::CreateAudioBackend". Note an inline
-    # function is only emitted in a TU that odr-uses it, so a stub .cpp that
-    # merely #includes the header would not fix that -- the calling TU has to
-    # see the definition.
+    # The WASAPI backend (capture -> EqPipeline -> render) and its drift
+    # FIFO. The headers are listed for IDE visibility only; CMake compiles
+    # wasapi_backend.cpp, which defines CreateAudioBackend(). ole32: COM;
+    # avrt: MMCSS; advapi32: the named pipe's security descriptor.
     list(APPEND DAEMON_SOURCES wasapi_backend.cpp wasapi_backend.h drift_buffer.h)
 
     add_executable(eq-daemon ${DAEMON_SOURCES})
