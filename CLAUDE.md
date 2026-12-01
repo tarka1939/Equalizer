@@ -8,9 +8,9 @@ System Equalizer is a cross-platform, system-level audio equalizer with a room-c
 | Module | Path | Language | Purpose |
 |---|---|---|---|
 | DSP core / daemon | `DSP/`, `daemon/` | C++17 | Real-time audio processing, IPC server |
-| GUI | `GUI/` | C# / Avalonia | 10-band visualizer + settings |
-| CurveGen | `CurveGen/` | Python 3.11+ | Room-correction curve generation from measurements |
-| APO DLL (Windows, legacy) | `Equalizer/` | C++ | Existing Windows Audio Processing Object hook |
+| GUI | `GUI/` | C# / Avalonia | 10-band sliders, "Measure & Test" (L2/L3 live tests) and "EQ" (layered project) tabs |
+| CurveGen | `CurveGen/` | Python 3.11+ | Room-correction curve generation from measurements; live-test tools |
+| APO DLL (Windows) | `Equalizer/` | C++ | The in-repo Windows Audio Processing Object: runs `DSP::EqPipeline`, reads `apo_preset.json` |
 
 On Linux, the daemon runs as a PipeWire filter node. On Windows, WASAPI backend is currently a stub (`daemon/wasapi_backend.h`).
 
@@ -25,52 +25,70 @@ For deeper architectural context (data flow, RT-safety model, IPC protocol, know
 Equalizer/
 ├── build.ps1               # Windows: .venv + CMake + Equalizer.dll + GUI publish into dist\ (-Test runs every suite)
 ├── CMakeLists.txt          # Root build: DSP lib + daemon + WavEqTest
-├── DSP/                    # Platform-agnostic biquad / 10-band EQ (C++)
+├── DSP/                    # Platform-agnostic DSP (C++), the `dsp` static library
 │   ├── FilterBank.{h,cpp}  # The IIR engine every host runs: up to 128 biquads (Equalizer APO's 8 types), double, RT-safe swap
 │   ├── EqPipeline.{h,cpp}  # FIR (PartitionedConvolver) then FilterBank; what the PipeWire backend and the APO drive
 │   ├── PresetFile.{h,cpp}  # Strict JSON reader for preset_schema.json v1/v2 (the APO's preset file)
 │   ├── PartitionedConvolver.{h,cpp} # Uniformly partitioned FFT convolution: the FIR stage of EqPipeline (up to 65536 taps)
-│   └── OverlapAdd.{h,cpp}  # Single-block FFT convolution; the reference PartitionedConvolver is tested against
+│   ├── OverlapAdd.{h,cpp}  # Single-block FFT convolution; the reference PartitionedConvolver is tested against
+│   ├── Biquad.{h,cpp}, Equalizer10Band.{h,inline.h} # The old float 10-band engine FilterBank replaced; still
+│   │                        # built and tested (dsp_tests), BandCount used by SetBandsPeaking; response.py mirrors Biquad
+│   └── tests/              # One executable per class (own CHECK / RUN_TEST macros, no test framework), all in ctest
 ├── daemon/                 # Cross-platform audio daemon (C++)
+│   ├── main.cpp            # eq-daemon entry: backend + IPC server
 │   ├── eq_state.h          # Lock-free RT <-> non-RT state
 │   ├── audio_backend.h     # Abstract backend interface
 │   ├── ipc_server.{h,cpp}  # Unix socket JSON-line server
 │   ├── pipewire_backend.{h,cpp}
 │   ├── wasapi_backend.h    # Windows WASAPI (stub -- see gotchas below)
-│   └── tests/              # eq_state, ipc_server, wasapi_backend (stub) -- all cross-platform
+│   └── tests/              # eq_state, wasapi_backend (stub) cross-platform; ipc_server POSIX-only (see gotchas)
 ├── GUI/                    # Avalonia C# GUI (MVVM: Views / ViewModels / Services)
+│   ├── Views/MainWindow.axaml   # Tabs: "Equalizer" (10 sliders, EqCurveView, KnobControl), "Measure & Test", "EQ"
 │   ├── Views/MeasureView.axaml  # "Measure & Test" tab: L2/L3 live tests from buttons
-│   ├── Views/EqLayersView.axaml # "EQ" tab: auto-EQ + ISO graphic + user filters (curvegen/layers.py)
+│   ├── Views/EqLayersView.axaml # "EQ" tab: auto-EQ + ISO graphic + user filters + curve points (curvegen/layers.py)
 │   ├── Views/PlotView.cs        # Draws any tool report's plots (no plotting package); PNG export
+│   ├── ViewModels/              # MainViewModel (sliders, eq-curvegen measure), MeasureViewModel, EqLayersViewModel
 │   ├── Models/LiveTestReport.cs # The "eq-livetest-report/1" JSON every tool writes with --json
 │   ├── Models/EqProject.cs      # EQ project JSON, edited in place (unknown keys kept; GUI state under "gui")
 │   ├── Models/EnginePreset.cs   # Version-2 filter preset (layers --preset) the EQ tab sends to eq-daemon / the in-repo APO
 │   └── Services/                # LiveTestService (tool calls), EqApoSession (config.txt backup +
 │                                # Include: live_test.txt), ResultsStore (timestamped run folders), ProcessRunner,
-│                                # ApoPresetFile (the in-repo APO's apo_preset.json: install / remove, never delete)
-├── GUI.Tests/              # xUnit: view models + services against a fake process runner (nothing plays)
-├── CurveGen/                # Python acoustic curve generator
-│   └── curvegen/
-│       ├── measurement.py  # WAV loading, PSD, smoothing
-│       ├── excitation.py   # MLS + two-channel pink/white noise (H1) -> IR; method comparison
-│       ├── flatten.py      # Graphic solver: gains on a fixed 10-band grid
-│       ├── layers.py       # EQ project: auto-EQ + ISO graphic (10/15/31) + user filters + curve points -> one APO config
-│       ├── eqapo_import.py # Equalizer APO config / REW filter export -> an EQ project's user + curve layers
-│       ├── filters.py      # Filter types: the engine's 8 biquads, corner shelves LS/HS, Butterworth LP/HP; Equalizer APO's Filter syntax both ways
-│       ├── fir.py          # The curve layer: log-f interpolation (= GraphicEQ) and its minimum-phase FIR for set_fir
-│       ├── target.py       # Target / house curve ('Hz dB' file, REW format) the auto-EQ aims for instead of flat
-│       ├── parametric.py   # Parametric solver: chooses Fc, Q and gain per filter
-│       ├── channels.py     # Channel layouts + per-channel curve containers
-│       ├── response.py     # Biquad cascade response model (mirrors DSP/Biquad.cpp)
-│       ├── export.py       # JSON preset write/read
-│       └── cli.py          # measure / eqapo / autoeq / layers / import / visualize / plot / send
-│   └── tools/              # Sweep capture + Farina deconvolution (needs sounddevice);
+│                                # ApoPresetFile (the in-repo APO's apo_preset.json: install / remove, never delete),
+│                                # IpcClient (IDaemonClient: eq-daemon's JSON lines), DialogService,
+│                                # LiveTestSettings (+ LiveTestSafety level caps, ToolLocator)
+├── GUI.Tests/              # xUnit: view models + services against TestSupport's FakeRunner / FakeDaemon /
+│                            # FakeDialogs and a TempDir per test (nothing plays, no real tool starts)
+├── CurveGen/                # Python acoustic curve generator (package eq-curvegen, pyproject.toml)
+│   ├── curvegen/
+│   │   ├── measurement.py  # WAV / impulse-response loading, PSD, fractional + variable smoothing, mic calibration
+│   │   ├── loaders.py      # Measurement-format registry (only WAV today)
+│   │   ├── excitation.py   # MLS + two-channel pink/white noise (H1) -> IR; method comparison
+│   │   ├── flatten.py      # Graphic solver (gains on a fixed 10-band grid), passband / roll-off, target curve
+│   │   ├── layers.py       # EQ project: auto-EQ + ISO graphic (10/15/31) + user filters + curve points -> one APO config
+│   │   ├── eqapo_export.py # Equalizer APO config writer (`eqapo`): filter lines, Preamp, per-channel blocks, `_format_hz`
+│   │   ├── eqapo_import.py # Equalizer APO config / REW filter export -> an EQ project's user + curve layers
+│   │   ├── filters.py      # Filter types: the engine's 8 biquads, corner shelves LS/HS, Butterworth LP/HP; Equalizer APO's Filter syntax both ways
+│   │   ├── fir.py          # The curve layer: log-f interpolation (= GraphicEQ) and its minimum-phase FIR for set_fir
+│   │   ├── target.py       # Target / house curve ('Hz dB' file, REW format) the auto-EQ aims for instead of flat
+│   │   ├── parametric.py   # Parametric solver: chooses Fc, Q and gain (and LSC / HSC shelves) per filter
+│   │   ├── channels.py     # Channel layouts + per-channel curve containers
+│   │   ├── response.py     # Biquad cascade response model (mirrors DSP/Biquad.cpp)
+│   │   ├── export.py       # JSON preset write/read (v1 bands, v2 filters / channel gains / FIR)
+│   │   ├── visualize.py    # 4-stage validation report (visualize / plot)
+│   │   └── cli.py          # measure / eqapo / autoeq / layers / import / visualize / plot / send
+│   ├── tests/              # pytest, one file per module or defect (505 tests collected on 2026-12-01)
+│   └── tools/              # Scripts, not part of the package (tests put tools/ on sys.path):
+│                            # capture.py + sweep.py: sweep capture + Farina deconvolution (needs sounddevice);
 │                            # (MLS / noise H1 deconvolution: curvegen/excitation.py);
 │                            # loopback.py: digital check of the live audio engine (needs soundcard)
 │                            # livetest.py: the L2/L3 steps the GUI runs (devices / level / capture /
 │                            #   compare-methods / predict / compare / l2configs), each with a --json report
 │                            # report.py: that report schema
-├── Equalizer/               # Windows APO DLL (legacy)
+├── Equalizer/               # Windows APO DLL (the in-repo APO)
+│   ├── Equalizer.{h,cpp}   # The APO class: hand-written aggregatable IUnknown, EqPipeline m_eq, apo_preset.json watcher
+│   ├── ComExports.cpp      # Class factory, DllGetClassObject / DllCanUnloadNow / Dll(Un)RegisterServer
+│   ├── Diagnostics.h       # Opt-in file log (EQUALIZER_ENABLE_FILE_LOG)
+│   ├── BandEqualizer.{h,cpp} # 10-band table: the APO's built-in default curve (ApplyDefaultCurve), Tools/WavEqTest
 │   ├── ApoDsp.{h,cpp}      # Per-block gain/EQ/clamp math, extracted from APOProcess for testability (cross-platform)
 │   ├── RegistryUtil.{h,cpp} # Registry helpers behind Dll(Un)RegisterServer, parameterized by root HKEY (Windows-only)
 │   └── tests/              # test_band_equalizer.cpp / test_apo_dsp.cpp (CMake, cross-platform)
@@ -145,10 +163,61 @@ eq-curvegen --help
 
 ## Conventions
 
-- C++: standard is C++17 (per CMakeLists.txt).
-- C#: 
-- Python:
-- Commit messages: [TODO: any format expected, e.g. imperative mood, prefix tags?]
+- C++: standard is C++17 (per CMakeLists.txt; the `.vcxproj` files set it
+  explicitly, see gotchas). DSP code lives in `namespace DSP`, the daemon in
+  `namespace eq`. Tests are plain executables with their own `CHECK` /
+  `CHECK_NEAR` / `RUN_TEST` macros (no gtest/Catch2), named for the behaviour
+  they pin (`LowCornerAtHighRate_IsAccurate`); register every new one with
+  `add_test` so ctest and `build.ps1 -Test` run it.
+- C#: .NET 8, Avalonia 11.1 with ReactiveUI (`ReactiveObject`,
+  `RaiseAndSetIfChanged`), compiled bindings (`x:DataType` in the `.axaml`).
+  `Nullable` and `ImplicitUsings` enabled; file-scoped namespaces
+  (`EqualizerGUI.*`); `sealed` classes by default. No DI container: services
+  come in through constructor parameters with real defaults
+  (`MeasureViewModel(IDialogService, IProcessRunner? runner = null,
+  Action<Action>? post = null, string? settingsPath = null)`) or settable
+  factories (`EqLayersViewModel.DaemonFactory`), so tests pass fakes and the
+  app passes nothing. Anything that starts a process, talks to the daemon or
+  shows a dialog goes behind an interface (`IProcessRunner`, `IDaemonClient`,
+  `IDialogService`). The GUI never parses tool text: Python tools write a
+  `--json` report (`Models/LiveTestReport.cs`), and project / preset JSON is
+  edited as `JsonObject` so unknown keys survive. Tests: xUnit in `GUI.Tests/`
+  (beside `GUI/`, not inside it — `GUI.csproj` compiles every `*.cs` under its
+  folder), with `FakeRunner` / `FakeDaemon` / `FakeDialogs` / `TempDir` from
+  `TestSupport.cs`. A test never starts a real tool, plays audio, or touches
+  the real Equalizer APO folder or `%ProgramData%` preset: point
+  `LiveTestSettings` paths (`EqApoConfigDir`, `ApoPresetPath`, ...) at a
+  `TempDir`.
+- Python: 3.11+, package `eq-curvegen` (`CurveGen/pyproject.toml`, version
+  1.0.0; numpy, scipy, jsonschema; matplotlib only for plots), console script
+  `eq-curvegen = curvegen.cli:main`. Every module opens with a long docstring
+  explaining *why* (sources, formulas, the defect it fixes); library modules
+  use `from __future__ import annotations` and type hints on public functions
+  (numpy arrays, `Tuple[...]` and quoted `"list[str]"` both occur). Vectorised
+  numpy, scipy for signal / optimisation; `@dataclass` for result containers.
+  `curvegen/` is the importable library with no audio-device dependency;
+  `CurveGen/tools/` are standalone scripts that touch devices (sounddevice /
+  soundcard imported lazily inside the functions that need them) and are not
+  in the package — tests put `tools/` on `sys.path`. CLI: one `cmd_<name>(args)
+  -> int` per subcommand, registered with `sub.add_parser` in `main()` and
+  dispatched through a dict; the return value is the exit code. Tools the GUI
+  drives use exit codes 0 pass / 1 fail / 2 error, print `PROGRESS ...` lines,
+  and write their report with `--json PATH`. Printed output stays ASCII (see
+  gotchas). Tests: pytest in `CurveGen/tests/`, one file per module or per
+  defect, synthetic signals generated in the test rather than committed WAVs
+  (`.gitignore` excludes WAV fixtures); a fixed bug gets a test that fails on
+  the old code.
+- Commit messages: one long, dense subject line and usually no body — not
+  imperative-mood-with-tags. Start with the area (`CurveGen:`, `DSP:`, `GUI:`,
+  `APO:`, `DSP + daemon:`, `vm/windows:`, `docs:`, `TEST_RESULTS run N`,
+  `CLAUDE.md:`) or the feature, then say what changed, why (the defect, often
+  with the measured number that exposed it), the before/after numbers, the
+  tests added or changed, and which docs were updated ("ARCHITECTURE 6 EN +
+  PL, CLAUDE.md"). `--` and `;` separate clauses. Code, its tests and its docs
+  may go in one commit or in a run of commits per area (CurveGen, then GUI,
+  then vm, then `docs: ... -- EN + PL`). Merge commits are GitHub's own
+  "Merge pull request #N from tarka1939/claude/<topic>". No attribution
+  trailers: commits carry no `Co-Authored-By` or "Generated with" lines.
 - RT-safety: code in the audio callback path (`DSP/`, `daemon` backends) must not allocate, lock, or block — see `ARCHITECTURE.md` for the RT-safety model before touching this path.
 
 ## Git workflow
@@ -156,7 +225,13 @@ eq-curvegen --help
 This repo should be kept clean and current:
 
 - Commit changes regularly with clear, scoped messages — avoid large, unrelated bundles.
-- Push working versions (i.e. don't push code that fails the build/test commands above) to `origin/main`. [TODO: confirm branch/PR policy — direct push to main, or feature branches + PR?]
+- Work on a feature branch named `claude/<topic>` (e.g. `claude/autoeq-dips`,
+  `claude/maya44-fixes`), never on `main`, and never push directly to `main`.
+  The branch goes to GitHub as a pull request against `main` (`gh pr create`),
+  and is merged there as a merge commit ("Merge pull request #N from ...").
+- Push, open a PR or merge **only when the user explicitly approves that
+  push or merge** — each one; an earlier approval does not carry over. Never
+  push code that fails the build/test commands above.
 - Before committing, run the relevant build/test command(s) from above for whatever module changed.
 - Keep documentation in sync with code changes in the same commit where practical:
   - All docs live in `docs/en/` (English) and `docs/pl/` (Polish), same file
@@ -197,6 +272,10 @@ English paths below; every file has a Polish twin under `docs/pl/`.
   run them.
 - [`docs/en/REPORT_APO_INSTALL_ATTEMPTS.md`](docs/en/REPORT_APO_INSTALL_ATTEMPTS.md) — Description of past problems with installation of APO on Windows machine
 - [`docs/en/ipc_protocol.md`](docs/en/ipc_protocol.md) — IPC command reference
+- [`docs/en/curvegen-tools.md`](docs/en/curvegen-tools.md) — `CurveGen/tools/`:
+  sweep capture and deconvolution, loopback, livetest.py and its `--json` reports, MLS / H1
+- [`docs/en/report.md`](docs/en/report.md) — the January 2026 technical report
+  (translated); historical, where it disagrees ARCHITECTURE / TEST_RESULTS win
 
 ## What to avoid / gotchas
 
