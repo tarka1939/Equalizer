@@ -3,6 +3,7 @@
 #include <array>
 #include <atomic>
 #include <chrono>
+#include <cmath>
 #include <condition_variable>
 #include <cstdint>
 #include <mutex>
@@ -221,20 +222,58 @@ struct EqState {
     // For IPC state queries (IPC thread only) -- EqState does not keep this
     // in sync with pending_ir_length; ipc_server.cpp updates it explicitly
     // after a successful set_fir/clear_fir.
-    uint32_t current_fir_length{0};
+    // Atomic since the control thread also writes it, when it drops a FIR
+    // for a rate change (NoteFirDropped).
+    std::atomic<uint32_t> current_fir_length{0};
+
+    // The sample rate the FIR was designed for. Taps carry none, so the
+    // daemon records it: set_fir's optional "sample_rate", else the rate the
+    // graph ran at when the command arrived. The control thread compares it
+    // with the rate it is applying; a FIR for another rate is never run.
+    //   fir_rate              rate of the installed FIR, 0 if none.
+    //   fir_dropped_for_rate  rate of the FIR the backend dropped because
+    //                         the graph moved to another one, 0 if none
+    //                         since the last set_fir / clear_fir.
+    std::atomic<float> fir_rate{0.f};
+    std::atomic<float> fir_dropped_for_rate{0.f};
+    float              pending_ir_rate{0.f};   // 0 = not stated; guarded by `mutex`
+
+    /// True when taps designed for `firRate` are wrong at `engineRate`.
+    /// A rate of 0 means "not stated" and never conflicts.
+    static bool FirRateConflicts(float firRate, float engineRate) {
+        if (firRate <= 0.f || engineRate <= 0.f) return false;
+        return std::fabs(firRate - engineRate) >= 0.5f;
+    }
+
+    /// Control thread: a FIR for `rate` is now running.
+    void NoteFirInstalled(uint32_t length, float rate) {
+        current_fir_length.store(length);
+        fir_rate.store(rate);
+        fir_dropped_for_rate.store(0.f);
+    }
+
+    /// Control thread: the FIR designed for `oldRate` was removed because the
+    /// engine now runs at another rate.
+    void NoteFirDropped(float oldRate) {
+        current_fir_length.store(0);
+        fir_rate.store(0.f);
+        fir_dropped_for_rate.store(oldRate);
+    }
 
     /// Publish a new FIR impulse response (length == 0 clears it).
     /// Truncates to kMaxFirTaps if length is larger -- callers are expected
     /// to validate and reject oversized requests themselves (see
     /// ipc_server.cpp's set_fir handler); this is a defense-in-depth
     /// backstop, not the primary validation path.
-    void SetImpulseResponse(const float* taps, uint32_t length) {
+    /// `designedRate` is the rate the taps were designed for (0 = not stated).
+    void SetImpulseResponse(const float* taps, uint32_t length, float designedRate = 0.f) {
         const uint32_t clamped = length > kMaxFirTaps ? kMaxFirTaps : length;
         {
             std::lock_guard<std::mutex> lock(mutex);
             if (clamped > 0 && taps != nullptr)
                 std::copy(taps, taps + clamped, pending_ir.begin());
             pending_ir_length = clamped;
+            pending_ir_rate = designedRate;
         }
         pending_ir_dirty.store(true, std::memory_order_release);
         NotifyUpdate();
@@ -252,6 +291,12 @@ struct EqState {
     /// are written; it is grown to kMaxFirTaps if smaller (a one-time
     /// allocation, on this non-RT thread). Called from the control thread.
     bool ConsumePendingIr(std::vector<float>& out, uint32_t& outLength) {
+        float rate = 0.f;
+        return ConsumePendingIr(out, outLength, rate);
+    }
+
+    /// The same, with the rate the taps were designed for (0 = not stated).
+    bool ConsumePendingIr(std::vector<float>& out, uint32_t& outLength, float& outRate) {
         if (!pending_ir_dirty.load(std::memory_order_acquire))
             return false;
         if (out.size() < kMaxFirTaps)
@@ -261,6 +306,7 @@ struct EqState {
             pending_ir_dirty.store(false, std::memory_order_release);
             std::copy(pending_ir.begin(), pending_ir.begin() + pending_ir_length, out.begin());
             outLength = pending_ir_length;
+            outRate = pending_ir_rate;
         }
         return true;
     }

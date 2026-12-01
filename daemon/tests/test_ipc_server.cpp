@@ -428,6 +428,50 @@ void IpcServer_SetFirValidUpdatesStateAndAcks() {
     server.Stop();
 }
 
+void IpcServer_SetFirRecordsItsDesignRateAndRefusesAMismatch() {
+    eq::EqState state;
+    state.sample_rate.store(48000.f);
+    eq::IpcServer server(&state);
+    CHECK(server.Start());
+
+    TestClient client;
+    CHECK(client.Connect(eq::IpcServer::kSocketPath));
+
+    // A stated rate that is not the graph's is refused and changes nothing.
+    std::string bad = client.SendCommand(
+        R"({"cmd":"set_fir","taps":[0.5,0.25],"sample_rate":44100})");
+    CHECK(bad.find("\"ok\":false") != std::string::npos);
+    CHECK(state.pending_ir_dirty.load() == false);
+
+    // A matching one, and one that states none (the graph's rate is assumed).
+    std::string ok = client.SendCommand(
+        R"({"cmd":"set_fir","taps":[0.5,0.25],"sample_rate":48000})");
+    CHECK(ok.find("\"ok\":true") != std::string::npos);
+    CHECK(state.pending_ir_rate == 48000.f);
+    CHECK(client.SendCommand(R"({"cmd":"set_fir","taps":[0.5]})")
+              .find("\"ok\":true") != std::string::npos);
+    CHECK(state.pending_ir_rate == 48000.f);
+
+    std::string st = client.SendCommand(R"({"cmd":"get_state"})");
+    CHECK(st.find("\"fir_length\":1") != std::string::npos);
+    CHECK(st.find("\"fir\":{\"taps\":1,\"sample_rate\":48000,\"dropped_for_rate\":0}")
+          != std::string::npos);
+
+    // What the backend does on a later rate change shows in get_state.
+    state.NoteFirDropped(48000.f);
+    st = client.SendCommand(R"({"cmd":"get_state"})");
+    CHECK(st.find("\"fir_length\":0") != std::string::npos);
+    CHECK(st.find("\"fir\":{\"taps\":0,\"sample_rate\":0,\"dropped_for_rate\":48000}")
+          != std::string::npos);
+
+    // clear_fir forgets it.
+    client.SendCommand(R"({"cmd":"clear_fir"})");
+    st = client.SendCommand(R"({"cmd":"get_state"})");
+    CHECK(st.find("\"dropped_for_rate\":0}") != std::string::npos);
+
+    server.Stop();
+}
+
 void IpcServer_SetFirEmptyArrayIsRejected() {
     eq::EqState state;
     eq::IpcServer server(&state);
@@ -738,6 +782,7 @@ void IpcServer_StopJoinsIdleClientsAndIsIdempotent() {
 }  // namespace
 
 int main() {
+    RUN_TEST(IpcServer_SetFirRecordsItsDesignRateAndRefusesAMismatch);
     RUN_TEST(IpcServer_SetBandsValidUpdatesStateAndAcks);
     RUN_TEST(IpcServer_SetFiltersValidUpdatesStateAndAcks);
     RUN_TEST(IpcServer_SetFiltersTakesEveryType);

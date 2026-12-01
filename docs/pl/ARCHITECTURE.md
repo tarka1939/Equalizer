@@ -1206,10 +1206,21 @@ współczynniki trwają o połowę krócej (4096 współczynników, długość d
 instalują je przez `set_fir` (albo `clear_fir`, gdy krzywa jest pusta lub
 wyłączona, więc preset określa cały łańcuch). Współczynniki są poprawne
 tylko dla jednej częstotliwości próbkowania, więc oba odmawiają, gdy
-`get_state` demona zgłasza inną. Późniejsza zmiana częstotliwości grafu nie
-jest wychwytywana: backend po ponownym `Prepare()` odtwarza te same
-współczynniki, a częstotliwości krzywej skalują się wtedy o stosunek
-nowa/stara, dopóki preset nie zostanie zrobiony i wysłany od nowa (L5.4k).
+`get_state` demona zgłasza inną. Późniejszą zmianę częstotliwości grafu
+wychwytuje sam demon: `set_fir` zapamiętuje częstotliwość, dla której
+współczynniki zaprojektowano (opcjonalne `sample_rate`, a bez niego
+częstotliwość grafu w tamtej chwili), a po ponownym `Prepare()` na wątku
+sterującym backend PipeWire odtwarza je tylko wtedy, gdy to jest nowa
+częstotliwość. W przeciwnym razie zostawia stopień FIR wyczyszczony (tak jak
+robi to `Prepare()`), loguje „FIR dropped", a `get_state` zgłasza
+`"fir": {"taps": 0, "dropped_for_rate": <stara częstotliwość>}` do
+następnego `set_fir` / `clear_fir`; `set_fir` czekający jeszcze w kolejce,
+a wysłany dla częstotliwości, którą graf już opuścił, jest odrzucany tak
+samo. Krzywa IIR nie jest dotknięta (przeprojektowuje ją FilterBank).
+Wcześniej odtwarzano stare współczynniki, a częstotliwości krzywej
+skalowały się o stosunek nowa/stara (L5.4k). Decyzję podejmuje
+`EqState::FirRateConflicts` (`daemon/eq_state.h`, z testem jednostkowym);
+samo odtwarzanie ćwiczy tylko VM `eq-linux`.
 
 **Import konfiguracji (`curvegen/eqapo_import.py`, `eq-curvegen import`).**
 W drugą stronę: konfiguracja Equalizer APO albo eksport filtrów z Room EQ

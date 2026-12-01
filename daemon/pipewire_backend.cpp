@@ -97,6 +97,10 @@ struct PipeWireBackend::EqCore {
     // after a format change only the FIR needs replaying, and this is where it
     // is kept to replay it from.
     std::vector<float> lastIr;
+    // The rate those taps were designed for (0 = not stated). They are
+    // replayed only at that rate: taps carry none, so at another rate they
+    // would be a different filter (frequencies scaled by new/old).
+    float lastIrRate = 0.f;
 };
 
 // ── Port descriptors ──────────────────────────────────────────────────────────
@@ -186,6 +190,7 @@ void PipeWireBackend::ControlLoop() {
         //    single thread and behind a single handshake.
         if (m_formatChanged.exchange(false)) {
             const float sr = static_cast<float>(m_pendingRate.load());
+            float firDroppedRate = 0.f;
 
             BeginReconfigure();
             const bool ok = m_eq->eq.Prepare(sr, kFilterChannels,
@@ -207,12 +212,29 @@ void PipeWireBackend::ControlLoop() {
                 // despite a FIR being configured. SetImpulseResponse() does
                 // not allocate (PartitionedConvolver::Prepare preallocates its padding
                 // scratch), so this doesn't lengthen the fence meaningfully.
+                //
+                // Not when the graph moved to another rate than the one the
+                // taps were designed for: then the FIR stays cleared (what
+                // Prepare() left) and get_state reports it dropped.
                 if (!m_eq->lastIr.empty()) {
-                    m_eq->eq.SetImpulseResponse(
-                        m_eq->lastIr.data(), static_cast<uint32_t>(m_eq->lastIr.size()));
+                    if (EqState::FirRateConflicts(m_eq->lastIrRate, sr)) {
+                        firDroppedRate = m_eq->lastIrRate;
+                        m_eq->lastIr.clear();
+                        m_eq->lastIrRate = 0.f;
+                    } else {
+                        m_eq->eq.SetImpulseResponse(
+                            m_eq->lastIr.data(), static_cast<uint32_t>(m_eq->lastIr.size()));
+                    }
                 }
             }
             EndReconfigure();
+
+            if (ok && firDroppedRate > 0.f) {
+                m_state->NoteFirDropped(firDroppedRate);
+                std::cerr << "[PipeWire] FIR dropped: designed for " << firDroppedRate
+                          << " Hz, graph now runs at " << sr
+                          << " Hz (send it again, designed for the new rate)\n";
+            }
 
             if (!ok) {
                 std::cerr << "[PipeWire] EqPipeline::Prepare failed for "
@@ -261,10 +283,23 @@ void PipeWireBackend::ControlLoop() {
         //    spectrum through its own atomic slot swap. This is the call that
         //    used to run inside the audio callback, FFT and all.
         uint32_t irLen = 0;
-        if (m_state->ConsumePendingIr(irBuf, irLen)) {
-            if (irLen > 0) {
+        float irRate = 0.f;
+        if (m_state->ConsumePendingIr(irBuf, irLen, irRate)) {
+            if (irLen > 0 && EqState::FirRateConflicts(irRate, m_eq->sample_rate)) {
+                // Sent for a rate the graph has already left (set_fir records
+                // the rate it saw; a format change came in between). It
+                // replaces whatever FIR was running, so that goes too.
+                m_eq->eq.ClearImpulseResponse();
+                m_eq->lastIr.clear();
+                m_eq->lastIrRate = 0.f;
+                m_state->NoteFirDropped(irRate);
+                std::cerr << "[PipeWire] FIR dropped: designed for " << irRate
+                          << " Hz, graph runs at " << m_eq->sample_rate << " Hz\n";
+            } else if (irLen > 0) {
                 if (m_eq->eq.SetImpulseResponse(irBuf.data(), irLen)) {
                     m_eq->lastIr.assign(irBuf.begin(), irBuf.begin() + irLen);
+                    m_eq->lastIrRate = irRate;
+                    m_state->NoteFirInstalled(irLen, irRate > 0.f ? irRate : m_eq->sample_rate);
                 } else {
                     std::cerr << "[PipeWire] Rejected FIR impulse response ("
                               << irLen << " taps)\n";
@@ -272,6 +307,7 @@ void PipeWireBackend::ControlLoop() {
             } else {
                 m_eq->eq.ClearImpulseResponse();
                 m_eq->lastIr.clear();
+                m_eq->lastIrRate = 0.f;
             }
         }
 

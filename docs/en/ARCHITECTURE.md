@@ -1135,9 +1135,19 @@ long (4096 taps, the length until 2026-11-29: 0.17 and 0.41 dB). They go into th
 install them with `set_fir` (or `clear_fir` when the curve is empty or off,
 so the preset defines the whole chain). Taps are right for one rate only,
 so both refuse a daemon whose `get_state` reports another rate. A later
-graph rate change is not caught: the backend replays the same taps after
-its re-`Prepare()`, and the curve's frequencies then scale by new/old rate
-until the preset is made and sent again (L5.4k).
+graph rate change is caught by the daemon itself: `set_fir` records the rate
+the taps were designed for (its optional `sample_rate`, else the graph's
+rate at that moment), and after the control thread's re-`Prepare()` the
+PipeWire backend replays them only if that rate is the new one. Otherwise
+it leaves the FIR stage cleared (what `Prepare()` leaves anyway), logs
+"FIR dropped", and `get_state` reports `"fir": {"taps": 0,
+"dropped_for_rate": <old rate>}` until the next `set_fir` / `clear_fir`;
+a `set_fir` still queued for a rate the graph has left is dropped the same
+way. The IIR curve is unaffected (FilterBank redesigns it). Before this,
+the old taps were replayed and the curve's frequencies scaled by new/old
+rate (L5.4k). The decision is `EqState::FirRateConflicts`
+(`daemon/eq_state.h`, unit-tested); the replay itself is only exercised in
+the `eq-linux` VM.
 
 **Importing a config (`curvegen/eqapo_import.py`, `eq-curvegen import`).**
 The other way round: an Equalizer APO config, or a Room EQ Wizard filter
