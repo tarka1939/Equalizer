@@ -169,10 +169,16 @@ public sealed class IpcClient : IDaemonClient
     /// <summary>The daemon's filter limit (eq::kMaxFilters, DSP::FilterBank::kMaxFilters).</summary>
     public const int MaxFilters = 128;
 
-    /// <summary>Install FIR taps (set_fir; at most EnginePreset.MaxFirTaps). Runs before the filters.</summary>
-    public Task<bool> SetFirAsync(IReadOnlyList<double> taps, CancellationToken ct = default)
+    /// <summary>
+    /// Install FIR taps (set_fir; at most EnginePreset.MaxFirTaps). Runs before the filters.
+    /// <paramref name="sampleRate"/> is the rate the taps were designed for; when given
+    /// (&gt; 0) the daemon refuses them if it runs at another rate.
+    /// </summary>
+    public Task<bool> SetFirAsync(IReadOnlyList<double> taps, int sampleRate = 0, CancellationToken ct = default)
     {
-        var cmd = new { cmd = "set_fir", taps = taps.ToArray() };
+        object cmd = sampleRate > 0
+            ? new { cmd = "set_fir", taps = taps.ToArray(), sample_rate = sampleRate }
+            : new { cmd = "set_fir", taps = taps.ToArray() };
         return SendCommandAsync(cmd, ct);
     }
 
@@ -302,7 +308,7 @@ public interface IDaemonClient : IDisposable
     Task<bool> SetFiltersAsync(IEnumerable<Models.EqFilter> filters, CancellationToken ct = default);
     Task<bool> SetFiltersAsync(IReadOnlyList<Models.EqFilter> filters, IReadOnlyList<int[]?>? channels,
                                IReadOnlyList<double>? channelGainsDb, CancellationToken ct = default);
-    Task<bool> SetFirAsync(IReadOnlyList<double> taps, CancellationToken ct = default);
+    Task<bool> SetFirAsync(IReadOnlyList<double> taps, int sampleRate = 0, CancellationToken ct = default);
     Task<bool> ClearFirAsync(CancellationToken ct = default);
     Task<bool> SetEnabledAsync(bool enabled, CancellationToken ct = default);
     Task<DaemonState?> GetStateAsync(CancellationToken ct = default);

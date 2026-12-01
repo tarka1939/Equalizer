@@ -35,7 +35,7 @@ public static class DaemonApply
         if (!await daemon.SetFiltersAsync(preset.Filters, preset.FilterChannels, preset.ChannelGainsDb, ct))
             return (false, $"eq-daemon refused the filter list (its curve is unchanged, its preamp is now " +
                            $"{preset.PreampDb:+0.00;-0.00} dB).");
-        bool firOk = preset.Fir is { } t ? await daemon.SetFirAsync(t.Taps, ct) : await daemon.ClearFirAsync(ct);
+        bool firOk = preset.Fir is { } t ? await daemon.SetFirAsync(t.Taps, t.SampleRate, ct) : await daemon.ClearFirAsync(ct);
         if (!firOk)
             return (false, $"eq-daemon refused {(preset.Fir is null ? "clear_fir" : "the curve's FIR")}; " +
                            "its preamp and filters are the new ones, its FIR stage is unchanged.");

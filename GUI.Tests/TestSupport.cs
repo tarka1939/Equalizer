@@ -95,9 +95,11 @@ public sealed class FakeDaemon : IDaemonClient
         ChannelGainsDb = channelGainsDb?.ToList();
         return Task.FromResult(true);
     }
-    public Task<bool> SetFirAsync(IReadOnlyList<double> taps, CancellationToken ct = default)
+    public int FirRate { get; private set; }
+    public Task<bool> SetFirAsync(IReadOnlyList<double> taps, int sampleRate = 0, CancellationToken ct = default)
     {
         Sent.Add("set_fir");
+        FirRate = sampleRate;
         if (!Connected) return Task.FromResult(false);
         Fir = taps.ToList();
         return Task.FromResult(true);

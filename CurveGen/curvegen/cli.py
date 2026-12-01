@@ -553,7 +553,10 @@ def cmd_send(args: argparse.Namespace) -> int:
         if channel_gains:
             curve_cmd["channel_gains_db"] = channel_gains
         fir = export.preset_to_fir(preset)
-        fir_cmd = {"cmd": "set_fir", "taps": fir[0]} if fir else {"cmd": "clear_fir"}
+        # The design rate goes along, so the daemon itself refuses taps for
+        # another rate (on top of the get_state check below).
+        fir_cmd = ({"cmd": "set_fir", "taps": fir[0], "sample_rate": fir[1]} if fir
+                   else {"cmd": "clear_fir"})
     else:
         gains, preamp = export.preset_to_gains(preset)
         curve_cmd = {"cmd": "set_bands", "gains_db": gains}

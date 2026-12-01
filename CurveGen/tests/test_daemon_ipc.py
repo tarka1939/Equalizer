@@ -128,3 +128,21 @@ def _save(project, tmp_path):
     path = tmp_path / "proj.json"
     layers.save_project(project, str(path))
     return path
+
+
+def test_send_states_the_firs_rate_and_the_daemon_refuses_another(daemon, tmp_path):
+    p = layers.new_project(48000)
+    p["curve"]["points"] = [[100.0, 0.0], [200.0, 4.0], [400.0, 0.0]]
+    preset = tmp_path / "p.json"
+    assert run(["layers", "--project", str(_save(p, tmp_path)), "--preset", str(preset)]) == 0
+    with daemon_ipc.connect(daemon) as c:
+        assert c.ask({"cmd": "get_state"})["sample_rate"] == 48000   # --no-audio's default
+    assert run(["send", "--preset", str(preset), "--socket", daemon]) == 0
+    with daemon_ipc.connect(daemon) as c:
+        s = c.ask({"cmd": "get_state"})
+        assert s["fir_length"] > 0
+        assert s["fir"] == {"taps": s["fir_length"], "sample_rate": 48000, "dropped_for_rate": 0}
+        # Taps stated for another rate are refused by the daemon itself.
+        r = c.ask({"cmd": "set_fir", "taps": [1.0, 0.0], "sample_rate": 44100})
+        assert r["ok"] is False and "44100" in r["error"]
+        assert c.ask({"cmd": "get_state"})["fir"]["taps"] == s["fir_length"]

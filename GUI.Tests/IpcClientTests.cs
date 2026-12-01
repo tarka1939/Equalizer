@@ -68,6 +68,19 @@ public sealed class IpcClientTests : IDisposable
     }
 
     [Fact]
+    public async Task AFir_StatedForAnotherRate_IsRefusedByTheDaemon()
+    {
+        using var c = await Connect();
+        if (c is null) return;
+        var s = await c.GetStateAsync();
+        int rate = (int)Math.Round(s!.SampleRate);
+        Assert.False(await c.SetFirAsync(new[] { 1.0, 0.0 }, rate == 44100 ? 48000 : 44100));
+        Assert.Equal(0, (await c.GetStateAsync())!.FirLength);
+        Assert.True(await c.SetFirAsync(new[] { 1.0, 0.0 }, rate));
+        Assert.Equal(2, (await c.GetStateAsync())!.FirLength);
+    }
+
+    [Fact]
     public async Task NoDaemon_IsAFailedConnect_NotAnException()
     {
         using var c = new IpcClient("eq-daemon-nobody-" + Guid.NewGuid().ToString("N")[..8]);
