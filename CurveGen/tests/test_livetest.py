@@ -360,7 +360,7 @@ def test_capture_measures_the_known_room_through_the_fake_device(fake_sd, tmp_pa
         assert r["files"][f"take{k}_recorded"] == str(tmp_path / f"before_L_take{k}.recorded.wav")
         assert sr_p == sr_r == SR and played.dtype == recorded.dtype == np.float32
         np.testing.assert_array_equal(played.reshape(fake_sd.played[k - 1].shape), fake_sd.played[k - 1])      # silence + sweep + tail
-        np.testing.assert_array_equal(recorded.reshape(fake_sd.recorded[k - 1].shape), fake_sd.recorded[k - 1])  # all inputs, raw
+        np.testing.assert_array_equal(recorded, fake_sd.recorded[k - 1][:, fake_sd.mic_on])  # the mic's input, raw
         assert r["data"]["takes"][k - 1]["in_channel"] == 1
     truth = dict(zip(*livetest.band_values(*livetest.load_response(
         write_ir(tmp_path / "truth.wav", ROOM))[0:2], SR)))
@@ -739,7 +739,7 @@ def test_compare_methods_overlays_all_three_and_they_agree(fake_sd, tmp_path):
         _, played = wavfile.read(r["files"][f"{m}_played"])
         _, recorded = wavfile.read(r["files"][f"{m}_recorded"])
         np.testing.assert_array_equal(played.reshape(fake_sd.played[k].shape), fake_sd.played[k])
-        np.testing.assert_array_equal(recorded.reshape(fake_sd.recorded[k].shape), fake_sd.recorded[k])
+        np.testing.assert_array_equal(recorded, fake_sd.recorded[k][:, fake_sd.mic_on])
 
 
 def test_methods_are_validated_before_anything_plays(fake_sd, tmp_path):
@@ -765,7 +765,7 @@ def test_level_check_keeps_its_signals(fake_sd, tmp_path):
     _, played = wavfile.read(r["files"]["played"])
     _, recorded = wavfile.read(r["files"]["recorded"])
     np.testing.assert_array_equal(played.reshape(fake_sd.played[0].shape), fake_sd.played[0])
-    np.testing.assert_array_equal(recorded.reshape(fake_sd.recorded[0].shape), fake_sd.recorded[0])
+    np.testing.assert_array_equal(recorded, fake_sd.recorded[0][:, fake_sd.mic_on])
 
 
 def test_loopback_keeps_the_sweep_and_every_take(tmp_path, monkeypatch):

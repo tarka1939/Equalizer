@@ -647,7 +647,7 @@ def level_report(out_dev, in_dev, amp, channel=None, out_channels=None, save=Non
     rec = capture.mic(full).astype(np.float64)
     files = {}
     if save:
-        files["played"], files["recorded"] = capture.write_signals(save, play, full, sr)
+        files["played"], files["recorded"] = capture.write_signals(save, play, capture.mic(full), sr)
     verdict, summary, criteria, plot, data = level_assessment(rec, sr, pre, LEVEL_DUR, amp)
     summary.insert(0, f"out: {sd.query_devices(o)['name']} ({out_channels} ch)  "
                       f"in: {sd.query_devices(i)['name']} input {capture.IN_CHANNEL + 1}"

@@ -211,12 +211,12 @@ Project files:
 - **Every take keeps its signals, not only the impulse response:**
   `<take>.played.wav` (exactly what was sent to the output, every channel:
   the silence, the test signal at its level, any pre-EQ) and
-  `<take>.recorded.wav` (the raw input, every channel, not only the mic's).
+  `<take>.recorded.wav` (the raw input of the microphone's channel).
   32-bit float, so a take can be re-analysed without playing it again. The
   level check writes `level.played.wav` / `level.recorded.wav`; a loopback
   check `loopback.played.wav` and `loopback_take<n>.recorded.wav` for every
   take, discarded ones included (the report's `recorded` is the one judged).
-  A 4-channel interface at 48 kHz is about 1 MB per second of take.
+  At 48 kHz the recording is about 0.2 MB per second of take.
 - **Open past session...** reloads every run's plots and verdicts.
 - **Export PNG** writes the selected run's plots into its folder, and
   **Folder** opens that folder.

@@ -280,8 +280,8 @@ def write_signals(path, played, recorded, sr):
 
     `played` is the output buffer as handed to the device (frames x output
     channels: the silence before, the excitation at its level, any pre-EQ,
-    the tail); `recorded` the raw input (frames x input channels, every one,
-    not only the microphone's). float32 WAV, so nothing is rounded or
+    the tail); `recorded` the raw input of the microphone's channel (the one
+    the IR is computed from; mono). float32 WAV, so nothing is rounded or
     clipped by the file. The IR is derived from these; with them a take can
     be re-analysed (another method, window or channel) without replaying it.
     Returns the two paths.
@@ -366,7 +366,7 @@ def measure_take(out_wav, amp=0.10, pre=SILENCE_S, post=1.0, channel=None, out_c
 
     ir, more = recover_ir(e, r, sr, pre)
     wav.write(out_wav, sr, ir.astype(np.float32))
-    played_file, recorded_file = write_signals(out_wav, play, rec, sr)
+    played_file, recorded_file = write_signals(out_wav, play, mic(rec), sr)
     spectra = exc_measurement.noise_spectra(silence, during, sr)
     exc_measurement.write_snr(out_wav, spectra, pre)
     stats = {"file": out_wav, "sample_rate": sr, "amp": amp, "method": method,

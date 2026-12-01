@@ -102,7 +102,7 @@ signal played goes next to the IR as `<stem>.snr.json`, and the auto-EQ
 alone every frequency where the speaker was not that far above it.
 Beside the IR, every take also writes `<stem>.played.wav` (the output
 buffer as played: all channels, silence, excitation, pre-EQ) and
-`<stem>.recorded.wav` (the raw input, all channels), float32
+`<stem>.recorded.wav` (the raw input of the microphone's channel), float32
 (`capture.write_signals`); `loopback.py` does the same next to `--json` or
 at `--save PREFIX`, one recording per take.
 `livetest.py capture --min-snr DB` draws the report's dead zones at the

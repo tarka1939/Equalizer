@@ -366,8 +366,9 @@ English paths below; every file has a Polish twin under `docs/pl/`.
   its sidecar is fitted as before, so noise can be "corrected" again. New
   code that finds the speaker's range must take `valid_hz`, not just the
   level rule. `tests/test_noise_floor.py`, `ARCHITECTURE.md` §6. Every
-  take also keeps `<stem>.played.wav` / `<stem>.recorded.wav` (all channels,
-  float32, `capture.write_signals`), and the level check and `loopback.py`
+  take also keeps `<stem>.played.wav` (every output channel) /
+  `<stem>.recorded.wav` (the mic's channel only, as the user asked), float32,
+  `capture.write_signals`, and the level check and `loopback.py`
   theirs next to `--json`: a new tool that plays and records should too.
 - **Channel level imbalance is a gain, not a filter, and is off by default.**
   `--match-channels` trims louder channels down to the quietest via a `Preamp`
