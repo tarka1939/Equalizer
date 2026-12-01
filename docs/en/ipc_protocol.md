@@ -123,12 +123,17 @@ order (FIR runs first, then IIR, when both are configured).
 Taps carry no sample rate. An EQ project's curve layer arrives here as taps
 designed for one rate (a version-2 preset's `"fir"`, through
 `eq-curvegen send` or the GUI), and both senders check `get_state`'s
-`sample_rate` first. If the graph changes rate afterwards, the daemon keeps
-running the same taps (the backend replays them after re-preparing), so
-their response moves in frequency by the ratio of the rates until they are
-sent again.
+`sample_rate` first. The daemon therefore records the rate a FIR was
+designed for: the optional `sample_rate` of `set_fir` (refused with an error
+if it is not the rate `get_state` reports), else the graph's rate when the
+command arrived. If the graph changes rate afterwards, the backend does
+**not** replay taps designed for another rate (their response would move in
+frequency by the ratio of the rates): it clears the FIR stage, logs it, and
+`get_state` reports it (`fir.dropped_for_rate`). The IIR curve is
+redesigned for the new rate as before. Send the FIR again, designed for the
+new rate.
 ```json
-{ "cmd": "set_fir", "taps": [0.5, 0.3, -0.1] }
+{ "cmd": "set_fir", "taps": [0.5, 0.3, -0.1], "sample_rate": 48000 }
 ```
 
 ### `clear_fir`
@@ -157,6 +162,7 @@ Query full current state.
   "sample_rate": 48000,
   "channels": 2,
   "fir_length": 0,
+  "fir": { "taps": 0, "sample_rate": 0, "dropped_for_rate": 0 },
   "curve": "filters",
   "filters": [ { "type": "PK", "fc": 1000, "q": 2, "gain_db": 6, "enabled": true,
                  "channels": [0] } ],
@@ -172,6 +178,11 @@ per-channel gains (`[]` for none, and while the curve is bands). The
 top-level `channels` is the stream's channel count. `gains_db` is the last `set_bands` curve either way.
 `fir_length` is the number of taps currently applied by `set_fir` (`0` if
 no FIR is configured, i.e. `clear_fir` was called or it was never set).
+`fir` repeats it as `taps` and adds `sample_rate`, the rate the running FIR
+was designed for (`0` if none), and `dropped_for_rate`: non-zero when the
+backend removed a FIR designed for that rate because the graph moved to
+another one (it stays until the next `set_fir` / `clear_fir`). `fir_length`
+is unchanged and stays `0` after such a drop.
 `sample_rate` is the rate the DSP is currently *designed for*. On PipeWire it
 follows the graph clock: after the graph changes rate, the daemon re-prepares
 and redesigns the curve on its control thread, normally within 200 ms, and

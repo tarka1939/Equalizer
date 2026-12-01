@@ -869,15 +869,35 @@ std::string IpcServer::ProcessCommand(const std::string& line) {
             return ErrResponse("taps array exceeds max length (" + std::to_string(EqState::kMaxFirTaps) + ")");
         if (!AllFinite(taps))
             return ErrResponse("taps contains a non-finite value");
-        m_state->SetImpulseResponse(taps.data(), static_cast<uint32_t>(taps.size()));
+        // Taps carry no rate: record the one they were designed for. A sender
+        // that states it ("sample_rate") is refused on a mismatch; otherwise
+        // the graph's current rate is assumed. The backend drops the FIR if
+        // the graph has moved to another rate by the time it installs it.
+        const float graphRate = m_state->sample_rate.load();
+        float firRate = graphRate;
+        if (line.find("\"sample_rate\"") != std::string::npos) {
+            const float stated = JsonGetFloat(line, "sample_rate", -1.f);
+            if (!(stated > 0.f) || !std::isfinite(stated))
+                return ErrResponse("invalid sample_rate");
+            if (EqState::FirRateConflicts(stated, graphRate))
+                return ErrResponse("FIR designed for " + std::to_string(static_cast<long>(stated)) +
+                                   " Hz, graph runs at " + std::to_string(static_cast<long>(graphRate)) + " Hz");
+            firRate = stated;
+        }
+        m_state->SetImpulseResponse(taps.data(), static_cast<uint32_t>(taps.size()), firRate);
         m_state->current_fir_length = static_cast<uint32_t>(taps.size());
-        std::cout << "[IPC] set_fir applied (" << taps.size() << " taps)\n";
+        m_state->fir_rate.store(firRate);
+        m_state->fir_dropped_for_rate.store(0.f);
+        std::cout << "[IPC] set_fir applied (" << taps.size() << " taps, designed for "
+                  << firRate << " Hz)\n";
         return OkResponse();
     }
 
     if (cmd == "clear_fir") {
         m_state->ClearImpulseResponse();
         m_state->current_fir_length = 0;
+        m_state->fir_rate.store(0.f);
+        m_state->fir_dropped_for_rate.store(0.f);
         std::cout << "[IPC] clear_fir applied\n";
         return OkResponse();
     }
@@ -893,7 +913,10 @@ std::string IpcServer::ProcessCommand(const std::string& line) {
            << ",\"enabled\":"   << (m_state->enabled.load() ? "true" : "false")
            << ",\"sample_rate\":" << m_state->sample_rate.load()
            << ",\"channels\":"  << m_state->channels.load()
-           << ",\"fir_length\":" << m_state->current_fir_length
+           << ",\"fir_length\":" << m_state->current_fir_length.load()
+           << ",\"fir\":{\"taps\":" << m_state->current_fir_length.load()
+           << ",\"sample_rate\":" << m_state->fir_rate.load()
+           << ",\"dropped_for_rate\":" << m_state->fir_dropped_for_rate.load() << "}"
            << ",\"running\":" << (m_state->running.load() ? "true" : "false")
            << ",\"underruns\":" << m_state->underruns.load()
            << ",\"overruns\":" << m_state->overruns.load()

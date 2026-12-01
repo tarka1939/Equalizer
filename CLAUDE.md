@@ -341,8 +341,11 @@ English paths below; every file has a Polish twin under `docs/pl/`.
   carry no rate, so the version-2 preset's `"fir"` does, and `send` and the
   GUI's **Apply to eq-daemon** compare it with `get_state`'s `sample_rate`
   and send nothing on a mismatch. Don't drop that check. A *later* graph
-  rate change is not caught: the PipeWire backend replays the old taps
-  after re-`Prepare()`. The Equalizer APO side (`GraphicEQ:`) is
+  rate change is caught by the daemon: `set_fir` records the design rate
+  (optional `"sample_rate"`, else the graph's), and the PipeWire backend,
+  after re-`Prepare()`, replays the taps only at that rate; otherwise it
+  clears the FIR, logs it, and `get_state` says `fir.dropped_for_rate`
+  (`EqState::FirRateConflicts`). Don't go back to replaying them. The Equalizer APO side (`GraphicEQ:`) is
   rate-independent. Its interpolation, read from Equalizer APO's
   `GainIterator::gainAt` (dB linear in log-f, ends held), is what
   `fir.curve_db` models, but it has not been measured in `eq-win` yet.

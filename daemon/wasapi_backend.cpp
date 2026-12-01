@@ -214,17 +214,28 @@ void WasapiBackend::ControlLoop() {
                     std::cerr << "[WASAPI] Rejected filter list (" << count << " filters)\n";
             }
             uint32_t irLen = 0;
-            if (m_state->ConsumePendingIr(irBuf, irLen)) {
+            float irRate = 0.f;   // the rate set_fir recorded for the taps (0 = not stated)
+            if (m_state->ConsumePendingIr(irBuf, irLen, irRate)) {
                 if (irLen == 0) {
                     m_impl->eq.ClearImpulseResponse();
                     m_impl->lastIr.clear();
                 } else if (m_impl->rate <= 0.f) {
-                    // Not prepared yet: keep it for the first stream.
+                    // Not prepared yet: keep it for the first stream, which
+                    // checks it against its own rate.
                     m_impl->lastIr.assign(irBuf.begin(), irBuf.begin() + irLen);
-                    m_impl->lastIrRate = 0.f;
+                    m_impl->lastIrRate = irRate;
+                } else if (EqState::FirRateConflicts(irRate, m_impl->rate)) {
+                    // The stream moved to another rate between set_fir and
+                    // here: taps for the old rate are never run.
+                    std::cerr << "[WASAPI] FIR designed for " << irRate << " Hz; the stream runs at "
+                              << m_impl->rate << " Hz, so it is dropped. Send it again for this rate.\n";
+                    m_impl->eq.ClearImpulseResponse();
+                    m_impl->lastIr.clear();
+                    m_state->NoteFirDropped(irRate);
                 } else if (m_impl->eq.SetImpulseResponse(irBuf.data(), irLen)) {
                     m_impl->lastIr.assign(irBuf.begin(), irBuf.begin() + irLen);
                     m_impl->lastIrRate = m_impl->rate;
+                    m_state->NoteFirInstalled(irLen, m_impl->rate);
                 } else {
                     std::cerr << "[WASAPI] Rejected FIR impulse response (" << irLen << " taps)\n";
                 }
@@ -366,11 +377,13 @@ bool WasapiBackend::RunStreams(bool& fatal) {
             m_impl->rate = static_cast<float>(sr);
             m_impl->channels = ch;
             if (!m_impl->lastIr.empty()) {
-                if (m_impl->lastIrRate == 0.f || m_impl->lastIrRate == m_impl->rate) {
+                if (!EqState::FirRateConflicts(m_impl->lastIrRate, m_impl->rate)) {
                     m_impl->eq.SetImpulseResponse(m_impl->lastIr.data(),
                                                   static_cast<uint32_t>(m_impl->lastIr.size()));
                     m_impl->lastIrRate = m_impl->rate;
+                    m_state->NoteFirInstalled(static_cast<uint32_t>(m_impl->lastIr.size()), m_impl->rate);
                 } else {
+                    m_state->NoteFirDropped(m_impl->lastIrRate);
                     std::cerr << "[WASAPI] The FIR was sent for " << m_impl->lastIrRate
                               << " Hz; the stream now runs at " << sr
                               << " Hz, so it is dropped. Send it again for this rate.\n";
