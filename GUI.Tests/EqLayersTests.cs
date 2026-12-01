@@ -260,6 +260,45 @@ public class EqLayersTests : IDisposable
     }
 
     [Fact]
+    public async Task TheSilenceAndTheNoiseThreshold_ReachEveryTool_AndAreRemembered()
+    {
+        var vm = Vm();
+        vm.SilenceS = 4.5;
+        vm.MinSnrDb = 20;
+        vm.Eq.IrPath = Ir();
+        await vm.Eq.AutoEqAsync();
+        Assert.Equal("20", FakeRunner.Arg(Assert.Single(_runner.Calls), "--min-snr"));
+
+        var svc = vm.Service;
+        var fake = _runner.Behaviour;
+        _runner.Behaviour = _ => new ProcessResult(1, "", "", false);   // only the arguments matter here
+        _runner.Calls.Clear();
+        await svc.CaptureAsync("before", "Spk", "Mic", 0.03, "L", 1, null, 6, null, CancellationToken.None);
+        var cap = Assert.Single(_runner.Calls);
+        Assert.Equal("4.5", FakeRunner.Arg(cap, "--silence"));
+        Assert.Equal("20", FakeRunner.Arg(cap, "--min-snr"));
+
+        _runner.Calls.Clear();
+        await svc.GenerateCurveAsync(new Dictionary<string, string> { ["L"] = Ir() },
+                                     new CurveOptions("parametric", false, 6, false), null, 6, null,
+                                     CancellationToken.None);
+        Assert.Equal("20", FakeRunner.Arg(_runner.Calls[0], "--min-snr"));
+        _runner.Behaviour = fake;
+
+        // Out of range is clamped, 0 (no dead zones) is allowed; both are saved.
+        vm.SilenceS = 0.1;
+        Assert.Equal(0.5, vm.SilenceS);
+        vm.MinSnrDb = 0;
+        Assert.Equal(0, vm.MinSnrDb);
+        await vm.Eq.AutoEqAsync();                 // settings are saved when an action starts
+        Assert.Equal("0", FakeRunner.Arg(_runner.Calls.Last(), "--min-snr"));
+        var again = Vm();
+        Assert.Equal(0.5, again.SilenceS);
+        Assert.Equal(0, again.MinSnrDb);
+        Assert.Equal(0, again.Service.MinSnrDb);
+    }
+
+    [Fact]
     public async Task AutoEq_InverseModeAndFitSmoothingReachTheCli()
     {
         var vm = Vm();

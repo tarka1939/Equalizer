@@ -381,6 +381,24 @@ def test_capture_records_silence_first_and_reports_the_noise_and_the_ir(fake_sd,
     assert any("above the noise" in s for s in r["summary"]), r["summary"]
     assert "snr_freqs" not in r["data"]["takes"][0]          # arrays stay in the plots
     assert r["data"]["takes"][0]["silence_s"] == 1.5
+    assert r["data"]["min_snr_db"] == 10.0
+
+    # The threshold the curve will be fitted with: a stricter one gives a
+    # narrower range and is drawn on the SNR plot; 0 means no dead zones.
+    strict = livetest.capture_report("DC04U", "UMIK", 0.03, "L", 1, str(tmp_path / "s"),
+                                     silence=1.5, min_snr=30)
+    assert strict["data"]["valid_hz"][0][0] > lo and strict["data"]["min_snr_db"] == 30
+    snr_plot = next(p for p in strict["plots"] if p["title"].startswith("Signal-to-noise"))
+    assert snr_plot["hlines"][0]["y"] == 30
+    assert any("(30 dB SNR" in s for s in strict["summary"]), strict["summary"]
+    off = livetest.capture_report("DC04U", "UMIK", 0.03, "L", 1, str(tmp_path / "o"),
+                                  silence=1.5, min_snr=0)
+    assert off["data"]["valid_hz"] is None
+    assert any("no dead zones" in s for s in off["summary"]), off["summary"]
+    n = len(fake_sd.played)
+    with pytest.raises(SystemExit, match="min-snr"):
+        livetest.capture_report("DC04U", "UMIK", 0.03, "L", 1, str(tmp_path / "n"), min_snr=-1)
+    assert len(fake_sd.played) == n, "played before refusing a bad --min-snr"
 
 
 def test_nothing_plays_above_the_hard_cap(fake_sd, tmp_path):

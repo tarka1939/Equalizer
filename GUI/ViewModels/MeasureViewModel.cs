@@ -62,6 +62,8 @@ public sealed class MeasureViewModel : ReactiveObject
         _inputDevice = _settings.InputDevice;
         _loopbackDevice = _settings.LoopbackDevice;
         _takes = Math.Clamp(_settings.Takes, 1, 10);
+        _silenceS = ClampSilence(_settings.SilenceS);
+        _minSnrDb = ClampMinSnr(_settings.MinSnrDb);
         _smoothingIndex = Math.Clamp(_settings.SmoothingIndex, 0, SmoothingOptions.Count - 1);
         _engineIndex = _settings.Engine == "daemon" ? 1 : 0;
         _sinkDevice = _settings.DaemonSink;
@@ -70,6 +72,8 @@ public sealed class MeasureViewModel : ReactiveObject
         _service = new LiveTestService(_runner, () => new ToolPaths(PythonPath, CurveGenDir), new ResultsStore(ResultsRoot));
         _inChannelIndex = Math.Max(_settings.InChannel - 1, 0);
         _service.InChannel = _inChannelIndex + 1;
+        _service.SilenceS = _silenceS;
+        _service.MinSnrDb = _minSnrDb;
 
         var idle = this.WhenAnyValue(x => x.IsBusy).Select(b => !b);
         RefreshDevicesCommand = ReactiveCommand.CreateFromTask(RefreshDevicesAsync, idle);
@@ -303,6 +307,30 @@ public sealed class MeasureViewModel : ReactiveObject
 
     private int _takes;
     public int Takes { get => _takes; set => this.RaiseAndSetIfChanged(ref _takes, Math.Clamp(value, 1, 10)); }
+
+    private static double ClampSilence(double s) =>
+        double.IsFinite(s) ? Math.Clamp(s, LiveTestService.MinSilenceS, LiveTestService.MaxSilenceS)
+                           : LiveTestService.DefaultSilenceS;
+    private static double ClampMinSnr(double db) =>
+        double.IsFinite(db) ? Math.Clamp(db, 0, LiveTestService.MaxMinSnrDb) : LiveTestService.DefaultMinSnrDb;
+
+    /// <summary>Silence recorded before each take, for the background noise (0.5-30 s).</summary>
+    private double _silenceS;
+    public double SilenceS
+    {
+        get => _silenceS;
+        set { this.RaiseAndSetIfChanged(ref _silenceS, ClampSilence(value)); _service.SilenceS = _silenceS; }
+    }
+
+    /// <summary>The noise threshold (dB SNR): below it a frequency is a dead zone the
+    /// curve leaves alone (the capture report, Generate curve and the EQ tab's
+    /// auto-EQ all use it). 0 = ignore the noise recording.</summary>
+    private double _minSnrDb;
+    public double MinSnrDb
+    {
+        get => _minSnrDb;
+        set { this.RaiseAndSetIfChanged(ref _minSnrDb, ClampMinSnr(value)); _service.MinSnrDb = _minSnrDb; }
+    }
 
     public IReadOnlyList<string> SmoothingOptions { get; } = new[] { "none", "1/1 octave", "1/3 octave", "1/6 octave", "1/12 octave", "1/24 octave" };
     private static readonly int[] SmoothingValues = { 0, 1, 3, 6, 12, 24 };
@@ -975,7 +1003,7 @@ public sealed class MeasureViewModel : ReactiveObject
         bool loud = db > LiveTestSafety.LoudAcousticDb;
         opt ??= MethodOptions.Sweep;
         methods ??= new[] { "level" };
-        double secs = methods[0] == "level" ? 3 : takes * methods.Sum(m => opt.Seconds(m));
+        double secs = methods[0] == "level" ? 3 : takes * (methods.Sum(m => opt.Seconds(m)) + SilenceS);
         var names = methods[0] == "level" ? "short sweep" : string.Join(" + ", methods.Select(opt.Label));
         var msg = $"{what}\n\nPlays {(takes > 1 ? $"{takes} x " : "")}{names} (about {secs:0} s) at " +
                   $"{db:+0.0;-0.0} dBFS peak through\n  {SelectedOutput!.Name}, channel {channel}" +
@@ -1109,6 +1137,8 @@ public sealed class MeasureViewModel : ReactiveObject
         _settings.InChannel = InChannelIndex + 1;
         _settings.LoopbackDevice = _loopbackDevice;
         _settings.Takes = Takes;
+        _settings.SilenceS = SilenceS;
+        _settings.MinSnrDb = MinSnrDb;
         _settings.SmoothingIndex = SmoothingIndex;
         _settings.Engine = IsDaemonEngine ? "daemon" : "eqapo";
         _settings.DaemonSink = _sinkDevice;

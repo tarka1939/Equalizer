@@ -99,8 +99,10 @@ Every take starts with 2 s of silence (`capture.SILENCE_S`; `livetest.py
 capture --silence SEC`). Its spectrum against the recording's while the
 signal played goes next to the IR as `<stem>.snr.json`, and the auto-EQ
 (`eq-curvegen eqapo / measure / autoeq`, `--min-snr`, default 10 dB) leaves
-alone every frequency where the speaker was not that far above it. Keep it
-with the IR when you copy or rename one.
+alone every frequency where the speaker was not that far above it.
+`livetest.py capture --min-snr DB` draws the report's dead zones at the
+same threshold (0 = none); the GUI passes one value to all three. Keep the
+sidecar with the IR when you copy or rename one.
 
 Run from this directory: `capture.py` imports `sweep` as a sibling module.
 

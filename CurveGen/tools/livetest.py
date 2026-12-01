@@ -714,8 +714,10 @@ def pre_eq_chains(paths, channel):
 
 def capture_report(out_dev, in_dev, amp, channel, takes, prefix, calibration=None,
                    smoothing=6, out_channels=None, method="sweep", noise="pink", mls_order=16,
-                   noise_dur=10.0, pre_eq=None, silence=None):
+                   noise_dur=10.0, pre_eq=None, silence=None, min_snr=None):
     check_amp(amp)
+    if min_snr is not None and float(min_snr) < 0:      # refused before anything plays
+        raise SystemExit("--min-snr must be >= 0 (0 = ignore the noise recording)")
     chains = pre_eq_chains(pre_eq, channel)
     if takes < 1:
         raise SystemExit("--takes must be at least 1")
@@ -754,15 +756,23 @@ def capture_report(out_dev, in_dev, amp, channel, takes, prefix, calibration=Non
         rep["plots"].append(coherence_plot([(f"take {k}", s["coherence_freqs"], s["coherence"])
                                             for k, s in enumerate(stats, start=1)]))
     # The silence before each take: where the speaker is heard above the room.
+    # min_snr is the threshold the curve will be fitted with (--min-snr of
+    # eqapo / autoeq); 0 = the noise recording is ignored there, so no dead zone.
     from curvegen import measurement
-    rep["plots"][1:1] = snr_plots(stats)
-    ranges = [measurement.snr_range(s["snr_freqs"], s["snr_db_curve"]) for s in stats]
-    for k, (s, (lo, hi)) in enumerate(zip(stats, ranges), start=1):
-        rep["summary"].insert(len(stats) + k,
-                              f"take {k}: above the noise ({measurement.DEFAULT_MIN_SNR_DB:g} dB SNR, "
-                              f"{s['silence_s']:g} s of silence before it) {lo:.0f} Hz - "
-                              f"{hi / 1000:.1f} kHz; the auto-EQ leaves the rest alone")
-    rep["data"]["valid_hz"] = [list(r) for r in ranges]
+    thr = measurement.DEFAULT_MIN_SNR_DB if min_snr is None else float(min_snr)
+    rep["plots"][1:1] = snr_plots(stats, thr if thr > 0 else None)
+    if thr > 0:
+        ranges = [measurement.snr_range(s["snr_freqs"], s["snr_db_curve"], thr) for s in stats]
+        for k, (s, (lo, hi)) in enumerate(zip(stats, ranges), start=1):
+            rep["summary"].insert(len(stats) + k,
+                                  f"take {k}: above the noise ({thr:g} dB SNR, "
+                                  f"{s['silence_s']:g} s of silence before it) {lo:.0f} Hz - "
+                                  f"{hi / 1000:.1f} kHz; the auto-EQ leaves the rest alone")
+        rep["data"]["valid_hz"] = [list(r) for r in ranges]
+    else:
+        rep["summary"].insert(len(stats) + 1, "noise threshold off (--min-snr 0): no dead zones")
+        rep["data"]["valid_hz"] = None
+    rep["data"]["min_snr_db"] = thr
     rep["files"].update({f"take{k}_snr": s["snr_file"] for k, s in enumerate(stats, start=1)})
     rep["data"].update(takes=[_strip_arrays(s) for s in stats],
                        channel=str(channel or "all").upper(), amp=amp, method=method,
@@ -939,6 +949,10 @@ def build_parser():
                     help="Silence recorded before each take, for the background noise the "
                          "signal-to-noise ratio (and so the dead zones the auto-EQ leaves alone) "
                          "is measured against (default 2 s; 0.5..30)")
+    sp.add_argument("--min-snr", type=float, default=None, metavar="DB",
+                    help="Threshold the report draws the dead zones at: where the speaker was "
+                         "less than DB above the silence (default 10; 0 = none). Pass the same "
+                         "--min-snr to eqapo / autoeq")
     sp.add_argument("--prefix", required=True, help="Writes <prefix>_take<k>.wav")
     sp.add_argument("--method", choices=METHODS, default="sweep",
                     help="Excitation: sweep (default), mls, or noise (H1)")
@@ -996,7 +1010,7 @@ def run(args):
         return capture_report(args.out_dev, args.in_dev, args.amp, args.channel, args.takes,
                               args.prefix, cal, smoothing, args.out_channels, args.method,
                               args.noise, args.mls_order, args.noise_dur, args.pre_eq,
-                              args.silence)
+                              args.silence, args.min_snr)
     if args.cmd == "compare-methods":
         return compare_methods_report(args.out_dev, args.in_dev, args.amp, args.channel,
                                       args.methods.split(","), args.prefix, cal, smoothing,

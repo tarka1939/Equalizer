@@ -197,14 +197,16 @@ public sealed class DaemonEngineTests : IDisposable
     }
 
     [Fact]
-    public void TheEngineAndTheDacAreRemembered()
+    public async Task TheEngineAndTheDacAreRemembered()
     {
         var vm = Vm();
-        vm.EngineIndex = 0;
+        vm.EngineIndex = 0;                                // Equalizer APO
         vm.SelectedSink = _dac;
-        vm.Cancel();
-        var reloaded = LiveTestSettings.Load(SettingsPath);
-        Assert.Equal("daemon", reloaded.Engine);           // saved on the next action, not on every click
-        Assert.Equal(_dac.Name, Vm().SelectedSink?.Name);
+        Assert.Equal("daemon", LiveTestSettings.Load(SettingsPath).Engine);   // not saved on every click...
+        _dialogs.Answer = false;
+        await vm.StartSessionAsync();                      // ... but when an action starts
+        var saved = LiveTestSettings.Load(SettingsPath);
+        Assert.Equal("eqapo", saved.Engine);
+        Assert.Equal(_dac.Name, saved.DaemonSink);
     }
 }
