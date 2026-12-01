@@ -488,6 +488,10 @@ def main(argv=None):
     p.add_argument("--json", default=None, metavar="PATH",
                    help="Also write the result as a JSON report (tools/report.py), "
                         "for the GUI. The exit code is unchanged.")
+    p.add_argument("--save", default=None, metavar="PREFIX",
+                   help="Keep the signals: <PREFIX>.played.wav (the stereo sweep as played) and "
+                        "<PREFIX>_take<n>.recorded.wav for every take, discarded ones too "
+                        "(default: loopback next to --json; none without --json)")
     args = p.parse_args(argv)
 
     if args.list:
@@ -537,11 +541,29 @@ def main(argv=None):
         print(line)
         takes_log.append(line.strip())
 
+    save = args.save or (os.path.join(os.path.dirname(os.path.abspath(args.json)), "loopback")
+                         if args.json else None)
+    saved = {}
+    if save:
+        import scipy.io.wavfile as wav
+        saved["played"] = save + ".played.wav"
+        wav.write(saved["played"], int(sr), np.column_stack([mono, mono]).astype(np.float32))
+
+    def recorded_take():
+        rec_, info = take(spk, loop, np.column_stack([mono, mono]), sr)
+        if save and rec_ is not None:
+            import scipy.io.wavfile as wav
+            n = len([k for k in saved if k.startswith("take")]) + 1
+            saved[f"take{n}_recorded"] = f"{save}_take{n}.recorded.wav"
+            wav.write(saved[f"take{n}_recorded"], int(sr), np.asarray(rec_, dtype=np.float32))
+            info = dict(info or {}, recorded_file=saved[f"take{n}_recorded"])
+        return rec_, info
+
     def one_take():
         if daemon is None:
-            return take(spk, loop, np.column_stack([mono, mono]), sr)
+            return recorded_take()
         before = daemon.ask({"cmd": "get_state"})
-        rec_, info = take(spk, loop, np.column_stack([mono, mono]), sr)
+        rec_, info = recorded_take()
         after = daemon.ask({"cmd": "get_state"})
         glitches = sum(int(after.get(k, 0)) - int(before.get(k, 0))
                        for k in ("underruns", "overruns"))
@@ -556,7 +578,13 @@ def main(argv=None):
                     sr, args.takes, args.max_takes, log=log)
     context = {"device": spk.name, "record": rec_name, "sample_rate": sr, "amp": args.amp,
                "expect": args.expect or args.expect_preset, "tolerance_db": args.tolerance,
-               "takes_log": takes_log, "daemon": args.daemon is not None}
+               "takes_log": takes_log, "daemon": args.daemon is not None, "files": saved}
+    if saved:
+        # The take pick_take used is the last one recorded.
+        used = max((k for k in saved if k.startswith("take")), default=None,
+                   key=lambda k: int(k[4:].split("_")[0]))
+        if rec is not None and used:
+            saved["recorded"] = saved[used]
     if rec is None:
         print(f"\nRIG FAILURE: no {'two agreeing' if args.takes == 2 else 'clean'} takes in "
               f"{args.max_takes}; this says nothing about the audio engine")
@@ -671,7 +699,8 @@ def loopback_report(result, context):
     return {"kind": "loopback", "title": "Digital loopback check",
             "verdict": "pass" if result["pass"] and floor_ok else "fail",
             "summary": summary, "criteria": criteria, "plots": [response, error],
-            "files": {"expect": context["expect"]} if context["expect"] else {},
+            "files": dict(({"expect": context["expect"]} if context["expect"] else {}),
+                          **context.get("files", {})),
             "data": {**{k: v for k, v in context.items() if k != "takes_log"},
                      "preroll_floor_dbfs": result["preroll_floor_dbfs"],
                      "peak_dbfs": result["peak_dbfs"], "exit_code": 0 if result["pass"] else 1}}
@@ -682,7 +711,7 @@ def rig_failure_report(context, takes, max_takes):
             "summary": [f"RIG FAILURE: no {'two agreeing' if takes == 2 else 'clean'} takes in "
                         f"{max_takes}; this says nothing about the audio engine"]
                        + context.get("takes_log", []),
-            "criteria": [], "plots": [], "files": {},
+            "criteria": [], "plots": [], "files": dict(context.get("files", {})),
             "data": {**{k: v for k, v in context.items() if k != "takes_log"}, "exit_code": 2}}
 
 

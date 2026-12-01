@@ -212,6 +212,16 @@ Pliki projektu:
 - Każdy przebieg dostaje numerowany podfolder z plikami WAV, konfiguracjami,
   `report.json`, `run.json` (wiersz poleceń, kod wyjścia, werdykt) i
   `log.txt` (stdout i stderr).
+- **Każde nagranie zachowuje swoje sygnały, nie tylko odpowiedź impulsową:**
+  `<nagranie>.played.wav` (dokładnie to, co wysłano na wyjście, wszystkie
+  kanały: cisza, sygnał testowy na swoim poziomie, ewentualny pre-EQ) i
+  `<nagranie>.recorded.wav` (surowe wejście, wszystkie kanały, nie tylko
+  mikrofonu). 32-bitowy float, więc nagranie da się przeanalizować ponownie
+  bez odtwarzania. Kontrola poziomu zapisuje `level.played.wav` /
+  `level.recorded.wav`; kontrola loopbackiem `loopback.played.wav` i
+  `loopback_take<n>.recorded.wav` dla każdego nagrania, także odrzuconych
+  (`recorded` w raporcie to to, które oceniono). Interfejs 4-kanałowy przy
+  48 kHz to około 1 MB na sekundę nagrania.
 - **Open past session...** wczytuje z powrotem wykresy i werdykty każdego
   przebiegu.
 - **Export PNG** zapisuje wykresy wybranego przebiegu do jego folderu, a

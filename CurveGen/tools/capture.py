@@ -265,6 +265,34 @@ def apply_chain(sig, chain, sr):
     return y
 
 
+PLAYED_SUFFIX, RECORDED_SUFFIX = ".played.wav", ".recorded.wav"
+
+
+def signal_paths(path):
+    """(played, recorded) WAV paths that go with `path` (an IR, or a prefix):
+    <stem>.played.wav and <stem>.recorded.wav."""
+    stem = path[:-4] if path.lower().endswith(".wav") else path
+    return stem + PLAYED_SUFFIX, stem + RECORDED_SUFFIX
+
+
+def write_signals(path, played, recorded, sr):
+    """Keep what a take actually sent and got back, next to `path`.
+
+    `played` is the output buffer as handed to the device (frames x output
+    channels: the silence before, the excitation at its level, any pre-EQ,
+    the tail); `recorded` the raw input (frames x input channels, every one,
+    not only the microphone's). float32 WAV, so nothing is rounded or
+    clipped by the file. The IR is derived from these; with them a take can
+    be re-analysed (another method, window or channel) without replaying it.
+    Returns the two paths.
+    """
+    p_out, p_in = signal_paths(path)
+    for p, x in ((p_out, played), (p_in, recorded)):
+        x = np.asarray(x, dtype=np.float32)
+        wav.write(p, int(sr), x if x.ndim == 1 or x.shape[1] > 1 else x[:, 0])
+    return p_out, p_in
+
+
 def recover_ir(e, recorded, sr, pre):
     """Impulse response from a recording made with make_excitation's signal.
 
@@ -338,6 +366,7 @@ def measure_take(out_wav, amp=0.10, pre=SILENCE_S, post=1.0, channel=None, out_c
 
     ir, more = recover_ir(e, r, sr, pre)
     wav.write(out_wav, sr, ir.astype(np.float32))
+    played_file, recorded_file = write_signals(out_wav, play, rec, sr)
     spectra = exc_measurement.noise_spectra(silence, during, sr)
     exc_measurement.write_snr(out_wav, spectra, pre)
     stats = {"file": out_wav, "sample_rate": sr, "amp": amp, "method": method,
@@ -348,6 +377,8 @@ def measure_take(out_wav, amp=0.10, pre=SILENCE_S, post=1.0, channel=None, out_c
              "snr_db": float(20 * np.log10((rms + 1e-12) / noise)),
              "clipped": bool(peak >= 0.999),
              "silence_s": float(pre),
+             "played_file": played_file, "recorded_file": recorded_file,
+             "in_channel": IN_CHANNEL + 1,
              "snr_file": exc_measurement.snr_sidecar_path(out_wav),
              "snr_freqs": [float(v) for v in spectra["freqs"]],
              "snr_signal_db": [float(v) for v in spectra["signal_db"]],

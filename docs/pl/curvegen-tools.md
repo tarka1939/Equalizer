@@ -107,6 +107,11 @@ capture --silence SEK`). Jej widmo względem widma nagrania podczas sygnału
 trafia obok IR jako `<nazwa>.snr.json`, a auto-EQ (`eq-curvegen eqapo /
 measure / autoeq`, `--min-snr`, domyślnie 10 dB) nie koryguje żadnej
 częstotliwości, na której głośnik nie był o tyle ponad nią.
+Obok IR każde nagranie zapisuje też `<nazwa>.played.wav` (bufor wyjścia
+tak, jak został odtworzony: wszystkie kanały, cisza, pobudzenie, pre-EQ) i
+`<nazwa>.recorded.wav` (surowe wejście, wszystkie kanały), float32
+(`capture.write_signals`); `loopback.py` robi to samo obok `--json` albo w
+`--save PREFIKS`, jedno nagranie na podejście.
 `livetest.py capture --min-snr DB` rysuje martwe strefy raportu przy tym
 samym progu (0 = żadnych); GUI przekazuje wszystkim trzem jedną wartość.
 Kopiując lub zmieniając nazwę IR, zabierz ten plik razem z nią.

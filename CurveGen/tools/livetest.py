@@ -622,7 +622,9 @@ def level_assessment(rec, sr, pre, dur, amp):
                                               "clipped": clipped, "amp": amp}
 
 
-def level_report(out_dev, in_dev, amp, channel=None, out_channels=None):
+def level_report(out_dev, in_dev, amp, channel=None, out_channels=None, save=None):
+    """Short sweep: input level and SNR. `save` (a path prefix) keeps the
+    played and recorded signals as <save>.played.wav / .recorded.wav."""
     check_amp(amp)
     import capture
     import sounddevice as sd
@@ -643,6 +645,9 @@ def level_report(out_dev, in_dev, amp, channel=None, out_channels=None):
     full = sd.playrec(play, samplerate=sr, channels=capture.input_channels(i), device=(i, o),
                       dtype="float32", extra_settings=extra, blocking=True)
     rec = capture.mic(full).astype(np.float64)
+    files = {}
+    if save:
+        files["played"], files["recorded"] = capture.write_signals(save, play, full, sr)
     verdict, summary, criteria, plot, data = level_assessment(rec, sr, pre, LEVEL_DUR, amp)
     summary.insert(0, f"out: {sd.query_devices(o)['name']} ({out_channels} ch)  "
                       f"in: {sd.query_devices(i)['name']} input {capture.IN_CHANNEL + 1}"
@@ -658,7 +663,8 @@ def level_report(out_dev, in_dev, amp, channel=None, out_channels=None):
                            f"{capture.IN_CHANNEL + 1}: choose it in Input channel")
     data.update(sample_rate=sr, channel=channel or "all", out_channels=out_channels,
                 in_channel=capture.IN_CHANNEL + 1, input_peaks_dbfs=peaks)
-    return make_report("level", "Level check", verdict, summary, criteria, [plot], data=data)
+    return make_report("level", "Level check", verdict, summary, criteria, [plot], files=files,
+                       data=data)
 
 
 METHODS = ("sweep", "mls", "noise")
@@ -774,6 +780,9 @@ def capture_report(out_dev, in_dev, amp, channel, takes, prefix, calibration=Non
         rep["data"]["valid_hz"] = None
     rep["data"]["min_snr_db"] = thr
     rep["files"].update({f"take{k}_snr": s["snr_file"] for k, s in enumerate(stats, start=1)})
+    for k, s in enumerate(stats, start=1):
+        rep["files"][f"take{k}_played"] = s["played_file"]
+        rep["files"][f"take{k}_recorded"] = s["recorded_file"]
     rep["data"].update(takes=[_strip_arrays(s) for s in stats],
                        channel=str(channel or "all").upper(), amp=amp, method=method,
                        noise=noise if method == "noise" else None)
@@ -893,8 +902,13 @@ def compare_methods_report(out_dev, in_dev, amp, channel, methods, prefix, calib
                                     devices=devices, **opts[m])
         results.append((what, path))
         stats[what] = s
-    return methods_comparison(results, calibration, smoothing,
-                              label=str(channel or "all").upper(), stats=stats)
+    rep = methods_comparison(results, calibration, smoothing,
+                             label=str(channel or "all").upper(), stats=stats)
+    for m in order:
+        s = stats[method_label(m, noise)]
+        rep["files"][f"{m}_played"] = s["played_file"]
+        rep["files"][f"{m}_recorded"] = s["recorded_file"]
+    return rep
 
 
 # --------------------------------------------------------------------------
@@ -1005,7 +1019,8 @@ def run(args):
     if args.cmd == "devices":
         return devices_report()
     if args.cmd == "level":
-        return level_report(args.out_dev, args.in_dev, args.amp, args.channel, args.out_channels)
+        return level_report(args.out_dev, args.in_dev, args.amp, args.channel, args.out_channels,
+                            save=os.path.join(os.path.dirname(os.path.abspath(args.json)), "level"))
     if args.cmd == "capture":
         return capture_report(args.out_dev, args.in_dev, args.amp, args.channel, args.takes,
                               args.prefix, cal, smoothing, args.out_channels, args.method,

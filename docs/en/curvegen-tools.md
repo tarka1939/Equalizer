@@ -100,6 +100,11 @@ capture --silence SEC`). Its spectrum against the recording's while the
 signal played goes next to the IR as `<stem>.snr.json`, and the auto-EQ
 (`eq-curvegen eqapo / measure / autoeq`, `--min-snr`, default 10 dB) leaves
 alone every frequency where the speaker was not that far above it.
+Beside the IR, every take also writes `<stem>.played.wav` (the output
+buffer as played: all channels, silence, excitation, pre-EQ) and
+`<stem>.recorded.wav` (the raw input, all channels), float32
+(`capture.write_signals`); `loopback.py` does the same next to `--json` or
+at `--save PREFIX`, one recording per take.
 `livetest.py capture --min-snr DB` draws the report's dead zones at the
 same threshold (0 = none); the GUI passes one value to all three. Keep the
 sidecar with the IR when you copy or rename one.

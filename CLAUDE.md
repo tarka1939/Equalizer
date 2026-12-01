@@ -365,7 +365,10 @@ English paths below; every file has a Polish twin under `docs/pl/`.
   out of what was not 10 dB above the room. A copied or renamed IR without
   its sidecar is fitted as before, so noise can be "corrected" again. New
   code that finds the speaker's range must take `valid_hz`, not just the
-  level rule. `tests/test_noise_floor.py`, `ARCHITECTURE.md` §6.
+  level rule. `tests/test_noise_floor.py`, `ARCHITECTURE.md` §6. Every
+  take also keeps `<stem>.played.wav` / `<stem>.recorded.wav` (all channels,
+  float32, `capture.write_signals`), and the level check and `loopback.py`
+  theirs next to `--json`: a new tool that plays and records should too.
 - **Channel level imbalance is a gain, not a filter, and is off by default.**
   `--match-channels` trims louder channels down to the quietest via a `Preamp`
   line inside each channel block. Don't try to implement it by referencing the

@@ -10,11 +10,13 @@ Nothing here opens a device or plays a sample.
 from __future__ import annotations
 
 import json
+import os
 import sys
 import types
 from pathlib import Path
 
 import numpy as np
+from scipy.io import wavfile
 import pytest
 import scipy.io.wavfile as wav
 import scipy.signal as sg
@@ -273,6 +275,7 @@ class FakeSounddevice(types.ModuleType):
     def __init__(self, room, sr=SR, latency=700):
         super().__init__("sounddevice")
         self.room, self.sr, self.latency, self.played = room, sr, latency, []
+        self.recorded = []
         self._devs = [{"name": "Speakers (DC04U)", "max_output_channels": 2,
                        "max_input_channels": 0, "default_samplerate": sr},
                       {"name": "Mikrofon (UMIK-1)", "max_output_channels": 0,
@@ -321,7 +324,8 @@ class FakeSounddevice(types.ModuleType):
         out = out[:len(mono)] * 0.5 + rng.normal(0, 1e-5, len(mono))
         rec = rng.normal(0, 1e-5, (len(mono), channels))
         rec[:, self.mic_on] = out
-        return rec.astype(np.float32)
+        self.recorded.append(rec.astype(np.float32))
+        return self.recorded[-1].copy()
 
 
 @pytest.fixture
@@ -348,6 +352,16 @@ def test_capture_measures_the_known_room_through_the_fake_device(fake_sd, tmp_pa
     assert all(np.all(p[:, 1] == 0) for p in fake_sd.played)          # L only
     assert max(np.max(np.abs(p)) for p in fake_sd.played) == pytest.approx(0.03, rel=1e-3)
     assert all(Path(tmp_path / f"before_L_take{k}.wav").exists() for k in (1, 2, 3))
+    # Not only the IR: exactly what went out and what came back, every channel.
+    for k in (1, 2, 3):
+        sr_p, played = wavfile.read(r["files"][f"take{k}_played"])
+        sr_r, recorded = wavfile.read(r["files"][f"take{k}_recorded"])
+        assert r["files"][f"take{k}_played"] == str(tmp_path / f"before_L_take{k}.played.wav")
+        assert r["files"][f"take{k}_recorded"] == str(tmp_path / f"before_L_take{k}.recorded.wav")
+        assert sr_p == sr_r == SR and played.dtype == recorded.dtype == np.float32
+        np.testing.assert_array_equal(played.reshape(fake_sd.played[k - 1].shape), fake_sd.played[k - 1])      # silence + sweep + tail
+        np.testing.assert_array_equal(recorded.reshape(fake_sd.recorded[k - 1].shape), fake_sd.recorded[k - 1])  # all inputs, raw
+        assert r["data"]["takes"][k - 1]["in_channel"] == 1
     truth = dict(zip(*livetest.band_values(*livetest.load_response(
         write_ir(tmp_path / "truth.wav", ROOM))[0:2], SR)))
     got = dict(zip(r["data"]["bands_hz"], r["data"]["band_db"][0]))
@@ -717,7 +731,15 @@ def test_compare_methods_overlays_all_three_and_they_agree(fake_sd, tmp_path):
         assert r["data"]["methods"][m]["diff_worst_above_100_db"] < 0.5
     assert any("Coherence" in p["title"] for p in r["plots"])
     assert any("Difference" in p["title"] for p in r["plots"])
-    assert set(r["files"]) == {"sweep", "MLS", "pink noise"}
+    assert set(r["files"]) == {"sweep", "MLS", "pink noise",
+                               *(f"{m}_{s}" for m in ("sweep", "mls", "noise")
+                                 for s in ("played", "recorded"))}
+    # Played in sweep, MLS, noise order: each file holds its own take's buffers.
+    for k, m in enumerate(("sweep", "mls", "noise")):
+        _, played = wavfile.read(r["files"][f"{m}_played"])
+        _, recorded = wavfile.read(r["files"][f"{m}_recorded"])
+        np.testing.assert_array_equal(played.reshape(fake_sd.played[k].shape), fake_sd.played[k])
+        np.testing.assert_array_equal(recorded.reshape(fake_sd.recorded[k].shape), fake_sd.recorded[k])
 
 
 def test_methods_are_validated_before_anything_plays(fake_sd, tmp_path):
@@ -736,3 +758,48 @@ def test_compare_methods_cli_parses(fake_sd, tmp_path):
                         str(tmp_path / "cm"), "--json", str(out)])
     assert rc == 0
     assert read_report(out)["kind"] == "compare-methods"
+
+
+def test_level_check_keeps_its_signals(fake_sd, tmp_path):
+    r = livetest.level_report("DC04U", "UMIK", 0.03, "L", save=str(tmp_path / "level"))
+    _, played = wavfile.read(r["files"]["played"])
+    _, recorded = wavfile.read(r["files"]["recorded"])
+    np.testing.assert_array_equal(played.reshape(fake_sd.played[0].shape), fake_sd.played[0])
+    np.testing.assert_array_equal(recorded.reshape(fake_sd.recorded[0].shape), fake_sd.recorded[0])
+
+
+def test_loopback_keeps_the_sweep_and_every_take(tmp_path, monkeypatch):
+    # A digital path with no device: each take returns exactly what was played,
+    # except the first, which loses a stretch to silence and is discarded.
+    sys.path.insert(0, str(Path(livetest.__file__).parent))
+    import loopback
+    calls = []
+
+    def fake_take(spk, loop, sig, sr):
+        rec = np.asarray(sig, dtype=np.float64).copy()
+        if not calls:
+            rec[len(rec) // 2:len(rec) // 2 + 4800] = 0.0
+        calls.append(rec)
+        return rec, {}
+    monkeypatch.setattr(loopback, "find_speaker", lambda name: (types.SimpleNamespace(name=name), None))
+    monkeypatch.setattr(loopback, "mix_rate", lambda name: 48000)
+    monkeypatch.setattr(loopback, "take", fake_take)
+    js = tmp_path / "report.json"
+    assert loopback.main(["--device", "DUT", "--json", str(js)]) == 0
+    rep = read_report(js)
+    files = rep["files"]
+    assert len(calls) == 3                                    # 1 discarded + 2 agreeing
+    assert {f"take{n}_recorded" for n in (1, 2, 3)} <= set(files)
+    assert files["recorded"] == files["take3_recorded"]       # the take that was judged
+    assert files["played"] == str(tmp_path / "loopback.played.wav")
+    sr, played = wavfile.read(files["played"])
+    assert sr == 48000 and played.shape[1] == 2
+    for n in (1, 2, 3):
+        _, rec = wavfile.read(files[f"take{n}_recorded"])
+        np.testing.assert_allclose(rec, calls[n - 1].astype(np.float32))
+    # Without --json and --save nothing is written.
+    calls.clear()
+    before = set(os.listdir(tmp_path))
+    monkeypatch.chdir(tmp_path)
+    assert loopback.main(["--device", "DUT", "--takes", "1"]) == 0
+    assert set(os.listdir(tmp_path)) == before
