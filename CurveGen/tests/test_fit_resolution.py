@@ -233,3 +233,69 @@ def test_fit_smoothing_on_the_cli(tmp_path):
     with pytest.raises(SystemExit):
         cli.main(["eqapo", "--input", str(path), "--ir", "--output", str(out),
                   "--fit-smoothing", "fine"])
+
+
+# ── notches in the inverse mode ───────────────────────────────────────────────
+
+NOTCH_ROOM = [("PK", 2800, 25, -20), ("PK", 400, 1.0, -8)] + RIPPLE[:1]
+
+
+def boost_near(project, fc, oct_=0.1):
+    pts = np.array(layers.fir_points(project))
+    near = np.abs(np.log2(pts[:, 0] / fc)) < oct_
+    return float(np.max(pts[near, 1]))
+
+
+def test_inverse_leaves_a_narrow_notch_alone_and_still_fills_a_wide_dip(tmp_path):
+    path = write(tmp_path, ir(NOTCH_ROOM))
+    p = inverse_project(path)
+    notches = p["auto"]["notches"]
+    assert len(notches) == 1, notches
+    lo, hi, depth = notches[0]
+    assert lo < 2800 < hi and np.log2(hi / lo) <= layers.NOTCH_MAX_WIDTH_OCT and depth > 10
+    # The notch is not boosted (it was 12 dB, max_gain, before) ...
+    assert boost_near(p, 2800) < 2.0
+    # ... the wide 400 Hz dip (8 dB over an octave) is filled as before.
+    assert boost_near(p, 400, 0.05) > 6.0
+    # Off: every dip is filled, up to max_gain.
+    off = inverse_project(path, notch_depth=0)
+    assert off["auto"]["notches"] == [] and boost_near(off, 2800) > 10.0
+    # The headroom saved shows in the preamp.
+    assert layers.preamp_db(p) > layers.preamp_db(off) + 3.0
+
+
+def test_a_shallow_dip_is_not_a_notch():
+    f = np.geomspace(20, 20000, 4000)
+    db = filters.biquad_response_db(f, "PK", 2800, 25, -4, SR)
+    assert layers.find_notches(f, db)[0] == []
+    assert layers.find_notches(f, db, depth_db=3.0)[0]
+
+
+def test_notch_depth_on_the_cli(tmp_path, capsys):
+    path = write(tmp_path, ir(NOTCH_ROOM))
+    proj = tmp_path / "p.json"
+    run(["autoeq", "--ir", str(path), "--project", str(proj), "--mode", "inverse",
+         "--notch-depth", "8"])
+    saved = json.loads(proj.read_text())
+    assert saved["auto"]["settings"]["notch_depth"] == 8.0 and len(saved["auto"]["notches"]) == 1
+    assert "Notch left alone" in capsys.readouterr().out
+    # A parametric re-fit drops the list.
+    run(["autoeq", "--ir", str(path), "--project", str(proj)])
+    assert "notches" not in json.loads(proj.read_text())["auto"]
+
+
+def test_the_report_shades_the_dead_zones_and_the_notches(tmp_path):
+    path = write(tmp_path, ir(NOTCH_ROOM))
+    p = inverse_project(path)
+    rep = layers.plot_report(p)
+    main, measured = rep["plots"][0], rep["plots"][1]
+    assert main["spans"] == measured["spans"]
+    kinds = [s["kind"] for s in main["spans"]]
+    assert kinds.count("notch") == 1 and kinds.count("dead") == 2, main["spans"]
+    dead = [s for s in main["spans"] if s["kind"] == "dead"]
+    assert dead[0]["x1"] < 60 and dead[1]["x0"] > 15000        # the 45 Hz / 19 kHz roll-offs
+    notch = next(s for s in main["spans"] if s["kind"] == "notch")
+    assert notch["x0"] < 2800 < notch["x1"]
+    assert any("Notch left alone" in s for s in rep["summary"])
+    # No measurement, nothing to shade.
+    assert "spans" not in layers.plot_report(layers.new_project(SR))["plots"][0]

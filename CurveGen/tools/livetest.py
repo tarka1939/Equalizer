@@ -164,6 +164,67 @@ def cal_plot_series(calibration):
     return [{"name": "mic calibration (removed)", "x": hz, "y": db, "style": "dotted"}]
 
 
+IR_VIEW_MS = (-2.0, 20.0)      # the impulse itself: around its peak
+ETC_VIEW_MS = (-10.0, 300.0)   # energy-time: the decay, reflections, the noise floor
+ETC_BLOCK_MS = 0.25            # one plotted point per block (its loudest sample)
+
+
+def ir_plots(paths):
+    """Two plots of each take's impulse response, time 0 at its peak: the
+    impulse (linear, each take scaled to its own peak) and its energy-time
+    curve (dB re the peak; the loudest sample in every ETC_BLOCK_MS), where
+    reflections and the end of the decay into the noise show."""
+    from scipy.io import wavfile
+    imp, etc = [], []
+    for i, p in enumerate(paths):
+        sr, h = wavfile.read(p)
+        h = np.asarray(h, dtype=np.float64)
+        if h.ndim > 1:
+            h = h[:, 0]
+        k = int(np.argmax(np.abs(h)))
+        peak = float(abs(h[k])) or 1.0
+        t = (np.arange(len(h)) - k) * 1000.0 / sr
+        win = (t >= IR_VIEW_MS[0]) & (t <= IR_VIEW_MS[1])
+        imp.append({"name": f"take {i + 1}", "x": t[win], "y": h[win] / peak, "style": "solid"})
+        a = max(0, k + int(ETC_VIEW_MS[0] * sr / 1000))
+        b = min(len(h), k + int(ETC_VIEW_MS[1] * sr / 1000))
+        blk = max(1, int(ETC_BLOCK_MS * sr / 1000))
+        seg = np.abs(h[a:b]) / peak
+        n = len(seg) // blk
+        if n == 0:
+            continue
+        env = seg[:n * blk].reshape(n, blk).max(axis=1)
+        tt = (a + np.arange(n) * blk + blk / 2 - k) * 1000.0 / sr
+        etc.append({"name": f"take {i + 1}", "x": tt,
+                    "y": np.maximum(20 * np.log10(env + 1e-12), -120.0), "style": "solid"})
+    return [{"title": "Impulse response (time 0 = peak, each take scaled to its peak)",
+             "x_label": "Time (ms)", "y_label": "Amplitude (peak = 1)", "log_x": False,
+             "series": imp},
+            {"title": "Impulse response, energy-time curve",
+             "x_label": "Time (ms)", "y_label": "dB re peak", "log_x": False,
+             "y_min": -100.0, "y_max": 0.0, "series": etc}]
+
+
+def snr_plots(stats, min_snr_db=None):
+    """The silence before each take against the signal (take 1's spectra),
+    and every take's signal-to-noise ratio with the dead-zone threshold."""
+    from curvegen import measurement
+    thr = measurement.DEFAULT_MIN_SNR_DB if min_snr_db is None else float(min_snr_db)
+    s0 = stats[0]
+    spectra = {"title": "Take 1 at the microphone: signal and the silence before it (1/6 octave)",
+               "x_label": "Frequency (Hz)", "y_label": "Level (dB, relative)", "log_x": True,
+               "series": [{"name": "while the test signal played", "x": s0["snr_freqs"],
+                           "y": s0["snr_signal_db"], "style": "solid"},
+                          {"name": "background noise (silence before the take)",
+                           "x": s0["snr_freqs"], "y": s0["snr_noise_db"], "style": "dashed"}]}
+    ratio = {"title": "Signal-to-noise ratio: below the line is a dead zone the auto-EQ leaves alone",
+             "x_label": "Frequency (Hz)", "y_label": "SNR (dB)", "log_x": True,
+             "series": [{"name": f"take {k}", "x": s["snr_freqs"], "y": s["snr_db_curve"],
+                         "style": "solid"} for k, s in enumerate(stats, start=1)],
+             "hlines": [{"y": thr, "label": f"{thr:g} dB"}]}
+    return [spectra, ratio]
+
+
 def analyze_irs(paths, calibration=None, smoothing=6, label=None, kind="analyze"):
     """Response of each take and, with two or more, the L3.1 repeatability gate."""
     takes = [Measured(p, calibration, fraction_of(smoothing)) for p in paths]
@@ -183,7 +244,7 @@ def analyze_irs(paths, calibration=None, smoothing=6, label=None, kind="analyze"
     summary.append("Band (Hz)  " + " ".join(f"{b:>7.0f}" for b in bands))
     for i, row in enumerate(table):
         summary.append(f"take {i + 1:<5}" + " ".join(f"{v:>+7.2f}" for v in row))
-    criteria, plots, verdict = [], [resp], "info"
+    criteria, plots, verdict = [], [resp] + ir_plots(paths), "info"
     data = {"bands_hz": bands, "band_db": table, "sample_rate": takes[0].sr,
             "rms_above_100_db": [rms_above(bands, r) for r in table]}
     if len(takes) >= 2:
@@ -561,7 +622,9 @@ def level_assessment(rec, sr, pre, dur, amp):
                                               "clipped": clipped, "amp": amp}
 
 
-def level_report(out_dev, in_dev, amp, channel=None, out_channels=None):
+def level_report(out_dev, in_dev, amp, channel=None, out_channels=None, save=None):
+    """Short sweep: input level and SNR. `save` (a path prefix) keeps the
+    played and recorded signals as <save>.played.wav / .recorded.wav."""
     check_amp(amp)
     import capture
     import sounddevice as sd
@@ -582,6 +645,9 @@ def level_report(out_dev, in_dev, amp, channel=None, out_channels=None):
     full = sd.playrec(play, samplerate=sr, channels=capture.input_channels(i), device=(i, o),
                       dtype="float32", extra_settings=extra, blocking=True)
     rec = capture.mic(full).astype(np.float64)
+    files = {}
+    if save:
+        files["played"], files["recorded"] = capture.write_signals(save, play, capture.mic(full), sr)
     verdict, summary, criteria, plot, data = level_assessment(rec, sr, pre, LEVEL_DUR, amp)
     summary.insert(0, f"out: {sd.query_devices(o)['name']} ({out_channels} ch)  "
                       f"in: {sd.query_devices(i)['name']} input {capture.IN_CHANNEL + 1}"
@@ -597,7 +663,8 @@ def level_report(out_dev, in_dev, amp, channel=None, out_channels=None):
                            f"{capture.IN_CHANNEL + 1}: choose it in Input channel")
     data.update(sample_rate=sr, channel=channel or "all", out_channels=out_channels,
                 in_channel=capture.IN_CHANNEL + 1, input_peaks_dbfs=peaks)
-    return make_report("level", "Level check", verdict, summary, criteria, [plot], data=data)
+    return make_report("level", "Level check", verdict, summary, criteria, [plot], files=files,
+                       data=data)
 
 
 METHODS = ("sweep", "mls", "noise")
@@ -638,7 +705,9 @@ def coherence_plot(entries):
 
 
 def _strip_arrays(s):
-    return {k: v for k, v in s.items() if k not in ("coherence", "coherence_freqs")}
+    return {k: v for k, v in s.items()
+            if k not in ("coherence", "coherence_freqs", "snr_freqs", "snr_signal_db",
+                         "snr_noise_db", "snr_db_curve")}
 
 
 def pre_eq_chains(paths, channel):
@@ -651,8 +720,10 @@ def pre_eq_chains(paths, channel):
 
 def capture_report(out_dev, in_dev, amp, channel, takes, prefix, calibration=None,
                    smoothing=6, out_channels=None, method="sweep", noise="pink", mls_order=16,
-                   noise_dur=10.0, pre_eq=None):
+                   noise_dur=10.0, pre_eq=None, silence=None, min_snr=None):
     check_amp(amp)
+    if min_snr is not None and float(min_snr) < 0:      # refused before anything plays
+        raise SystemExit("--min-snr must be >= 0 (0 = ignore the noise recording)")
     chains = pre_eq_chains(pre_eq, channel)
     if takes < 1:
         raise SystemExit("--takes must be at least 1")
@@ -668,7 +739,9 @@ def capture_report(out_dev, in_dev, amp, channel, takes, prefix, calibration=Non
                            f"at {20 * np.log10(amp):+.1f} dBFS peak")
         path = f"{prefix}_take{k}.wav"
         _, s = capture.measure_take(path, amp=amp, channel=channel, out_channels=out_channels,
-                                    devices=devices, pre_eq=chains, **opts)
+                                    devices=devices, pre_eq=chains,
+                                    pre=capture.SILENCE_S if silence is None else float(silence),
+                                    **opts)
         print(f"  take {k}: peak {s['peak_dbfs']:+.1f} dBFS, SNR {s['snr_db']:.1f} dB"
               + ("  CLIPPING" if s["clipped"] else ""), flush=True)
         paths.append(path)
@@ -688,6 +761,28 @@ def capture_report(out_dev, in_dev, amp, channel, takes, prefix, calibration=Non
     if method == "noise":
         rep["plots"].append(coherence_plot([(f"take {k}", s["coherence_freqs"], s["coherence"])
                                             for k, s in enumerate(stats, start=1)]))
+    # The silence before each take: where the speaker is heard above the room.
+    # min_snr is the threshold the curve will be fitted with (--min-snr of
+    # eqapo / autoeq); 0 = the noise recording is ignored there, so no dead zone.
+    from curvegen import measurement
+    thr = measurement.DEFAULT_MIN_SNR_DB if min_snr is None else float(min_snr)
+    rep["plots"][1:1] = snr_plots(stats, thr if thr > 0 else None)
+    if thr > 0:
+        ranges = [measurement.snr_range(s["snr_freqs"], s["snr_db_curve"], thr) for s in stats]
+        for k, (s, (lo, hi)) in enumerate(zip(stats, ranges), start=1):
+            rep["summary"].insert(len(stats) + k,
+                                  f"take {k}: above the noise ({thr:g} dB SNR, "
+                                  f"{s['silence_s']:g} s of silence before it) {lo:.0f} Hz - "
+                                  f"{hi / 1000:.1f} kHz; the auto-EQ leaves the rest alone")
+        rep["data"]["valid_hz"] = [list(r) for r in ranges]
+    else:
+        rep["summary"].insert(len(stats) + 1, "noise threshold off (--min-snr 0): no dead zones")
+        rep["data"]["valid_hz"] = None
+    rep["data"]["min_snr_db"] = thr
+    rep["files"].update({f"take{k}_snr": s["snr_file"] for k, s in enumerate(stats, start=1)})
+    for k, s in enumerate(stats, start=1):
+        rep["files"][f"take{k}_played"] = s["played_file"]
+        rep["files"][f"take{k}_recorded"] = s["recorded_file"]
     rep["data"].update(takes=[_strip_arrays(s) for s in stats],
                        channel=str(channel or "all").upper(), amp=amp, method=method,
                        noise=noise if method == "noise" else None)
@@ -807,8 +902,13 @@ def compare_methods_report(out_dev, in_dev, amp, channel, methods, prefix, calib
                                     devices=devices, **opts[m])
         results.append((what, path))
         stats[what] = s
-    return methods_comparison(results, calibration, smoothing,
-                              label=str(channel or "all").upper(), stats=stats)
+    rep = methods_comparison(results, calibration, smoothing,
+                             label=str(channel or "all").upper(), stats=stats)
+    for m in order:
+        s = stats[method_label(m, noise)]
+        rep["files"][f"{m}_played"] = s["played_file"]
+        rep["files"][f"{m}_recorded"] = s["recorded_file"]
+    return rep
 
 
 # --------------------------------------------------------------------------
@@ -859,6 +959,14 @@ def build_parser():
                          "itself before it plays, e.g. a correction to verify without installing "
                          "it, or an artificial room; repeatable, applied in order")
     sp.add_argument("--takes", type=int, default=3)
+    sp.add_argument("--silence", type=float, default=None, metavar="SEC",
+                    help="Silence recorded before each take, for the background noise the "
+                         "signal-to-noise ratio (and so the dead zones the auto-EQ leaves alone) "
+                         "is measured against (default 2 s; 0.5..30)")
+    sp.add_argument("--min-snr", type=float, default=None, metavar="DB",
+                    help="Threshold the report draws the dead zones at: where the speaker was "
+                         "less than DB above the silence (default 10; 0 = none). Pass the same "
+                         "--min-snr to eqapo / autoeq")
     sp.add_argument("--prefix", required=True, help="Writes <prefix>_take<k>.wav")
     sp.add_argument("--method", choices=METHODS, default="sweep",
                     help="Excitation: sweep (default), mls, or noise (H1)")
@@ -911,11 +1019,13 @@ def run(args):
     if args.cmd == "devices":
         return devices_report()
     if args.cmd == "level":
-        return level_report(args.out_dev, args.in_dev, args.amp, args.channel, args.out_channels)
+        return level_report(args.out_dev, args.in_dev, args.amp, args.channel, args.out_channels,
+                            save=os.path.join(os.path.dirname(os.path.abspath(args.json)), "level"))
     if args.cmd == "capture":
         return capture_report(args.out_dev, args.in_dev, args.amp, args.channel, args.takes,
                               args.prefix, cal, smoothing, args.out_channels, args.method,
-                              args.noise, args.mls_order, args.noise_dur, args.pre_eq)
+                              args.noise, args.mls_order, args.noise_dur, args.pre_eq,
+                              args.silence, args.min_snr)
     if args.cmd == "compare-methods":
         return compare_methods_report(args.out_dev, args.in_dev, args.amp, args.channel,
                                       args.methods.split(","), args.prefix, cal, smoothing,

@@ -507,10 +507,17 @@ Pełny opis protokołu: [`ipc_protocol.md`](ipc_protocol.md).
 Uwagi implementacyjne nieoczywiste z dokumentu protokołu:
 
 - **Transport**: gniazdo domeny Unix w `/tmp/eq-daemon.sock` na
-  Linux/macOS. Ścieżka nazwanego potoku Windows jest zadeklarowaną stałą
-  (`kPipeName = \\.\pipe\eq-daemon`), ale `Start()` na `_WIN32` tylko loguje
-  „not yet implemented” i zwraca `false` — nie ma jeszcze implementacji
-  strony serwera tego protokołu dla Windows.
+  Linux/macOS, potok nazwany `\\.\pipe\eq-daemon` na Windows (`--ipc` wybiera
+  inny; testy zawsze tak robią). Potok używa nakładanego I/O, więc `Stop()`
+  przerywa zablokowane `ConnectNamedPipe` / `ReadFile` przez zdarzenie
+  stopu; każdy klient dostaje własną instancję potoku i wątek; klienci zdalni
+  są odrzucani (`PIPE_REJECT_REMOTE_CLIENTS`), a DACL dopuszcza tylko
+  użytkownika demona i SYSTEM; pierwsza instancja powstaje z
+  `FILE_FLAG_FIRST_PIPE_INSTANCE`, więc drugi demon nie przechodzi `Start()`,
+  zamiast dzielić nazwę. Uchwyt klienta jest zamykany *bez*
+  `DisconnectNamedPipe`, które wyrzuciłoby odpowiedzi jeszcze nieprzeczytane
+  (`test_ipc_pipe.cpp` wyłapał to na teście linii 4 MiB). Oba transporty
+  dzielą linie w jednym miejscu (`DrainLines`: CRLF akceptowane, limit 4 MiB).
 - **Parsowanie JSON jest pisane ręcznie**, nie biblioteką: `ipc_server.cpp`
   ma własne `JsonGetString`/`JsonGetFloat`/`JsonGetBool`/`JsonGetGains`,
   które szukają podciągów zamiast naprawdę parsować. Wystarcza to dla
@@ -590,15 +597,43 @@ platformy, wybierana w czasie kompilacji przez `BACKEND_PIPEWIRE` /
   `LIVE_TEST_PLAN.md` L5 jest teraz testem regresji: bypass jest bit w bit, a
   efekt każdego polecenia IPC mierzy się w granicach 0,05 dB od modelu
   CurveGen w działającym grafie PipeWire.
-- **WASAPI (Windows) — zadeklarowany, ale niezaimplementowany.**
-  `wasapi_backend.h` istnieje jako nagłówek bez odpowiadającego mu `.cpp`.
-  Gałąź Windows w `daemon/CMakeLists.txt` wymieniała kiedyś jako źródło ten
-  nieistniejący `wasapi_backend.cpp`, więc konfiguracja od razu się nie
-  udawała; teraz buduje zaślepkę samego nagłówka, która się linkuje
-  (`Open()` loguje i zwraca `false`). Sam nagłówek jest zaślepką (`Open()`
-  loguje i zwraca `false`) bez żadnych prawdziwych wywołań Win32/WASAPI, i
-  właśnie dzięki temu `daemon/tests/test_wasapi_backend.cpp` może obecnie
-  budować się i działać na każdej platformie — zob. §9.
+- **WASAPI (Windows) — most między dwoma urządzeniami** (`wasapi_backend.cpp`).
+  Windows nie ma „węzła filtra”, który proces trybu użytkownika mógłby
+  wstawić w strumień innej aplikacji (do tego służy APO), więc demon
+  przechwytuje jeden endpoint i odtwarza na drugi:
+  - **Źródło**: *loopback* wyjścia (`--source NAZWA`) albo wejście
+    (`--source-input`). Aplikacje grają na źródło; samo powinno być ciche —
+    wirtualny kabel — inaczej słychać je także nieprzetworzone. `--source`
+    równe `--sink` w trybie loopback jest odrzucane (sprzężenie).
+  - **Ujście**: inne wyjście (`--sink NAZWA`), przetwornik, którego się słucha.
+  - **Format**: tryb współdzielony, float32 przy częstotliwości miksu i
+    liczbie kanałów źródła; `EqPipeline::Prepare()` przy tej częstotliwości.
+    Strumień odtwarzania jest otwierany z `AUTOCONVERTPCM |
+    SRC_DEFAULT_QUALITY`, więc ujście o innej częstotliwości lub liczbie
+    kanałów konwertuje Windows.
+  - **Wątki**: zdarzenie endpointu odtwarzania napędza jeden wątek
+    strumienia (MMCSS „Pro Audio”), który czyta pakiety przechwytywania do
+    `DriftBuffer`, a potem wyjmuje z niego okres odtwarzania przez
+    `EqPipeline::Process()`. Settery spoza RT (`SetFilters`,
+    `SetBandsPeaking`, `SetImpulseResponse`) działają na wątku sterującym
+    budzonym przez `EqState::NotifyUpdate()`, jak na PipeWire. `m_dspMutex`
+    szereguje je względem `Prepare()`, które działa tylko między
+    strumieniami, nigdy przy otwartym.
+  - **Dryf zegarów**: przechwytywanie i odtwarzanie mają dwa zegary.
+    `DriftBuffer` (`drift_buffer.h`) trzyma docelowe wypełnienie
+    (`--latency-ms`, domyślnie 40): powyżej celu + zapasu wraca do celu
+    (overrun); pusty, odtwarza ciszę i napełnia się od nowa (underrun).
+    Loopback WASAPI nie wysyła pakietów, gdy nic nie gra, więc wyczerpanie
+    liczy się jako underrun tylko wtedy, gdy dane wrócą w ciągu kilku odczytów;
+    inaczej źródło jest bezczynne. `get_state` podaje `running`,
+    `underruns`, `overruns`, `latency_frames`.
+  - **Awarie**: strumień, który zawiedzie (urządzenie odłączone, zmiana
+    formatu), jest zamykany i otwierany ponownie po 1 s; FIR jest odtwarzany
+    tylko, gdy nowy strumień działa z częstotliwością, dla której go
+    zaprojektowano (`EqState::FirRateConflicts`, ta sama ewidencja co w
+    PipeWire).
+  - `eq-daemon --list-devices` wypisuje obie listy; nazwa pasuje najpierw
+    dokładnie, potem jako jednoznaczny fragment (niejednoznaczny to błąd).
 - **CoreAudio (macOS) — w ogóle go nie ma**: nie istnieje ani
   `coreaudio_backend.cpp`, ani `.h`. Gałąź CMake, która się do nich odwoływała
   (i gałąź zapasowa odwołująca się do równie nieobecnego
@@ -606,8 +641,10 @@ platformy, wybierana w czasie kompilacji przez `BACKEND_PIPEWIRE` /
   wyjaśniającym, zamiast zawodzić w czasie konfiguracji. Testy jednostkowe
   DSP i IPC nadal się na tych platformach budują i działają.
 
-Dziś więc `eq-daemon` jest w praktyce binarką tylko dla Linuksa i tylko dla
-PipeWire, mimo rusztowania CMake dla trzech platform.
+`eq-daemon` działa więc na Linuksie (PipeWire, zmierzony w działającym
+grafie, L5) i na Windows (WASAPI; testy jednostkowe i IPC, **jeszcze nie
+zmierzony na prawdziwym dźwięku** — zob. `TEST_RESULTS.md`). macOS nie ma
+backendu.
 
 ---
 
@@ -618,10 +655,11 @@ protokołem IPC co polecenie `send` z CurveGen — to cienki klient, sam nie
 linkuje `DSP/`.
 
 - **`IpcClient`** (`Services/IpcClient.cs`): łączy `UnixDomainSocketEndPoint`
-  z `/tmp/eq-daemon.sock`. Na Windows `ConnectAsync()` od razu zwraca
-  `false` (`// TODO: implement Named Pipe client`) — zgodnie z
-  niezaimplementowaną stroną IPC Windows po stronie demona z §4.2. Obie
-  połowy ścieżki IPC na Windows są obecnie zaślepkami.
+  z `/tmp/eq-daemon.sock`, a na Windows `NamedPipeClientStream` z
+  `eq-daemon` (limit 2 s). `DaemonHost` uruchamia i zatrzymuje proces
+  `eq-daemon` dla silnika demona w karcie Measure & Test; `DaemonApply`
+  wysyła preset w wersji 2 (preamp, filtry, FIR z jego częstotliwością) i
+  odczytuje z powrotem `get_state`, dla tej karty i dla karty EQ.
 - **`MainViewModel`**: trzyma 10 `BandViewModel` (każdy ograniczony do
   ±12 dB) plus preamp (±20 dB) i przełącznik włączenia. Zmiany wzmocnień pasm
   są scalane, **dławione do 120 ms** i wysyłane jako jedno wywołanie
@@ -797,6 +835,29 @@ smooth_octave               optional Harman)       joint refine of
   `eqapo --rolloff-db 0` znów koryguje cały zakres; `tests/test_rolloff.py`
   odtwarza ten głośnik.
 
+  **To, czego pomiar nie usłyszał ponad tłem pomieszczenia, też jest martwą
+  strefą.** Reguła poziomu nie odróżni dołka głośnika od szumu zmierzonego
+  zamiast głośnika. Dlatego `capture.measure_take` przed każdym pomiarem
+  nagrywa `SILENCE_S` (2 s, `livetest capture --silence`) ciszy i zapisuje
+  obok IR plik `<nazwa>.snr.json` (`measurement.noise_spectra` /
+  `write_snr`): widmo tej ciszy i nagrania podczas sygnału testowego, oba
+  wygładzone do 1/6 oktawy. `measurement.snr_range` idzie od pasma
+  środkowego na zewnątrz, tak jak `passband`, do miejsca, gdzie głośnik jest
+  mniej niż `DEFAULT_MIN_SNR_DB` (10 dB) ponad tłem, a
+  `flatten.passband(..., valid_hz=)` nigdy nie sięga dalej. Czyta to każde
+  dopasowanie: `eqapo` / `measure` przez `--min-snr` (0 = pomiń plik szumu),
+  `autoeq` przez `layers.attach_measurement`, które zapisuje stosunek i
+  `valid_hz` w pomiarze projektu, oraz `fit_auto`, które używa ich (i zapisuje
+  je w ustawieniach warstwy auto) w każdym trybie. Jest to stosunek dla
+  nagrania, przed zyskiem przetwarzania dekonwolucji, więc ostrożny: IR jest
+  czystsza, niż on wskazuje. Zakres rozłączny z pasmem z reguły poziomu jest
+  pomijany (wtedy błędne są dane szumu), a IR bez pliku szumu (każda
+  zmierzona przed 2026-12-01) jest dopasowywana jak dotąd.
+  `tests/test_noise_floor.py`. Raport pomiaru (capture) pokazuje oba widma i
+  stosunek dla każdego pomiaru, a każdy raport pomiarowy (capture i analyze)
+  odpowiedź impulsową: sam impuls wokół szczytu i jego krzywą energia-czas
+  (`livetest.ir_plots`).
+
   **Auto-EQ traktuje krawędzie pasma jako „obojętne” i może używać półek.**
   Wygaszenie *celu* do 0 na krawędzi (co nadal robią solver graficzny i reszta
   FIR) zostawia urwisko, a dopasowanie parametryczne za nim goni: w sztucznym
@@ -971,9 +1032,9 @@ smooth_octave               optional Harman)       joint refine of
   obecnie prawdziwe luki, które czynią go nieprzydatnym do walidacji
   matematyki generowania krzywych na faktycznym odtwarzaniu na Windows —
   repozytoryjne APO nigdy faktycznie nie stosuje skonfigurowanej krzywej
-  (§7.1), a ścieżka IPC Windows demona/GUI to niezaimplementowana zaślepka po
-  obu stronach (§7.2), przy czym demon nawet nie buduje się na Windows
-  (§7.3). Equalizer APO to dojrzały, niezależnie zweryfikowany i szeroko
+  (§7.1), a ścieżka IPC Windows demona/GUI była niezaimplementowaną zaślepką
+  po obu stronach, bez backendu audio dla Windows (oba już napisano, §7.2,
+  §7.3, ale jeszcze nie zmierzono na prawdziwym dźwięku). Equalizer APO to dojrzały, niezależnie zweryfikowany i szeroko
   używany silnik, więc przepuszczenie przez niego wygenerowanej krzywej
   oddziela pytanie „czy matematyka generowania krzywych jest poprawna” od
   „czy własne APO/demon tego projektu działa” — a to dokładnie rozróżnienie
@@ -1206,10 +1267,21 @@ współczynniki trwają o połowę krócej (4096 współczynników, długość d
 instalują je przez `set_fir` (albo `clear_fir`, gdy krzywa jest pusta lub
 wyłączona, więc preset określa cały łańcuch). Współczynniki są poprawne
 tylko dla jednej częstotliwości próbkowania, więc oba odmawiają, gdy
-`get_state` demona zgłasza inną. Późniejsza zmiana częstotliwości grafu nie
-jest wychwytywana: backend po ponownym `Prepare()` odtwarza te same
-współczynniki, a częstotliwości krzywej skalują się wtedy o stosunek
-nowa/stara, dopóki preset nie zostanie zrobiony i wysłany od nowa (L5.4k).
+`get_state` demona zgłasza inną. Późniejszą zmianę częstotliwości grafu
+wychwytuje sam demon: `set_fir` zapamiętuje częstotliwość, dla której
+współczynniki zaprojektowano (opcjonalne `sample_rate`, a bez niego
+częstotliwość grafu w tamtej chwili), a po ponownym `Prepare()` na wątku
+sterującym backend PipeWire odtwarza je tylko wtedy, gdy to jest nowa
+częstotliwość. W przeciwnym razie zostawia stopień FIR wyczyszczony (tak jak
+robi to `Prepare()`), loguje „FIR dropped", a `get_state` zgłasza
+`"fir": {"taps": 0, "dropped_for_rate": <stara częstotliwość>}` do
+następnego `set_fir` / `clear_fir`; `set_fir` czekający jeszcze w kolejce,
+a wysłany dla częstotliwości, którą graf już opuścił, jest odrzucany tak
+samo. Krzywa IIR nie jest dotknięta (przeprojektowuje ją FilterBank).
+Wcześniej odtwarzano stare współczynniki, a częstotliwości krzywej
+skalowały się o stosunek nowa/stara (L5.4k). Decyzję podejmuje
+`EqState::FirRateConflicts` (`daemon/eq_state.h`, z testem jednostkowym);
+samo odtwarzanie ćwiczy tylko VM `eq-linux`.
 
 **Import konfiguracji (`curvegen/eqapo_import.py`, `eq-curvegen import`).**
 W drugą stronę: konfiguracja Equalizer APO albo eksport filtrów z Room EQ
@@ -1360,9 +1432,19 @@ jeszcze nie domyślny. Kroki w stronę zamierzonego ustawienia, po kolei:
    tworzy obok nowe szczyty; odwrócić bez pre-ringingu da się tylko część
    minimalnofazową. Domyślne 1/24 oktawy, limit podbicia i martwe strefy to
    odpowiedź tego trybu na dwa pierwsze w warunkach bezechowych; prawdziwe
-   pomieszczenie wymaga przed nim pomiarów uśrednionych przestrzennie, a
-   notch przy 2,8 kHz z przebiegu 12:45 zabiera całe 12 dB podbicia (preamp
-   -11,9 dB).
+   pomieszczenie wymaga przed nim pomiarów uśrednionych przestrzennie. Z
+   pierwszego powodu tryb pomija teraz **notche** (2026-12-01,
+   `layers.find_notches`): dołek co najmniej `notch_depth` (6 dB,
+   `--notch-depth`, w zakładce EQ **Skip notches**, 0 = wyłączone) poniżej
+   średniej odpowiedzi z 1 oktawy i nie szerszy niż 1/3 oktawy jest przed
+   odwróceniem zastępowany tą średnią, więc korekcja podąża tam za
+   otaczającym kształtem. Szersze dołki to kształt głośnika lub
+   pomieszczenia i są wypełniane jak dotąd, a liczą się tylko dołki w
+   paśmie. Notche trafiają do `auto.notches`. Na przebiegu 12:45 znajduje
+   jeden, 2757-2895 Hz, głęboki na 11,6 dB, który zabierał całe 12 dB
+   podbicia: preamp zmienia się z -11,9 na -5,9 dB. Raport warstw
+   zacienia je, razem z martwymi strefami, na swoich wykresach
+   (`layers.correction_spans`, `"spans"` raportu).
 3. **Opcjonalna korekcja fazy.** FIR mieszanofazowy projektowany z
    zmierzonej odpowiedzi impulsowej (faza nadmiarowa odwracana tylko tam,
    gdzie jest wiarygodna, z oknem w czasie), z jawnym budżetem opóźnienia,
@@ -1458,48 +1540,35 @@ zastosowana” od „przepust” tylko dlatego, że domyślna krzywa nie jest p�
 („uśmiech” +5/+3/+2 dB); jeśli ta domyślna krzywa kiedyś zostanie
 spłaszczona, test przestanie rozróżniać i będzie potrzebował jawnej krzywej.
 
-### 7.2 IPC na Windows to zaślepka po obu stronach
+### 7.2 NAPRAWIONE — IPC na Windows (potok nazwany, oba końce)
 
-`daemon/ipc_server.cpp::Start()` odmawia startu na `_WIN32`
+`daemon/ipc_server.cpp::Start()` odmawiał kiedyś startu na `_WIN32`
 (`"[IPC] Windows named pipe not yet implemented."`), a
-`GUI/Services/IpcClient.cs::ConnectAsync()` na Windows od razu zwraca `false`
-(`// TODO: implement Named Pipe client`). Żadna strona protokołu jeszcze nie
-istnieje dla Windows, więc GUI nie może obecnie niczym sterować na Windows —
-ani demonem (który teraz się tam buduje i uruchamia, ale nie ma backendu
-audio ani IPC; zob. §7.3), ani DLL APO (która nie ma żadnego IPC, zob. §3).
+`GUI/Services/IpcClient.cs::ConnectAsync()` na Windows zwracał `false`. Oba
+końce już istnieją: serwer na `\\.\pipe\eq-daemon` (§4.2),
+`NamedPipeClientStream` w GUI i `curvegen/daemon_ipc.py` dla `send` oraz
+`loopback.py --daemon`. Przypinają to `test_ipc_pipe.cpp` (natywny),
+`test_daemon_ipc.py` i `IpcClientTests` (prawdziwy demon z `--no-audio` na
+prywatnym potoku). DLL APO nadal nie ma IPC; czyta swój plik presetu (§3).
 
-### 7.3 `eq-daemon` nie ma backendu audio poza Linuksem (awarie buildu NAPRAWIONE)
+### 7.3 `eq-daemon` na każdej platformie
 
-Ta sekcja mówiła kiedyś, że demon w ogóle nie buduje się na Windows ani
-macOS, bo gałęzie `PLATFORM_WINDOWS` i `PLATFORM_MAC` w
-`daemon/CMakeLists.txt` wymieniały jako źródła `wasapi_backend.cpp` /
-`coreaudio_backend.cpp`, a żaden z tych plików nigdy nie istniał — CMake
-zawodził na etapie generowania. **To jest naprawione** (mechanikę opisuje
-§4.3, łącznie z tym, dlaczego samo wymienienie nagłówka w `DAEMON_SOURCES`
-nie wystarczało i `main.cpp` musi bezpośrednio dołączać `wasapi_backend.h`):
+Ta sekcja mówiła kiedyś, że demon nie buduje się poza Linuksem (gałąź
+Windows wymieniała nieistniejący `wasapi_backend.cpp`), a później, że
+buduje się na Windows, ale tylko jako zaślepka kończąca się kodem 1 na IPC.
+Jedno i drugie to historia:
 
 | Platforma | Konfiguracja | Build/linkowanie | Uruchomienie |
 |---|---|---|---|
 | Linux | ✅ (wymaga `libpipewire-0.3-dev`) | ✅ (Ubuntu 24.04, GCC 13, PipeWire 1.0.5) | ✅ w działającym grafie PipeWire — `LIVE_TEST_PLAN.md` L5 |
-| Windows | ✅ | ✅ | startuje, potem kończy się kodem 1 na zaślepce IPC |
+| Windows | ✅ | ✅ (MSVC 14.51) | ✅ IPC (testy z `--no-audio`); strumieniowanie WASAPI jeszcze niezmierzone — `LIVE_TEST_PLAN.md` L7 |
 | macOS / inne | ✅ — cel pominięty z komunikatem | n/d | n/d |
 
-**Nie zmieniło się to, co ma znaczenie dla audio.** Binarka Windows linkuje
-zaślepkę `WasapiBackend` z samego nagłówka, której `Open()` loguje i zwraca
-`false`; nie ma kodu przechwytywania ani odtwarzania WASAPI. A ponieważ
-serwer IPC na Windows sam jest niezaimplementowany (§7.2), `eq-daemon` na
-Windows startuje, nie udaje mu się uruchomić serwera IPC i kończy się kodem
-1 — to cel, który się kompiluje, a nie demon, który działa. macOS nie ma
-żadnego źródła backendu, więc jego cel jest pomijany, a nie budowany.
-
-Wniosek jest więc ten sam, choć zmienił się sposób porażki: **`eq-daemon` w
-praktyce działa tylko na Linuksie z PipeWire.** Inne jest to, że build CMake
-całego repozytorium na Windows teraz się udaje, i to w ogóle pozwala uruchomić
-tam testy jednostkowe DSP i demona.
-
-Sprawdzone przez wykonanie, a nie przez czytanie: `TEST_RESULTS.md`,
-przebieg 1, faza 1.1 (7/7 ctest) i faza 1.6 (test dymny demona, kod 1 na
-zaślepce IPC) na Windows 11 / MSVC 14.51.
+Backend Windows (§4.3) to most przechwytywanie -> odtwarzanie, a nie efekt
+dla całego systemu: korektuje to, co gra na urządzeniu źródłowym. Dopóki L7
+nie zmierzy go na prawdziwym dźwięku, twierdzenie brzmi „buduje się, jego
+części mają testy jednostkowe, a IPC działa”, a nie „poprawnie przetwarza
+dźwięk”.
 
 ### 7.4 Ograniczenie częstotliwości odniesienia w `flatten.py`
 
@@ -1599,8 +1668,8 @@ oraz `DllCanUnloadNow()`.
 Strona CMake ma opcję `EQUALIZER_BUILD_TESTS` (domyślnie `ON`), która dodaje
 pliki wykonywalne testów (`dsp_tests`, `overlap_add_tests`,
 `eq_pipeline_tests`, `preset_file_tests`, `band_equalizer_tests`, `apo_dsp_tests`,
-`eq_state_tests`, `ipc_server_tests`, `wasapi_backend_tests`) obok
-istniejących:
+`eq_state_tests`, `ipc_server_tests` albo na Windows `ipc_pipe_tests` i
+`wasapi_backend_tests`, `drift_buffer_tests`) obok istniejących:
 
 ```bash
 cmake -B build -DCMAKE_BUILD_TYPE=Release
@@ -1611,8 +1680,9 @@ ctest --test-dir build --output-on-failure
 `dsp_tests` / `overlap_add_tests` / `eq_pipeline_tests` / `preset_file_tests` (rdzeń DSP),
 `band_equalizer_tests` / `apo_dsp_tests` (niezależne od Windows części
 `Equalizer/`) oraz `eq_state_tests` / `ipc_server_tests` /
-`wasapi_backend_tests` (protokół i stan demona, plus zaślepka backendu
-WASAPI) budują się niezależnie od tego, czy zainstalowano
+`drift_buffer_tests` (protokół i stan demona, bufor dryfu WASAPI; na Windows
+`ipc_pipe_tests` i `wasapi_backend_tests` zastępują `ipc_server_tests`)
+budują się niezależnie od tego, czy zainstalowano
 `libpipewire-0.3-dev` — celowo trzymano je z dala od zależności od PipeWire,
 żeby nadal budowały się i działały w minimalnych środowiskach (łącznie z tym,
 w którym napisano ten dokument, gdzie nie było w ogóle binarki `cmake`,
@@ -1672,7 +1742,9 @@ częścią celu `WavEqTest`.
 | Połączony potok FIR+IIR | `DSP/tests/test_eq_pipeline.cpp` | Kierowanie tylko-IIR/tylko-FIR/oba/żadne zgodne z tabelą priorytetów (§2.4) bajt w bajt względem samodzielnych instancji wzorcowych `Equalizer10Band`/`PartitionedConvolver`, przepust nieprzygotowanej instancji, wszystkie wzmocnienia zerowe zostawiają IIR nieaktywne, odrzucenie zbyt długich współczynników, `Reset()` zachowuje flagi aktywności, `Prepare()` resetuje FIR, ale zachowuje IIR (łącznie z subtelnością nieaktualnych współczynników po zmianie częstotliwości) |
 | DSP bloku w APO (wzmocnienie/EQ/obcinanie) | `Equalizer/tests/test_apo_dsp.cpp` | Brak działania przy zerze ramek, przepust przy jednostkowym wzmocnieniu, wzmocnienie stosowane przed obcinaniem, zerowe wzmocnienie daje ciszę (§7.6), obcinanie dodatniego i ujemnego przekroczenia zakresu, równoważność w miejscu i poza miejscem, liczenie ramek przy wielu kanałach. Na każdej platformie (buduje się i działa bez Windows) — to `ApoDsp::ProcessBlock()`, wydzielone z `Equalizer::APOProcess()` właśnie po to, żeby to umożliwić. |
 | Domyślna krzywa `BandEqualizer` | `Equalizer/tests/test_band_equalizer.cpp` | Domyślna liczba/środki/kolejność 10 pasm, przejście tam i z powrotem get/set wzmocnienia, indeks spoza zakresu nic nie robi (a nie wysypuje się), zmiana pasma nie przecieka do częstotliwości środkowej sąsiednich pasm. Na każdej platformie. |
-| Backend WASAPI demona (zaślepka) | `daemon/tests/test_wasapi_backend.cpp` | `Open()` obecnie zwraca `false`, `Name()` przedstawia się jako zaślepka, `Close()`/destruktor są bezpieczne z wcześniejszym `Open()` i bez niego, fabryka `CreateAudioBackend()` zwraca działający `WasapiBackend`. Na każdej platformie *tylko dlatego, że backend jest nadal zaślepką* (§7.3) — musi trafić za `if(PLATFORM_WINDOWS)`, gdy dostanie prawdziwe wywołania WASAPI; zob. komentarz na początku pliku testu. |
+| Backend WASAPI demona | `daemon/tests/test_wasapi_backend.cpp` (tylko Windows) | Dopasowanie nazw urządzeń na sztucznej liście (dokładna nazwa wygrywa, jednoznaczny fragment pasuje, niejednoznaczny i brakujący to błędy), `ListDevices()` na prawdziwej maszynie, `Open()` z nieistniejącym urządzeniem zwraca `false`, a `Close()` po nim jest bezpieczne, fabryka. Nie otwiera żadnego strumienia. |
+| Bufor dryfu zegarów | `daemon/tests/test_drift_buffer.cpp` | Napełnianie do celu, stan ustalony, szybkie źródło przycinane do celu (overrun policzony), wolne wyczerpujące bufor (cisza, underrun policzony przy następnym zapisie), źródło, które przestaje grać, liczone jako bezczynne, nie underrun, `Reset()` |
+| IPC przez potok nazwany | `daemon/tests/test_ipc_pipe.cpp` (tylko Windows) | Wymiana komunikatów, trzech klientów naraz, drugi serwer odrzucony, `Stop()` z bezczynnymi klientami w mniej niż 2 s, limit linii 4 MiB (odpowiedź czytelna po zamknięciu przez serwer), 20 ponownych połączeń |
 | Pomocnicze funkcje rejestru stojące za rejestracją APO | `Equalizer/tests/test_registry_util.cpp` (tylko Windows, `EqualizerRegistryUtilTests.vcxproj`) | Format `GuidToString`, przejście tam i z powrotem wartości string/DWORD, idempotentne usuwanie drzewa, przejście tam i z powrotem rejestracji/wyrejestrowania wpisu katalogu APO ze wszystkimi dwunastoma wartościami wpisu (łącznie z `APOInterface<i>`) — wszystkie zapisy na kluczu roboczym w `HKEY_CURRENT_USER`, nigdy na prawdziwych ścieżkach `HKEY_LOCAL_MACHINE`. Jedna kontrola tylko do odczytu na prawdziwym HKLM: czy `RegistryUtil::kApoCatalogKey` to miejsce, w którym maszyna uruchamiająca test wymienia swoje APO. Przez długi czas nie było (`LIVE_TEST_PLAN.md` F15), a testy na kluczu roboczym nie mogły tego zobaczyć, bo przyjmują lokalizację jako argument. |
 | Punkty wejścia COM + bezpośrednie wywołania `APOProcess()` | `Equalizer/tests/test_com_exports.cpp` (tylko Windows, `EqualizerComExportsTests.vcxproj`) | Dopasowanie CLSID w `DllGetClassObject`, `IClassFactory::CreateInstance` (agregacja COM tak, jak robi to audiodg, §7.7; daje działający `IAudioProcessingObjectRT`), `DllCanUnloadNow` śledzi liczenie referencji `LockServer` oraz `APOProcess()` wywoływane bezpośrednio z prawdziwymi strukturami `APO_CONNECTION_PROPERTY` (zachowanie wzmocnienia i obcinania łącznie z przypadkiem ciszy z §7.6, brak działania przy zerze połączeń wejściowych, brak działania przy zerze ramek) oraz plik presetu (§3): wczytany przy blokadzie na krzywą domyślną, brak pliku zostawia domyślną, zmiana podczas blokady zastosowana bez kolejnej blokady, filtry i wzmocnienia osobne dla kanałów, wersja 1, FIR opóźniony o swój blok 255 ramek i `GetLatency()`, które to mówi, FIR dla innej częstotliwości odrzucony oraz 40 przepisań pliku, podczas gdy inny wątek wywołuje `APOProcess()`, bez wartości nieskończonych i z pełną długością. Celowo pomija same `DllRegisterServer`/`DllUnregisterServer` (prawdziwe zapisy do `HKLM`, wymagają administratora — zob. `LOCAL_TEST_GUIDE.md`). Zbudowane i uruchomione z MSVC na hoście Windows (`CLAUDE.md`). |
 
@@ -1712,9 +1784,8 @@ cd CurveGen && pip install -e ".[dev]" && pytest tests/ -v
   przynajmniej `libpipewire-0.3-dev` do kompilacji); nieprzetestowany tutaj z
   tego samego powodu, z którego demona nie dało się zbudować od początku do
   końca w tym środowisku.
-- **`coreaudio_backend.h`** — nie istnieje odpowiadający mu `.cpp` do
-  przetestowania, a w odróżnieniu od `wasapi_backend.h` nie ma też zaślepki
-  w samym nagłówku do sprawdzenia (§7.3).
+- **`coreaudio_backend.h`** — dla macOS nie istnieje żadne źródło backendu
+  do przetestowania (§7.3).
 - **GUI** (`GUI/`) — w środowisku, w którym to napisano, nie było .NET SDK,
   a nie istnieje żaden projekt testów GUI do rozszerzenia. Logika ViewModel
   (dławienie, ograniczanie, przejście presetów tam i z powrotem) to rozsądny
@@ -1743,10 +1814,11 @@ cd CurveGen && pip install -e ".[dev]" && pytest tests/ -v
   wzorcowego przez `DSP/tests/test_overlap_add.cpp`) pod kątem
   poprawności i bezpieczeństwa RT samego silnika oraz przez
   `DSP/tests/test_eq_pipeline.cpp` pod kątem połączenia z `Equalizer10Band`
-  wewnątrz `EqPipeline` (§2.4). Nadal niepokryte: `EqPipeline` działający
-  wewnątrz faktycznego callbacku RT PipeWire (zob. punkt o
-  `pipewire_backend.cpp` wyżej), a do APO dla Windows ani backendów
-  WASAPI/CoreAudio w ogóle nie jest podpięty (§2.3, §4.3).
+  wewnątrz `EqPipeline` (§2.4). Nadal niepokryte: nic na poziomie
+  jednostkowym. `EqPipeline` działa teraz w callbacku PipeWire (zmierzony w
+  działającym grafie, `LIVE_TEST_PLAN.md` L5), w APO dla Windows (L4) i w
+  backendzie WASAPI (jeszcze niezmierzony, L7); CoreAudio nie ma backendu
+  (§4.3).
 - **Sam Equalizer APO** — wyjście `eq-curvegen eqapo` sprawdzono względem
   formatu dokumentowanego przez Equalizer APO i względem ręcznie napisanego
   parsera testowego, ale nie przepuszczono go przez faktyczną instalację

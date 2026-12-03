@@ -305,7 +305,20 @@ public sealed class EqLayersViewModel : ReactiveObject
             this.RaisePropertyChanged(nameof(AutoFirMode));
             this.RaisePropertyChanged(nameof(AutoUsesFilters));
             this.RaisePropertyChanged(nameof(AutoUsesFir));
+            this.RaisePropertyChanged(nameof(AutoIsInverse));
         }
+    }
+    public bool AutoIsInverse => _autoModeIndex == 2;
+
+    /// <summary>Inverse mode: a dip at least this deep below its surroundings and at
+    /// most 1/3 octave wide is a notch (a cancellation) and is not filled
+    /// (autoeq --notch-depth); 0 = fill every dip.</summary>
+    public const double DefaultNotchDepthDb = 6.0;
+    private double _notchDepthDb = DefaultNotchDepthDb;
+    public double NotchDepthDb
+    {
+        get => _notchDepthDb;
+        set => this.RaiseAndSetIfChanged(ref _notchDepthDb, double.IsFinite(value) ? Math.Clamp(value, 0, 40) : DefaultNotchDepthDb);
     }
     public string AutoMode => AutoModes[_autoModeIndex];
     /// <summary>The "fir" mode (wide filters + precise FIR) on or off.</summary>
@@ -358,7 +371,8 @@ public sealed class EqLayersViewModel : ReactiveObject
         }
         var run = await _host.Service.AutoEqAsync(ir, path, BandSet, AutoFilterCount, _host.MaxGainDb, _host.Harman,
                                                   _host.MicCal, null, ct, _host.Target,
-                                                  AutoMode, AutoFirMaxHz > 0 ? AutoFirMaxHz : null, FitSmoothing);
+                                                  AutoMode, AutoFirMaxHz > 0 ? AutoFirMaxHz : null, FitSmoothing,
+                                                  AutoIsInverse ? NotchDepthDb : null);
         _host.AddRun(run);
         if (run.Report.IsError) { Show(run); return; }
         _project = EqProject.Load(path);
@@ -664,8 +678,8 @@ public sealed class EqLayersViewModel : ReactiveObject
     /// and read get_state back to check the daemon holds that chain. A FIR is
     /// only right at the rate it was designed for, so with one the daemon's
     /// rate is checked first and nothing is sent on a mismatch. Equalizer
-    /// APO's files are not touched. Windows has no transport to the daemon
-    /// yet, so there it only says so.
+    /// APO's files are not touched. On Windows the daemon is reached over
+    /// its named pipe.
     /// </summary>
     public Task ApplyToDaemonAsync() => _host.RunBusy("Apply to eq-daemon", async ct =>
     {
@@ -673,8 +687,7 @@ public sealed class EqLayersViewModel : ReactiveObject
         using var daemon = DaemonFactory();
         if (!daemon.IsSupported)
         {
-            Status = "eq-daemon runs on Linux (PipeWire); on Windows the GUI cannot reach it yet (no named pipe). " +
-                     "Use 'Apply to Equalizer APO' here.";
+            Status = "This build has no transport to eq-daemon. Use 'Apply to Equalizer APO' here.";
             return;
         }
         SaveProject();
@@ -705,46 +718,14 @@ public sealed class EqLayersViewModel : ReactiveObject
         }
         if (!await daemon.ConnectAsync(ct))
         {
-            Status = "Cannot connect to eq-daemon (/tmp/eq-daemon.sock). Is it running?";
+            Status = "Cannot connect to eq-daemon. Is it running? (Measure & Test: engine eq-daemon, Start session.)";
             return;
         }
-        if (preset.Fir is { } fir)
-        {
-            var before = await daemon.GetStateAsync(ct);
-            if (before is null || (int)Math.Round(before.SampleRate) != fir.SampleRate)
-            {
-                Status = before is null
-                    ? "eq-daemon did not answer get_state; nothing sent."
-                    : $"eq-daemon runs at {before.SampleRate:0} Hz; the curve's FIR is designed for {fir.SampleRate} Hz. " +
-                      "Nothing sent. Make the EQ project's sample rate match the daemon's (Auto-EQ on a measurement " +
-                      "at that rate sets it).";
-                return;
-            }
-        }
-        if (!await daemon.SetPreampAsync(preset.PreampDb, ct))
-        {
-            Status = "eq-daemon refused the preamp; nothing changed.";
-            return;
-        }
-        if (!await daemon.SetFiltersAsync(preset.Filters, preset.FilterChannels, preset.ChannelGainsDb, ct))
-        {
-            Status = $"eq-daemon refused the filter list (its curve is unchanged, its preamp is now {preset.PreampDb:+0.00;-0.00} dB).";
-            return;
-        }
-        bool firOk = preset.Fir is { } t ? await daemon.SetFirAsync(t.Taps, ct) : await daemon.ClearFirAsync(ct);
-        if (!firOk)
-        {
-            Status = $"eq-daemon refused {(preset.Fir is null ? "clear_fir" : "the curve's FIR")}; " +
-                     "its preamp and filters are the new ones, its FIR stage is unchanged.";
-            return;
-        }
-        var state = await daemon.GetStateAsync(ct);
-        int taps = preset.Fir?.Taps.Count ?? 0;
-        Status = state is { Curve: "filters" } && state.Filters.Length == preset.Filters.Count && state.FirLength == taps
-            ? $"eq-daemon now runs {preset.Describe()} ({Path.GetFileName(Path.GetDirectoryName(path))})."
-            : "Sent, but eq-daemon's get_state does not show that chain" +
-              (state is null ? " (no reply)."
-                             : $" (curve '{state.Curve}', {state.Filters.Length} filters, FIR {state.FirLength} taps).");
+        var (ok, msg) = await DaemonApply.SendAsync(daemon, preset, ct);
+        Status = ok ? msg.TrimEnd('.') + $" ({Path.GetFileName(Path.GetDirectoryName(path))})." : msg;
+        // In a daemon test session this is now the applied curve that
+        // "Measure AFTER + compare" judges against (its Equalizer APO twin).
+        if (ok && run.Report.FilePath("config") is { } cfg) _host.MarkDaemonApplied(cfg, path);
     });
 
     // ── Apply to the Windows APO (in-repo Equalizer.dll) ─────────────────────

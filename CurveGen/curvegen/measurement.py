@@ -326,3 +326,108 @@ def _norm_audio(data: np.ndarray) -> np.ndarray:
         return (data.astype(np.float32) - 128.0) / 128.0
     # Already float
     return data.astype(np.float32)
+
+
+# -- background noise: the silence recorded before each take -----------------
+#
+# capture.measure_take records SILENCE_S of silence before it plays anything
+# and writes, next to the IR, "<ir stem>.snr.json": the spectrum of that
+# silence and of the recording while the excitation played, both 1/6-octave
+# smoothed, in the same (relative) units. Where the two are within
+# DEFAULT_MIN_SNR_DB of each other the speaker is not heard above the room,
+# so whatever the IR shows there is noise: a dead zone the auto-EQ must not
+# correct (flatten.passband's valid_hz). The ratio is the recording's, before
+# the deconvolution's processing gain, so it is the cautious one: the IR itself
+# is cleaner than this says.
+
+SNR_SUFFIX = ".snr.json"
+SNR_SCHEMA = "eq-snr/1"
+DEFAULT_MIN_SNR_DB = 10.0
+
+
+def snr_sidecar_path(ir_path: str) -> str:
+    import os
+    return os.path.splitext(ir_path)[0] + SNR_SUFFIX
+
+
+def noise_spectra(silence: np.ndarray, signal: np.ndarray, sr: int) -> dict:
+    """1/6-octave spectra (dB, same relative units) of the silence before a
+    take and of the recording while the excitation played, and their ratio."""
+    silence = np.asarray(silence, dtype=np.float64)
+    signal = np.asarray(signal, dtype=np.float64)
+    n = int(min(8192, len(silence), len(signal)))
+    if n < 256:
+        raise ValueError("too little silence to measure the background noise "
+                         f"({len(silence)} samples)")
+    f, pn = welch(silence, fs=sr, nperseg=n)
+    _, ps = welch(signal, fs=sr, nperseg=n)
+    keep = f > 0
+    f, pn, ps = f[keep], pn[keep] + 1e-30, ps[keep] + 1e-30
+    fs_, noise_db = smooth_octave(f, 10 * np.log10(pn), fraction=1 / 6)
+    _, signal_db = smooth_octave(f, 10 * np.log10(ps), fraction=1 / 6)
+    # What the speaker added above the noise (the recording holds both).
+    excess = np.maximum(10 ** ((signal_db - noise_db) / 10) - 1.0, 1e-3)
+    return {"freqs": fs_, "signal_db": signal_db, "noise_db": noise_db,
+            "snr_db": 10 * np.log10(excess)}
+
+
+def write_snr(ir_path: str, spectra: dict, silence_s: float) -> str:
+    """Write `noise_spectra`'s result next to the IR; returns the path."""
+    import json
+    path = snr_sidecar_path(ir_path)
+    g = np.geomspace(10.0, float(spectra["freqs"][-1]), 600)
+
+    def on(key):
+        return [round(float(v), 2) for v in
+                np.interp(np.log10(g), np.log10(spectra["freqs"]), spectra[key])]
+    doc = {"schema": SNR_SCHEMA, "silence_s": float(silence_s),
+           "freqs": [round(float(v), 2) for v in g],
+           "signal_db": on("signal_db"), "noise_db": on("noise_db"), "snr_db": on("snr_db")}
+    with open(path, "w", encoding="ascii") as fh:
+        json.dump(doc, fh)
+    return path
+
+
+def load_snr(ir_path: str):
+    """The IR's noise sidecar as {freqs, signal_db, noise_db, snr_db} arrays,
+    or None when there is none (IRs measured before 2026-12-01, or elsewhere)."""
+    import json
+    import os
+    path = snr_sidecar_path(ir_path)
+    if not os.path.exists(path):
+        return None
+    with open(path, encoding="utf-8") as fh:
+        doc = json.load(fh)
+    if doc.get("schema") != SNR_SCHEMA:
+        raise ValueError(f"{path}: not an {SNR_SCHEMA} file")
+    out = {k: np.asarray(doc[k], dtype=float) for k in ("freqs", "signal_db", "noise_db", "snr_db")}
+    out["silence_s"] = float(doc.get("silence_s", 0.0))
+    return out
+
+
+def snr_range(freqs: np.ndarray, snr_db: np.ndarray,
+              min_snr_db: float = DEFAULT_MIN_SNR_DB) -> Tuple[float, float]:
+    """(low, high): the range around the mid band (200 Hz - 2 kHz) where the
+    speaker is heard at least `min_snr_db` above the background, found the
+    way flatten.passband finds the roll-off: walking outward from the mid
+    band to the first point (1/3-octave smoothed) that falls short. Whatever
+    comes back above the threshold past that point is not trusted. If even
+    the mid band falls short, the whole range is returned: then the noise
+    recording, not the speaker, is what is wrong."""
+    f = np.asarray(freqs, dtype=float)
+    s = np.asarray(snr_db, dtype=float)
+    ok = f > 0
+    f, s = f[ok], s[ok]
+    grid = np.geomspace(max(f.min(), 1.0), f.max(), int(np.log2(f.max() / max(f.min(), 1.0)) * 12) + 2)
+    lvl = np.interp(np.log10(grid), np.log10(f), s)
+    lvl = np.convolve(np.pad(lvl, 2, mode="edge"), np.ones(5) / 5, mode="valid")  # ~1/3 octave
+    good = lvl >= float(min_snr_db)
+    mid = np.nonzero((grid >= 200) & (grid <= 2000) & good)[0]
+    if mid.size == 0:
+        return float(grid[0]), float(grid[-1])
+    lo_i, hi_i = int(mid[0]), int(mid[-1])
+    while lo_i > 0 and good[lo_i - 1]:
+        lo_i -= 1
+    while hi_i < grid.size - 1 and good[hi_i + 1]:
+        hi_i += 1
+    return float(grid[lo_i]), float(grid[hi_i])

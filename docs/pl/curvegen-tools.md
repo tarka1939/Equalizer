@@ -102,6 +102,20 @@ przesterowanie. Jeśli żaden poziom nie daje jednocześnie odpowiedniego
 szczytu i SNR, szum tła jest za wysoki — mierz, gdy jest ciszej, zamiast
 podnosić poziom.
 
+Każde nagranie zaczyna się od 2 s ciszy (`capture.SILENCE_S`; `livetest.py
+capture --silence SEK`). Jej widmo względem widma nagrania podczas sygnału
+trafia obok IR jako `<nazwa>.snr.json`, a auto-EQ (`eq-curvegen eqapo /
+measure / autoeq`, `--min-snr`, domyślnie 10 dB) nie koryguje żadnej
+częstotliwości, na której głośnik nie był o tyle ponad nią.
+Obok IR każde nagranie zapisuje też `<nazwa>.played.wav` (bufor wyjścia
+tak, jak został odtworzony: wszystkie kanały, cisza, pobudzenie, pre-EQ) i
+`<nazwa>.recorded.wav` (surowe wejście z kanału mikrofonu), float32
+(`capture.write_signals`); `loopback.py` robi to samo obok `--json` albo w
+`--save PREFIKS`, jedno nagranie na podejście.
+`livetest.py capture --min-snr DB` rysuje martwe strefy raportu przy tym
+samym progu (0 = żadnych); GUI przekazuje wszystkim trzem jedną wartość.
+Kopiując lub zmieniając nazwę IR, zabierz ten plik razem z nią.
+
 Uruchamiaj z tego katalogu: `capture.py` importuje `sweep` jako moduł
 sąsiedni.
 
@@ -123,7 +137,16 @@ zachowany, więc sprawdzana jest też linia `Preamp:`:
 python loopback.py --list                                 # urządzenia i częstotliwości miksu
 python loopback.py --device DC04U                         # oczekuj płaskiej: nic nie zainstalowano
 python loopback.py --device DC04U --expect curve.txt      # oczekuj dokładnie tej konfiguracji
+# eq-daemon na Windows: graj na jego źródło, nagrywaj jego ujście, oceniaj względem presetu
+python loopback.py --device "CABLE Input" --record DAC --daemon --expect-preset curve.json
 ```
+
+`--record URZĄDZENIE` nagrywa loopback innego wyjścia niż to, na którym
+gra (ujście demona). `--expect-preset` przyjmuje preset w wersji 1 albo 2
+(filtry z ich kanałami i wzmocnieniami kanałów oraz FIR, który musi być dla
+częstotliwości strumienia) zamiast konfiguracji Equalizer APO. `--daemon
+[ENDPOINT]` czyta `get_state` przed każdym nagraniem i po nim i powtarza
+każde, w czasie którego demon policzył underrun albo overrun.
 
 Kończy się kodem niezerowym, chyba że każdy punkt od 30 Hz do 16 kHz mieści
 się w `--tolerance` (0,25 dB). Oba strumienie dostają bufor WASAPI długi na

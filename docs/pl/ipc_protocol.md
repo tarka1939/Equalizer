@@ -4,9 +4,18 @@
 
 Demon udostępnia protokół JSON-line przez:
 - **Linux**: gniazdo domeny Unix `/tmp/eq-daemon.sock`
-- **Windows**: potok nazwany `\\.\pipe\eq-daemon`
+- **Windows**: potok nazwany `\\.\pipe\eq-daemon` — tylko klienci lokalni i
+  tylko użytkownik, jako który działa demon (oraz SYSTEM). Jeden demon na
+  nazwę: drugi nie wystartuje.
 
-Każda wiadomość to pojedynczy obiekt JSON w UTF-8 zakończony znakiem `\n`.
+`eq-daemon --ipc ŚCIEŻKA` używa innej ścieżki gniazda albo nazwy potoku
+(testy tak robią, więc działający demon nigdy nie jest ruszany). Klienci:
+`curvegen.daemon_ipc` (`eq-curvegen send --socket`, `loopback.py --daemon`
+albo zmienna środowiskowa `EQ_DAEMON_ENDPOINT`) i `IpcClient` w GUI.
+
+Każda wiadomość to pojedynczy obiekt JSON w UTF-8 zakończony znakiem `\n`
+(`\r\n` też jest akceptowane). Jedna linia może mieć do 4 MiB, dość na
+`set_fir` z 65536 współczynnikami.
 
 ---
 
@@ -127,13 +136,18 @@ się aktywny: kolejność wykonania FIR/IIR opisuje `DSP::EqPipeline` w
 Współczynniki nie niosą częstotliwości próbkowania. Warstwa krzywej projektu
 EQ trafia tu jako współczynniki zaprojektowane dla jednej częstotliwości
 (`"fir"` w presecie w wersji 2, przez `eq-curvegen send` albo GUI) i oba
-nadawcy najpierw sprawdzają `sample_rate` w `get_state`. Jeśli graf zmieni
-potem częstotliwość, demon dalej wykonuje te same współczynniki (backend
-odtwarza je po ponownym przygotowaniu), więc ich odpowiedź przesuwa się w
-częstotliwości o stosunek obu częstotliwości, dopóki nie zostaną wysłane od
-nowa.
+nadawcy najpierw sprawdzają `sample_rate` w `get_state`. Dlatego demon
+zapamiętuje częstotliwość, dla której FIR zaprojektowano: opcjonalne
+`sample_rate` w `set_fir` (błąd, jeśli to nie jest częstotliwość zgłaszana
+przez `get_state`), a bez niego częstotliwość grafu w chwili nadejścia
+polecenia. Jeśli graf zmieni potem częstotliwość, backend **nie** odtwarza
+współczynników zaprojektowanych dla innej (ich odpowiedź przesunęłaby się w
+częstotliwości o stosunek obu częstotliwości): czyści stopień FIR, loguje to,
+a `get_state` to zgłasza (`fir.dropped_for_rate`). Krzywa IIR jest, jak
+dotąd, przeprojektowywana dla nowej częstotliwości. Trzeba wysłać FIR od
+nowa, zaprojektowany dla nowej częstotliwości.
 ```json
-{ "cmd": "set_fir", "taps": [0.5, 0.3, -0.1] }
+{ "cmd": "set_fir", "taps": [0.5, 0.3, -0.1], "sample_rate": 48000 }
 ```
 
 ### `clear_fir`
@@ -162,6 +176,11 @@ Pobiera pełny bieżący stan.
   "sample_rate": 48000,
   "channels": 2,
   "fir_length": 0,
+  "fir": { "taps": 0, "sample_rate": 0, "dropped_for_rate": 0 },
+  "running": true,
+  "underruns": 0,
+  "overruns": 0,
+  "latency_frames": 1920,
   "curve": "filters",
   "filters": [ { "type": "PK", "fc": 1000, "q": 2, "gain_db": 6, "enabled": true,
                  "channels": [0] } ],
@@ -179,7 +198,23 @@ kanałów strumienia. `gains_db` to w obu przypadkach
 ostatnia krzywa z `set_bands`.
 `fir_length` to liczba współczynników aktualnie stosowanych przez `set_fir`
 (`0`, gdy FIR nie jest skonfigurowany, czyli wywołano `clear_fir` albo nigdy
-go nie ustawiono). `sample_rate` to częstotliwość, *dla której* DSP jest
+go nie ustawiono). `fir` powtarza to jako `taps` i dodaje `sample_rate`,
+czyli częstotliwość, dla której zaprojektowano działający FIR (`0`, gdy go
+nie ma), oraz `dropped_for_rate`: różne od zera, gdy backend usunął FIR
+zaprojektowany dla tej częstotliwości, bo graf przeszedł na inną (zostaje do
+następnego `set_fir` / `clear_fir`). `fir_length` bez zmian i po takim
+usunięciu wynosi `0`.
+`running` jest prawdą, gdy backend przenosi dźwięk (węzeł PipeWire w grafie
+albo otwarte strumienie przechwytywania i odtwarzania WASAPI); fałszem z
+`--no-audio`, przed otwarciem pierwszego strumienia i podczas ponownego
+otwierania takiego, który zawiódł. `underruns` i `overruns` liczą od startu
+zdarzenia bufora dryfu backendu WASAPI (okres odtwarzania bez
+przechwyconego dźwięku do oddania i przechwycony dźwięk wyrzucony, żeby
+bufor wrócił do celu); `latency_frames` to ten cel. Wszystkie trzy zostają
+`0` na PipeWire, który ma jeden zegar. Klient mierzący przez demona powinien
+porównać oba liczniki przed nagraniem i po nim i odrzucić nagranie, jeśli
+któryś się zmienił (`loopback.py --daemon` tak robi).
+`sample_rate` to częstotliwość, *dla której* DSP jest
 obecnie zaprojektowany. Na PipeWire podąża za zegarem grafu: gdy graf zmieni
 częstotliwość, demon ponownie się przygotowuje i przeprojektowuje krzywą na
 swoim wątku sterującym, zwykle w ciągu 200 ms, i dopiero wtedy zgłasza nową

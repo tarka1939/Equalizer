@@ -52,8 +52,10 @@ Project file (JSON, ``"format": "curvegen-eq-project"``, ``"version": 1``)
       "preamp_db": "auto",                   # or a number (dB, <= 0 advised)
       "measurement": {                       # optional; what "auto" was fitted to
         "ir": "before_L.wav", "channel": 0, "mic_cal": null,
-        "freqs": [...], "magnitude_db": [...]   # 1/3-oct smoothed, 1 kHz = 0 dB
-      },
+        "freqs": [...], "magnitude_db": [...],  # 1/3-oct smoothed, 1 kHz = 0 dB
+        "snr": {"freqs": [...], "snr_db": [...], "min_snr_db": 10},  # optional: the
+        "valid_hz": [lo, hi]                    # IR's noise sidecar, and where it is
+      },                                        # above min_snr_db (else null)
       "auto":    {"enabled": true,
                   "settings": {"mode": "parametric",   # or "fir"
                                "filters": 10, "max_gain": 12.0, "harman": false,
@@ -116,6 +118,17 @@ MODE_SMOOTHING = {"parametric": "3", "fir": "12", "inverse": "24"}
 #: "inverse" mode cuts peaks down to this (boosts stay within max_gain): a
 #: peak can be cut in full without costing headroom.
 INVERSE_MAX_CUT_DB = 24.0
+#: "inverse" mode leaves narrow notches alone: a dip at least NOTCH_DEPTH_DB
+#: below the response's NOTCH_BROAD_OCT-octave average and no wider than
+#: NOTCH_MAX_WIDTH_OCT is usually a cancellation (a reflection arriving out
+#: of phase, a crossover null). Boost does not fill it -- the cancelling path
+#: is boosted too -- it only spends headroom, so inside it the fit sees the
+#: broad level instead. 0 dB depth = off.
+NOTCH_DEPTH_DB = 6.0
+NOTCH_MAX_WIDTH_OCT = 1.0 / 3.0
+NOTCH_BROAD_OCT = 1.0
+#: Where a dip is considered to start and end: this far below the broad level.
+NOTCH_EDGE_DB = 1.0
 #: "fir" mode's IIR part: a few wide bells. Q 1.4 is about an octave wide.
 FIR_MODE_FILTERS = 4
 FIR_MODE_Q_RANGE = (0.4, 1.4)
@@ -447,13 +460,23 @@ def fit_auto(project: Dict, freqs: np.ndarray, magnitude_db: np.ndarray, **setti
     ``auto.residual``: points 1/48 octave apart that the engine runs as part
     of its FIR and Equalizer APO as a ``GraphicEQ:`` line. The residual is
     fitted to all the filters; switching one off later does not refit it.
+
+    `valid_hz` (lo, hi) is where the measurement is above the background
+    noise; by default the project's measurement's (attach_measurement reads
+    it from the IR's noise sidecar), None = no limit. Outside it every mode
+    treats the response as a dead zone, like the speaker's roll-off.
     """
     target = settings.pop("target", None)
     mode = settings.pop("mode", None) or "parametric"
     if mode not in AUTO_MODES:
         raise ValueError(f"mode must be one of {AUTO_MODES}, got {mode!r}")
+    valid = settings.pop("valid_hz", "project")
+    if valid == "project":
+        valid = (project.get("measurement") or {}).get("valid_hz")
+    valid = [float(valid[0]), float(valid[1])] if valid else None
     if mode == "inverse":
-        return _fit_inverse(project, freqs, magnitude_db, target, settings)
+        return _fit_inverse(project, freqs, magnitude_db, target, settings, valid)
+    project["auto"].pop("notches", None)
     fir_mode = mode == "fir"
     s = {"mode": mode,
          "filters": FIR_MODE_FILTERS if fir_mode else parametric.DEFAULT_FILTERS,
@@ -465,6 +488,7 @@ def fit_auto(project: Dict, freqs: np.ndarray, magnitude_db: np.ndarray, **setti
          "min_dip": parametric.MIN_DIP_DB}
     s.update({k: v for k, v in settings.items() if v is not None})
     s["target"] = target.to_dict() if target is not None else None
+    s["valid_hz"] = valid
     broad_db = magnitude_db
     if fir_mode:
         _, broad_db = measurement.smooth_octave(np.asarray(freqs, dtype=float),
@@ -476,7 +500,8 @@ def fit_auto(project: Dict, freqs: np.ndarray, magnitude_db: np.ndarray, **setti
         max_gain_db=float(s["max_gain"]), use_harman_target=bool(s["harman"]),
         harman_blend=float(s["harman_blend"]), auto_preamp=False,
         sample_rate=float(project["sample_rate"]), target=target,
-        min_dip_db=None if s["min_dip"] in (None, 0) else float(s["min_dip"]))
+        min_dip_db=None if s["min_dip"] in (None, 0) else float(s["min_dip"]),
+        valid_hz=valid)
     project["auto"]["settings"] = s
     project["auto"]["filters"] = [
         make_filter(t, fc, q, g)
@@ -490,8 +515,44 @@ def fit_auto(project: Dict, freqs: np.ndarray, magnitude_db: np.ndarray, **setti
     return project
 
 
+def find_notches(freqs: np.ndarray, magnitude_db: np.ndarray, depth_db: float = NOTCH_DEPTH_DB,
+                 max_width_oct: float = NOTCH_MAX_WIDTH_OCT, band=None):
+    """Narrow deep dips of a response: [(lo_hz, hi_hz, depth_db)], and the
+    response with each of them replaced by the broad level.
+
+    The broad level is the response averaged over NOTCH_BROAD_OCT octave. A
+    dip is a run of bins more than NOTCH_EDGE_DB below it; it is a notch if
+    its deepest point is at least `depth_db` below and it spans at most
+    `max_width_oct`. Wider dips are the speaker's or the room's shape and are
+    corrected as usual. `depth_db` 0 (or None) finds nothing. Only dips
+    wholly inside `band` (lo_hz, hi_hz; default: the whole data, minus its
+    ends) count: a roll-off or a dead zone is not a notch.
+    """
+    f = np.asarray(freqs, dtype=float)
+    m = np.asarray(magnitude_db, dtype=float)
+    if not depth_db or depth_db <= 0 or f.size < 3:
+        return [], m.copy()
+    _, broad = measurement.smooth_octave(f, m, fraction=NOTCH_BROAD_OCT)
+    lo_b, hi_b = band if band is not None else (0.0, np.inf)
+    below = (m < broad - NOTCH_EDGE_DB) & (f > 0)
+    out, filled = [], m.copy()
+    edges = np.flatnonzero(np.diff(np.concatenate([[0], below.astype(np.int8), [0]])))
+    for a, b in zip(edges[::2], edges[1::2]):           # bins a .. b-1
+        if a == 0 or b == f.size:
+            continue                                    # runs off the data: an edge, not a dip
+        lo, hi = f[a], f[b - 1]
+        if lo < lo_b or hi > hi_b:
+            continue
+        deepest = float(np.max(broad[a:b] - m[a:b]))
+        if deepest >= depth_db and math.log2(hi / lo) <= max_width_oct:
+            filled[a:b] = broad[a:b]
+            out.append((float(lo), float(hi), round(deepest, 2)))
+    return out, filled
+
+
 def _fit_inverse(project: Dict, freqs: np.ndarray, magnitude_db: np.ndarray,
-                 target: Optional[TargetCurve], settings: Dict) -> Dict:
+                 target: Optional[TargetCurve], settings: Dict,
+                 valid: Optional[List[float]] = None) -> Dict:
     """The "inverse" auto layer: no filters, the whole correction as the
     residual (an FIR in the engine, a GraphicEQ line in Equalizer APO).
 
@@ -501,18 +562,29 @@ def _fit_inverse(project: Dict, freqs: np.ndarray, magnitude_db: np.ndarray,
     roll-off or a dead zone is never boosted, with boosts limited to
     `max_gain` and cuts to INVERSE_MAX_CUT_DB. The preamp (layers.preamp_db)
     then takes the largest boost, so nothing clips.
+
+    Narrow notches (find_notches, `notch_depth` dB deep, NOTCH_DEPTH_DB by
+    default, 0 = off) are not filled: the fit sees the broad level there.
+    They are listed in ``auto.notches`` as [lo_hz, hi_hz, depth_db].
     """
     s = {"mode": "inverse", "filters": 0, "max_gain": parametric.MAX_GAIN_DB,
          "max_cut": INVERSE_MAX_CUT_DB, "harman": False, "harman_blend": 0.5,
          "q_range": list(parametric.DEFAULT_Q_RANGE),
          "freq_range": list(parametric.DEFAULT_FREQ_RANGE), "fir_max_hz": None,
-         "smoothing": MODE_SMOOTHING["inverse"]}
+         "smoothing": MODE_SMOOTHING["inverse"], "notch_depth": NOTCH_DEPTH_DB}
     s.update({k: v for k, v in settings.items() if v is not None and k in s})
     s["target"] = target.to_dict() if target is not None else None
+    s["valid_hz"] = valid
+    from .flatten import passband
+    notches, fitted = find_notches(freqs, magnitude_db, float(s["notch_depth"] or 0),
+                                   band=passband(np.asarray(freqs, dtype=float),
+                                                 np.asarray(magnitude_db, dtype=float),
+                                                 valid_hz=valid))
     project["auto"]["settings"] = s
     project["auto"]["filters"] = []
+    project["auto"]["notches"] = [list(n) for n in notches]
     project["auto"]["residual"] = {"points": _residual_points(
-        [], freqs, magnitude_db, s, target, float(project["sample_rate"]),
+        [], freqs, fitted, s, target, float(project["sample_rate"]),
         max_cut=float(s["max_cut"]))}
     return project
 
@@ -528,8 +600,9 @@ def _residual_points(broad: List[Dict], freqs: np.ndarray, magnitude_db: np.ndar
         return []
     n = int(math.ceil(math.log2(hi / lo) * RESIDUAL_POINTS_PER_OCTAVE)) + 1
     grid = np.geomspace(lo, hi, n)
+    valid = s.get("valid_hz")
     want = _target_curve(grid, np.asarray(freqs, dtype=float), np.asarray(magnitude_db, dtype=float),
-                         bool(s["harman"]), float(s["harman_blend"]), target)
+                         bool(s["harman"]), float(s["harman_blend"]), target, valid_hz=valid)
     have = np.zeros_like(grid)
     for f in broad:
         have += filter_response_db(grid, f, sr)
@@ -538,7 +611,8 @@ def _residual_points(broad: List[Dict], freqs: np.ndarray, magnitude_db: np.ndar
     # range only: centring over the dead zones too moved them by the mean
     # (-1.8 dB below 46 Hz on a 2026-11-30 inverse fit).
     from .flatten import passband
-    p_lo, p_hi = passband(np.asarray(freqs, dtype=float), np.asarray(magnitude_db, dtype=float))
+    p_lo, p_hi = passband(np.asarray(freqs, dtype=float), np.asarray(magnitude_db, dtype=float),
+                          valid_hz=valid)
     inside = (grid >= p_lo) & (grid <= p_hi)
     mean = np.mean(r[inside]) if np.any(inside) else np.mean(r)
     # ... and blended out over RESIDUAL_TAPER_OCT past each edge, so a dead
@@ -572,12 +646,17 @@ def project_target(project: Dict) -> Optional[TargetCurve]:
 
 def attach_measurement(project: Dict, ir_path: str, channel: int = 0,
                        mic_cal: Optional[str] = None, fraction: float = 1 / 3,
-                       smoothing=None):
+                       smoothing=None, min_snr_db: Optional[float] = measurement.DEFAULT_MIN_SNR_DB):
     """Load an IR (with optional mic calibration), store its view in the project.
 
     Returns (freqs, smoothed_db) at full resolution, for fit_auto. What is
     stored is a 1 kHz-referenced copy on a 400-point log grid -- enough to
     plot "measured" and "predicted" without the WAV.
+
+    If the IR has a noise sidecar (measurement.load_snr: the silence recorded
+    before the take), its signal-to-noise ratio is stored too, and "valid_hz"
+    is where that is at least `min_snr_db` (measurement.snr_range); fit_auto
+    leaves the rest alone. `min_snr_db` None or 0 ignores the sidecar.
     """
     freqs, mag, sr = measurement.load_impulse_response(ir_path, channel)
     if mic_cal:
@@ -593,7 +672,17 @@ def attach_measurement(project: Dict, ir_path: str, channel: int = 0,
         "ir_sample_rate": int(sr),
         "freqs": [round(float(x), 2) for x in grid],
         "magnitude_db": [round(float(v), 3) for v in np.interp(grid, freqs, sm) - ref],
+        "valid_hz": None,
     }
+    snr = measurement.load_snr(ir_path) if min_snr_db else None
+    if snr is not None:
+        lo, hi = measurement.snr_range(snr["freqs"], snr["snr_db"], float(min_snr_db))
+        project["measurement"]["snr"] = {
+            "freqs": [round(float(x), 2) for x in grid],
+            "snr_db": [round(float(v), 2) for v in
+                       np.interp(np.log10(grid), np.log10(snr["freqs"]), snr["snr_db"])],
+            "min_snr_db": float(min_snr_db)}
+        project["measurement"]["valid_hz"] = [round(lo, 1), round(hi, 1)]
     return freqs, sm
 
 
@@ -698,6 +787,36 @@ def write_eqapo(project: Dict, path: str, comment: str = "") -> None:
         f.write(render_eqapo(project, comment))
 
 
+def correction_spans(project: Dict) -> List[Dict]:
+    """What the auto-EQ leaves alone, as shaded plot spans.
+
+    "dead": below and above the speaker's range (flatten.passband: its own
+    roll-off, and where the measurement was not `min_snr` above the
+    background noise, ``measurement.valid_hz``). "notch": the narrow dips
+    the inverse mode did not fill (``auto.notches``). Empty without a
+    measurement.
+    """
+    m = project.get("measurement")
+    if not m or not m.get("freqs"):
+        return []
+    from .flatten import passband
+    f = np.asarray(m["freqs"], dtype=float)
+    db = np.asarray(m["magnitude_db"], dtype=float)
+    lo, hi = passband(f, db, valid_hz=m.get("valid_hz"))
+    why = "below the noise / roll-off" if m.get("valid_hz") else "roll-off"
+    spans = []
+    if lo > f[0]:
+        spans.append({"x0": float(f[0]), "x1": float(lo), "kind": "dead",
+                      "label": f"not corrected ({why})"})
+    if hi < f[-1]:
+        spans.append({"x0": float(hi), "x1": float(f[-1]), "kind": "dead",
+                      "label": f"not corrected ({why})"})
+    for n_lo, n_hi, depth in project.get("auto", {}).get("notches", []):
+        spans.append({"x0": float(n_lo), "x1": float(n_hi), "kind": "notch",
+                      "label": f"notch left alone ({depth:.0f} dB)"})
+    return spans
+
+
 def plot_report(project: Dict) -> Dict:
     """A GUI report (tools/report.py schema "eq-livetest-report/1", kind "layers").
 
@@ -718,6 +837,9 @@ def plot_report(project: Dict) -> Dict:
     series.append({"name": "Sum of layers", "x": grid, "y": total, "style": "solid"})
     plots = [{"title": "EQ layers", "x_label": "Frequency (Hz)", "y_label": "Gain (dB)",
               "log_x": True, "series": series}]
+    spans = correction_spans(project)
+    if spans:
+        plots[0]["spans"] = spans
     summary = [f"Preamp {pre:+.2f} dB ({'auto' if project.get('preamp_db', 'auto') == 'auto' else 'fixed'})",
                f"Filters: auto {len(layer_filters(project, 'auto'))}, "
                f"graphic {len(layer_filters(project, 'graphic'))}, "
@@ -741,6 +863,8 @@ def plot_report(project: Dict) -> Dict:
                             "y": target.at(grid), "style": "dotted"})
         plot2 = {"title": "Measured and predicted", "x_label": "Frequency (Hz)",
                  "y_label": "Level (dB, 1 kHz = 0)", "log_x": True, "series": series2}
+        if spans:
+            plot2["spans"] = spans
         if target is None:
             plot2["hlines"] = [{"y": 0.0, "label": "flat"}]
         plots.append(plot2)
@@ -759,6 +883,24 @@ def plot_report(project: Dict) -> Dict:
             summary.append(f"Deviation from the target, 100 Hz-10 kHz (RMS, level removed): "
                            f"measured {tb:.2f} dB, predicted {ta:.2f} dB")
             data.update(rms_measured_vs_target_db=tb, rms_predicted_vs_target_db=ta)
+        snr = m.get("snr")
+        if snr:
+            thr = float(snr.get("min_snr_db", measurement.DEFAULT_MIN_SNR_DB))
+            plots.append({"title": "Signal-to-noise ratio of the measurement "
+                                   "(silence recorded before the take)",
+                          "x_label": "Frequency (Hz)", "y_label": "SNR (dB)", "log_x": True,
+                          "series": [{"name": "speaker above the background", "x": snr["freqs"],
+                                      "y": snr["snr_db"], "style": "solid"}],
+                          "hlines": [{"y": thr, "label": f"dead zone below {thr:g} dB"}]})
+        if m.get("valid_hz"):
+            lo, hi = m["valid_hz"]
+            summary.append(f"Above the noise ({snr.get('min_snr_db', '?') if snr else '?'} dB SNR): "
+                           f"{lo:.0f} Hz - {hi / 1000:.1f} kHz; outside it the auto-EQ "
+                           "corrects nothing")
+            data["valid_hz"] = [lo, hi]
+        for n_lo, n_hi, depth in project.get("auto", {}).get("notches", []):
+            summary.append(f"Notch left alone: {n_lo:.0f}-{n_hi:.0f} Hz, {depth:.1f} dB deep "
+                           "(boost cannot fill a cancellation)")
     return {"schema": "eq-livetest-report/1", "kind": "layers", "title": "EQ layers",
             "verdict": "info", "summary": summary, "criteria": [], "plots": plots,
             "files": {}, "data": data}

@@ -18,7 +18,9 @@ Schema "eq-livetest-report/1" -- keep GUI/Models/LiveTestReport.cs in step:
                     "y_min"?: float, "y_max"?: float,
                     "series": [{"name", "x": [...], "y": [...],
                                 "style": "solid" | "dashed" | "dotted" | "markers"}],
-                    "hlines"?: [{"y", "label"}]}],
+                    "hlines"?: [{"y", "label"}],
+                    "spans"?: [{"x0", "x1", "label",       # shaded x ranges
+                                "kind": "dead" | "notch"}]}],
       "files":    {name: path},                  # what the run wrote
       "data":     {...}                          # kind-specific values
     }

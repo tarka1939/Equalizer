@@ -41,9 +41,11 @@ public sealed class MeasureViewModel : ReactiveObject
     public TimeSpan ReloadDelay { get; set; } = TimeSpan.FromSeconds(3);
 
     public MeasureViewModel(IDialogService dialogs, IProcessRunner? runner = null,
-                            Action<Action>? post = null, string? settingsPath = null)
+                            Action<Action>? post = null, string? settingsPath = null,
+                            IDaemonHost? daemonHost = null)
     {
         _dialogs = dialogs;
+        _daemonHost = daemonHost ?? new DaemonHost();
         _runner = runner ?? new ProcessRunner();
         _post = post ?? (a => Avalonia.Threading.Dispatcher.UIThread.Post(a));
         _settingsPath = settingsPath;
@@ -60,11 +62,18 @@ public sealed class MeasureViewModel : ReactiveObject
         _inputDevice = _settings.InputDevice;
         _loopbackDevice = _settings.LoopbackDevice;
         _takes = Math.Clamp(_settings.Takes, 1, 10);
+        _silenceS = ClampSilence(_settings.SilenceS);
+        _minSnrDb = ClampMinSnr(_settings.MinSnrDb);
         _smoothingIndex = Math.Clamp(_settings.SmoothingIndex, 0, SmoothingOptions.Count - 1);
+        _engineIndex = _settings.Engine == "daemon" ? 1 : 0;
+        _sinkDevice = _settings.DaemonSink;
+        _daemonLatencyMs = Math.Clamp(_settings.DaemonLatencyMs, 5, 2000);
 
         _service = new LiveTestService(_runner, () => new ToolPaths(PythonPath, CurveGenDir), new ResultsStore(ResultsRoot));
         _inChannelIndex = Math.Max(_settings.InChannel - 1, 0);
         _service.InChannel = _inChannelIndex + 1;
+        _service.SilenceS = _silenceS;
+        _service.MinSnrDb = _minSnrDb;
 
         var idle = this.WhenAnyValue(x => x.IsBusy).Select(b => !b);
         RefreshDevicesCommand = ReactiveCommand.CreateFromTask(RefreshDevicesAsync, idle);
@@ -123,6 +132,9 @@ public sealed class MeasureViewModel : ReactiveObject
         _selectedOutput = OutputDevices.FirstOrDefault(d => d.Name == _outputDevice);
         _selectedInput = InputDevices.FirstOrDefault(d => d.Name == _inputDevice);
         _selectedLoopback = OutputDevices.FirstOrDefault(d => d.Name == _loopbackDevice);
+        if (!string.IsNullOrEmpty(_sinkDevice) && OutputDevices.All(d => d.Name != _sinkDevice))
+            OutputDevices.Add(new AudioDevice(_sinkDevice, "output", 0, 0));
+        _selectedSink = OutputDevices.FirstOrDefault(d => d.Name == _sinkDevice);
         _liveConfigLabel = ReadLiveConfigLabel();
         StatusLine = "Ready. Nothing plays until you press a measurement button and confirm.";
         Eq = new EqLayersViewModel(this);
@@ -296,6 +308,30 @@ public sealed class MeasureViewModel : ReactiveObject
     private int _takes;
     public int Takes { get => _takes; set => this.RaiseAndSetIfChanged(ref _takes, Math.Clamp(value, 1, 10)); }
 
+    private static double ClampSilence(double s) =>
+        double.IsFinite(s) ? Math.Clamp(s, LiveTestService.MinSilenceS, LiveTestService.MaxSilenceS)
+                           : LiveTestService.DefaultSilenceS;
+    private static double ClampMinSnr(double db) =>
+        double.IsFinite(db) ? Math.Clamp(db, 0, LiveTestService.MaxMinSnrDb) : LiveTestService.DefaultMinSnrDb;
+
+    /// <summary>Silence recorded before each take, for the background noise (0.5-30 s).</summary>
+    private double _silenceS;
+    public double SilenceS
+    {
+        get => _silenceS;
+        set { this.RaiseAndSetIfChanged(ref _silenceS, ClampSilence(value)); _service.SilenceS = _silenceS; }
+    }
+
+    /// <summary>The noise threshold (dB SNR): below it a frequency is a dead zone the
+    /// curve leaves alone (the capture report, Generate curve and the EQ tab's
+    /// auto-EQ all use it). 0 = ignore the noise recording.</summary>
+    private double _minSnrDb;
+    public double MinSnrDb
+    {
+        get => _minSnrDb;
+        set { this.RaiseAndSetIfChanged(ref _minSnrDb, ClampMinSnr(value)); _service.MinSnrDb = _minSnrDb; }
+    }
+
     public IReadOnlyList<string> SmoothingOptions { get; } = new[] { "none", "1/1 octave", "1/3 octave", "1/6 octave", "1/12 octave", "1/24 octave" };
     private static readonly int[] SmoothingValues = { 0, 1, 3, 6, 12, 24 };
     private int _smoothingIndex;
@@ -358,7 +394,7 @@ public sealed class MeasureViewModel : ReactiveObject
     private bool _matchChannels;
     public bool MatchChannels { get => _matchChannels; set => this.RaiseAndSetIfChanged(ref _matchChannels, value); }
 
-    private string? _curveConfig;
+    private string? _curveConfig, _curvePreset;
     private string _curveMode = "parametric";
     public string? CurveConfig { get => _curveConfig; private set { this.RaiseAndSetIfChanged(ref _curveConfig, value); this.RaisePropertyChanged(nameof(CurveStatus)); } }
     public string CurveStatus => CurveConfig is null ? "No curve generated yet." : $"Curve ({_curveMode}): {CurveConfig}";
@@ -372,7 +408,119 @@ public sealed class MeasureViewModel : ReactiveObject
     // ── Equalizer APO session ────────────────────────────────────────────────
 
     private EqApoSession Session => new(EqApoConfigDir);
-    public string SessionStatus => Session.Describe() + (Session.IsActive ? $"\nlive_test.txt: {LiveConfigLabel}" : "");
+    public string SessionStatus => IsDaemonEngine
+        ? (_daemonHost.IsRunning
+            ? $"eq-daemon is running: {_daemonRoute}\nApplied: {LiveConfigLabel}{_daemonHealth}"
+            : "eq-daemon is not running. 'Start test session' starts it (bypassed).")
+        : Session.Describe() + (Session.IsActive ? $"\nlive_test.txt: {LiveConfigLabel}" : "");
+
+    // ── Engine: Equalizer APO or eq-daemon ───────────────────────────────────
+
+    private readonly IDaemonHost _daemonHost;
+    private string _daemonRoute = "", _daemonHealth = "";
+    /// <summary>Connects to the running daemon; tests swap in a fake.</summary>
+    public Func<IDaemonClient> DaemonClientFactory { get; set; } = () => new IpcClient();
+
+    public IReadOnlyList<string> EngineOptions { get; } = new[]
+    {
+        "Equalizer APO (config.txt via live_test.txt)",
+        "eq-daemon (plays to its source, renders to the DAC)",
+    };
+    private int _engineIndex;
+    /// <summary>What applies the curves under test. Not switchable while a session is active.</summary>
+    public int EngineIndex
+    {
+        get => _engineIndex;
+        set
+        {
+            value = Math.Clamp(value, 0, 1);
+            if (value == _engineIndex) return;
+            if (EngineActive) { StatusLine = "Finish the active test session before switching engines."; this.RaisePropertyChanged(); return; }
+            this.RaiseAndSetIfChanged(ref _engineIndex, value);
+            this.RaisePropertyChanged(nameof(IsDaemonEngine));
+            this.RaisePropertyChanged(nameof(SessionStatus));
+            LiveConfigLabel = IsDaemonEngine ? "" : ReadLiveConfigLabel();
+            _appliedConfig = null;
+        }
+    }
+    public bool IsDaemonEngine => _engineIndex == 1;
+
+    /// <summary>The test session's engine is up: Equalizer APO's session, or eq-daemon running.</summary>
+    internal bool EngineActive => IsDaemonEngine ? _daemonHost.IsRunning : Session.IsActive;
+
+    private string _sinkDevice;
+    private AudioDevice? _selectedSink;
+    /// <summary>eq-daemon's output: the DAC the equalised audio is rendered to.</summary>
+    public AudioDevice? SelectedSink
+    {
+        get => _selectedSink;
+        set { this.RaiseAndSetIfChanged(ref _selectedSink, value); if (value is not null) _sinkDevice = value.Name; }
+    }
+    private int _daemonLatencyMs;
+    public int DaemonLatencyMs { get => _daemonLatencyMs; set => this.RaiseAndSetIfChanged(ref _daemonLatencyMs, Math.Clamp(value, 5, 2000)); }
+    public string DaemonLog => _daemonHost.Log;
+
+    private string? _appliedPreset;
+
+    /// <summary>The EQ tab sent a chain to the daemon: in a daemon session it is the applied curve.</summary>
+    internal void MarkDaemonApplied(string config, string preset)
+    {
+        if (!IsDaemonEngine || !_daemonHost.IsRunning) return;
+        _appliedConfig = config;
+        _appliedPreset = preset;
+        _appliedMode = "parametric";
+        _curveMode = "layers";
+        CurveConfig = config;
+        _curvePreset = preset;
+        _appliedTarget = _curveTarget = TargetOrNull;
+        LiveConfigLabel = CurveLabel(config);
+    }
+
+    private async Task<IDaemonClient?> DaemonAsync(CancellationToken ct)
+    {
+        var c = DaemonClientFactory();
+        if (await c.ConnectAsync(ct)) return c;
+        c.Dispose();
+        StatusLine = "Cannot reach eq-daemon on its pipe. Is it still running? (See its log below.)";
+        return null;
+    }
+
+    private async Task RefreshDaemonHealthAsync(IDaemonClient c, CancellationToken ct)
+    {
+        var s = await c.GetStateAsync(ct);
+        _daemonHealth = s is null ? "\n(no get_state reply)"
+            : $"\n{s.SampleRate:0} Hz, {s.Channels} ch, {(s.Enabled ? "EQ on" : "bypass")}, " +
+              $"{(s.Running ? "streaming" : "NOT streaming")}, underruns {s.Underruns}, overruns {s.Overruns}";
+        this.RaisePropertyChanged(nameof(SessionStatus));
+        this.RaisePropertyChanged(nameof(DaemonLog));
+    }
+
+    /// <summary>Bypass in either engine: an empty live_test.txt, or the daemon's set_enabled false.</summary>
+    private async Task SetBypassAsync(CancellationToken ct)
+    {
+        if (!IsDaemonEngine) { await SetLiveConfigAsync(() => Session.SetBypass(), Bypass, ct); return; }
+        using var c = await DaemonAsync(ct);
+        if (c is null) throw new InvalidOperationException("eq-daemon is not reachable");
+        if (!await c.SetEnabledAsync(false, ct)) throw new InvalidOperationException("eq-daemon refused set_enabled");
+        LiveConfigLabel = Bypass;
+        await RefreshDaemonHealthAsync(c, ct);
+    }
+
+    /// <summary>Send a curve's preset to the daemon and switch its EQ on.</summary>
+    private async Task<bool> ApplyToDaemonAsync(string presetPath, string label, CancellationToken ct)
+    {
+        EnginePreset preset;
+        try { preset = EnginePreset.Load(presetPath); }
+        catch (Exception ex) when (ex is IOException or InvalidDataException) { StatusLine = $"Cannot read {presetPath}: {ex.Message}"; return false; }
+        using var c = await DaemonAsync(ct);
+        if (c is null) return false;
+        var (ok, msg) = await DaemonApply.SendAsync(c, preset, ct);
+        if (ok && !await c.SetEnabledAsync(true, ct)) { ok = false; msg = "eq-daemon took the curve but refused set_enabled true."; }
+        StatusLine = msg;
+        if (ok) LiveConfigLabel = label;
+        await RefreshDaemonHealthAsync(c, ct);
+        return ok;
+    }
     private string _liveConfigLabel;
     public string LiveConfigLabel
     {
@@ -465,6 +613,7 @@ public sealed class MeasureViewModel : ReactiveObject
         SelectedOutput = OutputDevices.FirstOrDefault(d => d.Name == _outputDevice);
         SelectedInput = InputDevices.FirstOrDefault(d => d.Name == _inputDevice);
         SelectedLoopback = OutputDevices.FirstOrDefault(d => d.Name == _loopbackDevice) ?? SelectedOutput;
+        SelectedSink = OutputDevices.FirstOrDefault(d => d.Name == _sinkDevice);
         SaveSettings();
     });
 
@@ -480,10 +629,15 @@ public sealed class MeasureViewModel : ReactiveObject
     public Task MeasureAsync(string role) => Busy($"Measure {role}", async ct =>
     {
         if (!DevicesChosen()) return;
-        var session = Session;
+        if (IsDaemonEngine && !_daemonHost.IsRunning)
+        {
+            StatusLine = "The engine is eq-daemon and it is not running: 'Start test session' first " +
+                         "(the output device is what plays into it).";
+            return;
+        }
         if (role == "before")
         {
-            if (!session.IsActive)
+            if (!EngineActive)
             {
                 if (!await _dialogs.ConfirmAsync("No test session",
                         "No Equalizer APO test session is active, so whatever your own config.txt applies right now " +
@@ -494,10 +648,10 @@ public sealed class MeasureViewModel : ReactiveObject
             else if (LiveConfigLabel != Bypass)
             {
                 if (!await _dialogs.ConfirmAsync("Not bypassed",
-                        $"live_test.txt currently applies {LiveConfigLabel}. A 'before' measurement must be taken " +
-                        "with nothing applied.", "Set bypass and measure"))
+                        $"{(IsDaemonEngine ? "eq-daemon" : "live_test.txt")} currently applies {LiveConfigLabel}. " +
+                        "A 'before' measurement must be taken with nothing applied.", "Set bypass and measure"))
                     return;
-                await SetLiveConfigAsync(() => session.SetBypass(), Bypass, ct);
+                await SetBypassAsync(ct);
             }
         }
         else if (_appliedConfig is null || LiveConfigLabel != CurveLabel(_appliedConfig))
@@ -577,11 +731,14 @@ public sealed class MeasureViewModel : ReactiveObject
             _curveMode = Mode;
             _curveTarget = TargetOrNull;
             CurveConfig = cfg;
+            var preset = Path.Combine(Path.GetDirectoryName(cfg)!, LiveTestService.CurvePresetName);
+            _curvePreset = File.Exists(preset) ? preset : null;
         }
     });
 
-    public Task StartSessionAsync() => Busy("Start Equalizer APO test session", async _ =>
+    public Task StartSessionAsync() => Busy(IsDaemonEngine ? "Start eq-daemon" : "Start Equalizer APO test session", async ct =>
     {
+        if (IsDaemonEngine) { await StartDaemonAsync(ct); return; }
         var s = Session;
         if (s.IsActive) { StatusLine = s.Begin(); return; }
         if (!await _dialogs.ConfirmAsync("Start test session",
@@ -593,9 +750,49 @@ public sealed class MeasureViewModel : ReactiveObject
         LiveConfigLabel = Bypass;
     });
 
+    private async Task StartDaemonAsync(CancellationToken ct)
+    {
+        if (_daemonHost.IsRunning) { StatusLine = "eq-daemon is already running."; return; }
+        if (SelectedOutput is null || SelectedSink is null)
+        {
+            StatusLine = "Choose the output device (what plays into eq-daemon) and the DAC it renders to (Refresh devices).";
+            return;
+        }
+        if (SelectedOutput.Name == SelectedSink.Name)
+        {
+            StatusLine = "The output device and eq-daemon's DAC must differ: the daemon captures what plays to the " +
+                         "output device and renders it to the DAC; the same device would feed it its own output.";
+            return;
+        }
+        var exe = !string.IsNullOrWhiteSpace(_settings.DaemonExe) ? _settings.DaemonExe : DaemonHost.FindDaemon();
+        if (exe is null) { StatusLine = "eq-daemon not found (build it: build.ps1 puts it in dist\\bin)."; return; }
+        if (!await _dialogs.ConfirmAsync("Start eq-daemon",
+                $"Start eq-daemon:\n\n  everything played to {SelectedOutput.Name}\n  is equalised and played on " +
+                $"{SelectedSink.Name}\n  ({DaemonLatencyMs} ms buffer).\n\nIt starts in bypass. Anything else playing " +
+                $"to {SelectedOutput.Name} is heard on {SelectedSink.Name} too. Nothing is played by this step.", "Start"))
+            return;
+        var err = await _daemonHost.StartAsync(new DaemonLaunch(exe, SelectedOutput.Name, SelectedSink.Name, DaemonLatencyMs), ct);
+        if (err is not null) { StatusLine = $"eq-daemon did not start: {err}"; this.RaisePropertyChanged(nameof(DaemonLog)); return; }
+        _daemonRoute = $"{SelectedOutput.Name} -> EQ -> {SelectedSink.Name}";
+        _appliedConfig = null;
+        await SetBypassAsync(ct);
+        StatusLine = $"eq-daemon is running, bypassed: {_daemonRoute}.";
+    }
+
     public Task ApplyCurveAsync() => Busy("Apply curve", async ct =>
     {
         if (CurveConfig is null) { StatusLine = "Generate a curve first."; return; }
+        if (IsDaemonEngine)
+        {
+            if (!_daemonHost.IsRunning) { StatusLine = "Start eq-daemon first ('Start test session')."; return; }
+            if (_curvePreset is null) { StatusLine = "This curve has no eq-daemon preset: generate it again."; return; }
+            if (!await ApplyToDaemonAsync(_curvePreset, CurveLabel(CurveConfig), ct)) return;
+            _appliedConfig = CurveConfig;
+            _appliedPreset = _curvePreset;
+            _appliedMode = _curveMode == "graphic" ? "graphic" : "parametric";
+            _appliedTarget = _curveTarget;
+            return;
+        }
         if (!Session.IsActive) { StatusLine = "Start a test session first, so config.txt is backed up."; return; }
         var cfg = CurveConfig;
         await SetLiveConfigAsync(() => Session.WriteTestConfigFrom(cfg), CurveLabel(cfg), ct);
@@ -606,12 +803,22 @@ public sealed class MeasureViewModel : ReactiveObject
 
     public Task BypassAsync() => Busy("Bypass", async ct =>
     {
-        if (!Session.IsActive) { StatusLine = "No test session is active."; return; }
-        await SetLiveConfigAsync(() => Session.SetBypass(), Bypass, ct);
+        if (!EngineActive) { StatusLine = "No test session is active."; return; }
+        await SetBypassAsync(ct);
     });
 
-    public Task RestoreAsync() => Busy("Restore config.txt", async _ =>
+    public Task RestoreAsync() => Busy(IsDaemonEngine ? "Stop eq-daemon" : "Restore config.txt", async _ =>
     {
+        if (IsDaemonEngine)
+        {
+            _daemonHost.Stop();
+            LiveConfigLabel = "";
+            _appliedConfig = null;
+            _daemonHealth = "";
+            StatusLine = "eq-daemon stopped. Nothing of it stays behind (no file, no setting).";
+            this.RaisePropertyChanged(nameof(DaemonLog));
+            return;
+        }
         var s = Session;
         if (!s.IsActive) { StatusLine = s.Restore(); return; }
         if (!await _dialogs.ConfirmAsync("Restore config.txt",
@@ -631,6 +838,7 @@ public sealed class MeasureViewModel : ReactiveObject
     /// </summary>
     public Task LoopbackAsync(string test) => Busy($"Loopback {test}", async ct =>
     {
+        if (IsDaemonEngine) { await DaemonLoopbackAsync(test, ct); return; }
         if (SelectedLoopback is null) { StatusLine = "Choose the loopback (render) device first."; return; }
         if (!Session.IsActive)
         {
@@ -685,6 +893,50 @@ public sealed class MeasureViewModel : ReactiveObject
         Add(await _service.LoopbackAsync(test, SelectedLoopback.Name, config, LiveTestSafety.ToAmp(db), OnLine, ct));
     });
 
+    /// <summary>
+    /// L2 through eq-daemon: play a sweep to its source, record its sink's
+    /// loopback, and judge against what the daemon was given (bypass, or the
+    /// applied curve's preset). A take during which the daemon's drift buffer
+    /// corrected is retaken. Digital: no transducer is needed, but whatever is
+    /// connected to the DAC plays the sweep.
+    /// </summary>
+    private async Task DaemonLoopbackAsync(string test, CancellationToken ct)
+    {
+        if (!_daemonHost.IsRunning || SelectedOutput is null || SelectedSink is null)
+        {
+            StatusLine = "Start eq-daemon first ('Start test session').";
+            return;
+        }
+        string? preset;
+        double db;
+        if (test == "L2.1") { preset = null; db = LiveTestSafety.LoopbackBypassDb; }
+        else if (test == "curve")
+        {
+            preset = _appliedPreset;
+            db = LiveTestSafety.LoopbackCurveDb;
+            if (preset is null || _appliedConfig is null) { StatusLine = "Apply a curve to eq-daemon first."; return; }
+        }
+        else
+        {
+            StatusLine = $"{test} checks Equalizer APO's config syntax; through eq-daemon only L2.1 (bypass) and the " +
+                         "applied curve are checked.";
+            return;
+        }
+        var msg = $"{test} through eq-daemon: plays a sweep at {db:+0;-0} dBFS to\n  {SelectedOutput.Name}\nand records " +
+                  $"the loopback of\n  {SelectedSink.Name}\nwith eq-daemon {(preset is null ? "bypassed" : "applying " + LiveConfigLabel)}." +
+                  $"\n\nAnything connected to {SelectedSink.Name} plays the sweep too.";
+        if (!await _dialogs.ConfirmAsync($"Loopback {test}", msg, "Play")) return;
+        if (preset is null) await SetBypassAsync(ct);
+        else if (LiveConfigLabel == Bypass && !await ApplyToDaemonAsync(preset, CurveLabel(_appliedConfig!), ct)) return;
+        Add(await _service.LoopbackAsync(test, SelectedOutput.Name, null, LiveTestSafety.ToAmp(db), OnLine, ct,
+                                         recordDevice: SelectedSink.Name, expectPreset: preset));
+        using var c = await DaemonAsync(ct);
+        if (c is not null) await RefreshDaemonHealthAsync(c, ct);
+    }
+
+    /// <summary>Stop a daemon the GUI started (the window is closing).</summary>
+    public void Shutdown() => _daemonHost.Stop();
+
     // ── Hooks for the EQ layers tab (EqLayersViewModel) ─────────────────────
 
     internal LiveTestService Service => _service;
@@ -693,6 +945,7 @@ public sealed class MeasureViewModel : ReactiveObject
     internal string? MicCal => MicCalOrNull;
     internal string? Target => TargetOrNull;
     internal bool SessionActive => Session.IsActive;
+    internal bool DaemonSessionActive => IsDaemonEngine && _daemonHost.IsRunning;
     internal ApoPresetFile ApoPreset =>
         new(!string.IsNullOrWhiteSpace(_settings.ApoPresetPath) ? _settings.ApoPresetPath : ApoPresetFile.DefaultPath());
     public ApoPresetFile ApoPresetForTests => ApoPreset;
@@ -750,10 +1003,12 @@ public sealed class MeasureViewModel : ReactiveObject
         bool loud = db > LiveTestSafety.LoudAcousticDb;
         opt ??= MethodOptions.Sweep;
         methods ??= new[] { "level" };
-        double secs = methods[0] == "level" ? 3 : takes * methods.Sum(m => opt.Seconds(m));
+        double secs = methods[0] == "level" ? 3 : takes * (methods.Sum(m => opt.Seconds(m)) + SilenceS);
         var names = methods[0] == "level" ? "short sweep" : string.Join(" + ", methods.Select(opt.Label));
         var msg = $"{what}\n\nPlays {(takes > 1 ? $"{takes} x " : "")}{names} (about {secs:0} s) at " +
-                  $"{db:+0.0;-0.0} dBFS peak through\n  {SelectedOutput!.Name}, channel {channel}\nrecording\n  {SelectedInput!.Name}." +
+                  $"{db:+0.0;-0.0} dBFS peak through\n  {SelectedOutput!.Name}, channel {channel}" +
+                  (IsDaemonEngine && SelectedSink is not null ? $"\n  -> eq-daemon -> {SelectedSink.Name}" : "") +
+                  $"\nrecording\n  {SelectedInput!.Name}." +
                   (methods.Contains("noise") ? "\n\nNoise is continuous for its whole duration and sounds louder than a sweep." : "") +
                   (loud ? $"\n\nThis is LOUDER than {LiveTestSafety.LoudAcousticDb:0} dBFS. Check the amplifier gain and " +
                           "that nobody is in the chamber without hearing protection." : "") +
@@ -882,7 +1137,12 @@ public sealed class MeasureViewModel : ReactiveObject
         _settings.InChannel = InChannelIndex + 1;
         _settings.LoopbackDevice = _loopbackDevice;
         _settings.Takes = Takes;
+        _settings.SilenceS = SilenceS;
+        _settings.MinSnrDb = MinSnrDb;
         _settings.SmoothingIndex = SmoothingIndex;
+        _settings.Engine = IsDaemonEngine ? "daemon" : "eqapo";
+        _settings.DaemonSink = _sinkDevice;
+        _settings.DaemonLatencyMs = DaemonLatencyMs;
         _settings.Save(_settingsPath);
     }
 }

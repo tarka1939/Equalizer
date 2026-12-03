@@ -56,6 +56,8 @@ def _load(args: argparse.Namespace, path: str, channel: int):
     drift between single-channel and per-channel runs.
     """
     print(f"[curvegen] Loading {path} (channel {channel}) ...")
+    # The solve that follows this load reads it (_solve_graphic / _parametric).
+    args._valid_hz = _valid_hz(args, path) if args.ir else None
     if args.ir:
         freqs, mag_db, sr = measurement.load_impulse_response(path, channel)
     else:
@@ -72,6 +74,28 @@ def _load(args: argparse.Namespace, path: str, channel: int):
     freqs, mag_db = measurement.smooth(
         freqs, mag_db, getattr(args, "fit_smoothing", None) or measurement.DEFAULT_FIT_SMOOTHING)
     return freqs, mag_db, sr
+
+
+def _valid_hz(args: argparse.Namespace, ir_path: str):
+    """Where the IR is above the background noise (its noise sidecar, the
+    silence recorded before the take) at --min-snr; None without a sidecar
+    or with --min-snr 0."""
+    min_snr = getattr(args, "min_snr", measurement.DEFAULT_MIN_SNR_DB)
+    if not min_snr:
+        return None
+    snr = measurement.load_snr(ir_path)
+    if snr is None:
+        return None
+    lo, hi = measurement.snr_range(snr["freqs"], snr["snr_db"], float(min_snr))
+    print(f"[curvegen] Above the noise ({min_snr:g} dB SNR): {lo:.0f} Hz - {hi:.0f} Hz; "
+          "outside it nothing is corrected")
+    return lo, hi
+
+
+MIN_SNR_HELP = ("Leave alone what the measurement did not hear above the background noise: "
+                "where the speaker was less than DB above the silence recorded before the "
+                "take (the IR's .snr.json, written by the capture tools). Default "
+                f"{measurement.DEFAULT_MIN_SNR_DB:g}; 0 = ignore the noise recording")
 
 
 def _target(args: argparse.Namespace):
@@ -108,6 +132,7 @@ def _solve_graphic(args: argparse.Namespace, freqs, mag_db, sr):
         sample_rate=float(sr) if sr else flatten.DEFAULT_SAMPLE_RATE,
         target=_target(args),
         rolloff_db=_rolloff(args),
+        valid_hz=getattr(args, "_valid_hz", None),
     )
     return flatten.DEFAULT_BAND_HZ, gains_db, preamp_db
 
@@ -128,6 +153,7 @@ def _solve_parametric(args: argparse.Namespace, freqs, mag_db, sr):
         rolloff_db=_rolloff(args),
         shelves=not getattr(args, "no_shelves", False),
         min_dip_db=_min_dip(args),
+        valid_hz=getattr(args, "_valid_hz", None),
     )
 
 
@@ -527,21 +553,20 @@ def cmd_send(args: argparse.Namespace) -> int:
         if channel_gains:
             curve_cmd["channel_gains_db"] = channel_gains
         fir = export.preset_to_fir(preset)
-        fir_cmd = {"cmd": "set_fir", "taps": fir[0]} if fir else {"cmd": "clear_fir"}
+        # The design rate goes along, so the daemon itself refuses taps for
+        # another rate (on top of the get_state check below).
+        fir_cmd = ({"cmd": "set_fir", "taps": fir[0], "sample_rate": fir[1]} if fir
+                   else {"cmd": "clear_fir"})
     else:
         gains, preamp = export.preset_to_gains(preset)
         curve_cmd = {"cmd": "set_bands", "gains_db": gains}
         fir_cmd = None
 
+    from . import daemon_ipc
     sock_path = args.socket
     try:
-        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
-            s.connect(sock_path)
-            reader = s.makefile("rb")
-
-            def ask(cmd: dict) -> str:
-                s.sendall((json.dumps(cmd) + "\n").encode())
-                return reader.readline().decode(errors="replace").strip()
+        with daemon_ipc.connect(sock_path) as conn:
+            ask = conn.ask_raw
 
             if fir:
                 state = ask({"cmd": "get_state"})
@@ -568,11 +593,8 @@ def cmd_send(args: argparse.Namespace) -> int:
                 if '"ok":true' not in resp:
                     return 1
 
-    except FileNotFoundError:
-        print(f"[ERROR] Daemon socket not found at {sock_path}. Is eq-daemon running?")
-        return 1
-    except ConnectionRefusedError:
-        print("[ERROR] Daemon is not accepting connections.")
+    except daemon_ipc.DaemonUnavailable as e:
+        print(f"[ERROR] {e}. Is eq-daemon running?")
         return 1
 
     return 0
@@ -611,10 +633,14 @@ def cmd_autoeq(args: argparse.Namespace) -> int:
     fir_mode = args.mode in ("fir", "inverse")
     smoothing = args.fit_smoothing or layers.MODE_SMOOTHING[args.mode]
     freqs, sm = layers.attach_measurement(project, args.ir, args.channel, args.mic_cal,
-                                          smoothing=smoothing)
+                                          smoothing=smoothing, min_snr_db=args.min_snr)
+    valid = project["measurement"].get("valid_hz")
+    if valid:
+        print(f"[curvegen] Above the noise ({args.min_snr:g} dB SNR): {valid[0]:.0f} Hz - "
+              f"{valid[1]:.0f} Hz; outside it nothing is corrected")
     layers.fit_auto(project, freqs, sm, mode=args.mode, filters=args.filters,
                     max_gain=args.max_gain, smoothing=smoothing,
-                    min_dip=args.min_dip, max_cut=args.max_cut,
+                    min_dip=args.min_dip, max_cut=args.max_cut, notch_depth=args.notch_depth,
                     harman=args.harman, harman_blend=args.harman_blend,
                     target=_target(args),
                     q_range=list(args.q_range) if args.q_range else None,
@@ -633,6 +659,8 @@ def cmd_autoeq(args: argparse.Namespace) -> int:
                   f"{residual[-1][0]:.0f} Hz, {min(db):+.2f} to {max(db):+.2f} dB")
         else:
             print(" Precise part (FIR): none (the range is too narrow)")
+        for lo, hi, depth in project["auto"].get("notches", []):
+            print(f" Notch left alone: {lo:.0f}-{hi:.0f} Hz, {depth:.1f} dB deep")
     print()
     print(f" Preamp:    {layers.preamp_db(project):+.2f} dB (all layers)")
     print()
@@ -756,6 +784,8 @@ def main(argv: "list[str] | None" = None) -> None:
                              "band gains and the auto-preamp headroom, so it must "
                              "match what actually gets applied (default: 1.0)")
     p_meas.add_argument("--name",     default="", help="Preset name (default: input filename)")
+    p_meas.add_argument("--min-snr", type=float, default=measurement.DEFAULT_MIN_SNR_DB,
+                        metavar="DB", help=MIN_SNR_HELP)
     p_meas.add_argument("--mic-cal",  default=None, metavar="FILE",
                         help="Microphone calibration file ('Hz dB' lines: .txt/.frd/.cal). "
                              "Its deviation is subtracted from the measurement before solving.")
@@ -793,6 +823,8 @@ def main(argv: "list[str] | None" = None) -> None:
                          help=SMOOTHING_HELP + f"default {measurement.DEFAULT_FIT_SMOOTHING}")
     p_eqapo.add_argument("--min-dip", type=float, default=parametric.MIN_DIP_DB, metavar="DB",
                          help=MIN_DIP_HELP)
+    p_eqapo.add_argument("--min-snr", type=float, default=measurement.DEFAULT_MIN_SNR_DB,
+                         metavar="DB", help=MIN_SNR_HELP)
     p_eqapo.add_argument("--no-preamp", action="store_true", help="Disable auto preamp headroom")
     p_eqapo.add_argument("--q",        type=float, default=eqapo_export.DEFAULT_Q,
                           help=f"Shared Q for every band in graphic mode (default: "
@@ -882,8 +914,10 @@ def main(argv: "list[str] | None" = None) -> None:
     p_send.add_argument("--preset", required=True,
                         help="Preset JSON file: version 1 (10 bands, sent with set_bands) or "
                              "version 2 (a filter list, sent with set_filters)")
-    p_send.add_argument("--socket", default="/tmp/eq-daemon.sock",
-                        help="The daemon's IPC socket (default: /tmp/eq-daemon.sock)")
+    p_send.add_argument("--socket", default=None, metavar="ENDPOINT",
+                        help="The daemon's IPC endpoint (default: /tmp/eq-daemon.sock; on "
+                             "Windows the named pipe \\\\.\\pipe\\eq-daemon; or "
+                             "EQ_DAEMON_ENDPOINT)")
 
     # autoeq
     p_auto = sub.add_parser("autoeq", help="Best-fit auto-EQ from an IR -> EQ project (+ APO config)")
@@ -912,11 +946,18 @@ def main(argv: "list[str] | None" = None) -> None:
     p_auto.add_argument("--max-cut", type=float, default=None, metavar="DB",
                         help=f"inverse mode: deepest cut (default {layers.INVERSE_MAX_CUT_DB:g} dB; "
                              "boosts stay within --max-gain)")
+    p_auto.add_argument("--notch-depth", type=float, default=None, metavar="DB",
+                        help=f"inverse mode: leave alone a dip at least DB below its surroundings "
+                             f"and at most 1/{round(1 / layers.NOTCH_MAX_WIDTH_OCT)} octave wide (a "
+                             f"cancellation boost cannot fill); default {layers.NOTCH_DEPTH_DB:g}, "
+                             "0 = fill every dip")
     p_auto.add_argument("--fit-smoothing", type=_smoothing_arg, default=None, metavar="N|var",
                         help=SMOOTHING_HELP + "default " + ", ".join(
                             f"{k} {v}" for k, v in layers.MODE_SMOOTHING.items()))
     p_auto.add_argument("--min-dip", type=float, default=parametric.MIN_DIP_DB, metavar="DB",
                         help=MIN_DIP_HELP)
+    p_auto.add_argument("--min-snr", type=float, default=measurement.DEFAULT_MIN_SNR_DB,
+                        metavar="DB", help=MIN_SNR_HELP)
     p_auto.add_argument("--harman", action="store_true")
     p_auto.add_argument("--harman-blend", type=float, default=0.5)
     p_auto.add_argument("--target", default=None, metavar="FILE",

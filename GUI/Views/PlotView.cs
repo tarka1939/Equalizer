@@ -46,6 +46,10 @@ public sealed class PlotView : Control
     private static readonly Pen GridPen = new(new SolidColorBrush(Color.Parse("#26264A")), 1);
     private static readonly Pen AxisPen = new(new SolidColorBrush(Color.Parse("#4A4A70")), 1);
     private static readonly Pen LimitPen = new(new SolidColorBrush(Color.Parse("#FF6B7A")), 1, new DashStyle(new double[] { 6, 4 }, 0));
+    // Spans sit behind everything: a dead zone greyed out, a notch tinted amber.
+    private static readonly IBrush DeadBrush = new SolidColorBrush(Color.FromArgb(60, 160, 160, 190));
+    private static readonly IBrush NotchBrush = new SolidColorBrush(Color.FromArgb(55, 255, 176, 77));
+    private static readonly IBrush SpanTextBrush = new SolidColorBrush(Color.Parse("#8A8AAA"));
 
     private const double Left = 56, Right = 14, Top = 26, Bottom = 36;
 
@@ -100,6 +104,21 @@ public sealed class PlotView : Control
         double lx0 = spec.LogX ? Math.Log10(x0) : x0, lx1 = spec.LogX ? Math.Log10(x1) : x1;
         double X(double x) => plot.Left + ((spec.LogX ? Math.Log10(Math.Max(x, 1e-12)) : x) - lx0) / (lx1 - lx0) * plot.Width;
         double Y(double y) => plot.Bottom - (Math.Clamp(y, y0 - (y1 - y0), y1 + (y1 - y0)) - y0) / (y1 - y0) * plot.Height;
+
+        // shaded spans (dead zones, notches), clipped to the plot, under the grid
+        using (ctx.PushClip(plot))
+        {
+            foreach (var s in spec.Spans)
+            {
+                if (spec.LogX && (s.X0 <= 0 || s.X1 <= 0)) continue;
+                double a = Math.Max(X(Math.Min(s.X0, s.X1)), plot.Left), b = Math.Min(X(Math.Max(s.X0, s.X1)), plot.Right);
+                if (b - a < 0.5) b = a + 1;                   // a narrow notch stays visible
+                if (b <= plot.Left || a >= plot.Right) continue;
+                ctx.FillRectangle(s.Kind == "notch" ? NotchBrush : DeadBrush, new Rect(a, plot.Top, b - a, plot.Height));
+                if (b - a > 60)
+                    DrawText(ctx, s.Label, new Point((a + b) / 2, plot.Top + 4), SpanTextBrush, 9, centreX: true);
+            }
+        }
 
         // grid + ticks
         foreach (var t in YTicks(y0, y1))

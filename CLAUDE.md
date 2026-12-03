@@ -8,11 +8,11 @@ System Equalizer is a cross-platform, system-level audio equalizer with a room-c
 | Module | Path | Language | Purpose |
 |---|---|---|---|
 | DSP core / daemon | `DSP/`, `daemon/` | C++17 | Real-time audio processing, IPC server |
-| GUI | `GUI/` | C# / Avalonia | 10-band visualizer + settings |
-| CurveGen | `CurveGen/` | Python 3.11+ | Room-correction curve generation from measurements |
-| APO DLL (Windows, legacy) | `Equalizer/` | C++ | Existing Windows Audio Processing Object hook |
+| GUI | `GUI/` | C# / Avalonia | 10-band sliders, "Measure & Test" (L2/L3 live tests) and "EQ" (layered project) tabs |
+| CurveGen | `CurveGen/` | Python 3.11+ | Room-correction curve generation from measurements; live-test tools |
+| APO DLL (Windows) | `Equalizer/` | C++ | The in-repo Windows Audio Processing Object: runs `DSP::EqPipeline`, reads `apo_preset.json` |
 
-On Linux, the daemon runs as a PipeWire filter node. On Windows, WASAPI backend is currently a stub (`daemon/wasapi_backend.h`).
+On Linux, the daemon runs as a PipeWire filter node. On Windows it runs as a WASAPI loopback-capture -> render bridge (`daemon/wasapi_backend.cpp`): what plays on one output (the source, e.g. a virtual cable) is equalised and rendered to another (the DAC). Both use the same `DSP::EqPipeline` and the same JSON-line IPC (Unix socket / named pipe `\\.\pipe\eq-daemon`).
 
 The project goal is creating of audio processing sopftware that would allow for automated room correction curve generation, applying it and refining, in one swift package.
 It is targeted for audiophiles and music enjoyers that want to enhance their music listening experience. 
@@ -25,52 +25,71 @@ For deeper architectural context (data flow, RT-safety model, IPC protocol, know
 Equalizer/
 ├── build.ps1               # Windows: .venv + CMake + Equalizer.dll + GUI publish into dist\ (-Test runs every suite)
 ├── CMakeLists.txt          # Root build: DSP lib + daemon + WavEqTest
-├── DSP/                    # Platform-agnostic biquad / 10-band EQ (C++)
+├── DSP/                    # Platform-agnostic DSP (C++), the `dsp` static library
 │   ├── FilterBank.{h,cpp}  # The IIR engine every host runs: up to 128 biquads (Equalizer APO's 8 types), double, RT-safe swap
 │   ├── EqPipeline.{h,cpp}  # FIR (PartitionedConvolver) then FilterBank; what the PipeWire backend and the APO drive
 │   ├── PresetFile.{h,cpp}  # Strict JSON reader for preset_schema.json v1/v2 (the APO's preset file)
 │   ├── PartitionedConvolver.{h,cpp} # Uniformly partitioned FFT convolution: the FIR stage of EqPipeline (up to 65536 taps)
-│   └── OverlapAdd.{h,cpp}  # Single-block FFT convolution; the reference PartitionedConvolver is tested against
+│   ├── OverlapAdd.{h,cpp}  # Single-block FFT convolution; the reference PartitionedConvolver is tested against
+│   ├── Biquad.{h,cpp}, Equalizer10Band.{h,inline.h} # The old float 10-band engine FilterBank replaced; still
+│   │                        # built and tested (dsp_tests), BandCount used by SetBandsPeaking; response.py mirrors Biquad
+│   └── tests/              # One executable per class (own CHECK / RUN_TEST macros, no test framework), all in ctest
 ├── daemon/                 # Cross-platform audio daemon (C++)
+│   ├── main.cpp            # eq-daemon entry: backend + IPC server
 │   ├── eq_state.h          # Lock-free RT <-> non-RT state
 │   ├── audio_backend.h     # Abstract backend interface
-│   ├── ipc_server.{h,cpp}  # Unix socket JSON-line server
+│   ├── ipc_server.{h,cpp}  # JSON-line server: Unix socket (POSIX), named pipe (Windows)
 │   ├── pipewire_backend.{h,cpp}
-│   ├── wasapi_backend.h    # Windows WASAPI (stub -- see gotchas below)
-│   └── tests/              # eq_state, ipc_server, wasapi_backend (stub) -- all cross-platform
+│   ├── wasapi_backend.{h,cpp} # Windows: loopback/input capture -> EqPipeline -> render; --list-devices
+│   ├── drift_buffer.h      # FIFO between the capture and render clocks (target fill, drop / silence)
+│   └── tests/              # eq_state, drift_buffer anywhere; ipc_server POSIX; ipc_pipe, wasapi_backend Windows
 ├── GUI/                    # Avalonia C# GUI (MVVM: Views / ViewModels / Services)
+│   ├── Views/MainWindow.axaml   # Tabs: "Equalizer" (10 sliders, EqCurveView, KnobControl), "Measure & Test", "EQ"
 │   ├── Views/MeasureView.axaml  # "Measure & Test" tab: L2/L3 live tests from buttons
-│   ├── Views/EqLayersView.axaml # "EQ" tab: auto-EQ + ISO graphic + user filters (curvegen/layers.py)
+│   ├── Views/EqLayersView.axaml # "EQ" tab: auto-EQ + ISO graphic + user filters + curve points (curvegen/layers.py)
 │   ├── Views/PlotView.cs        # Draws any tool report's plots (no plotting package); PNG export
+│   ├── ViewModels/              # MainViewModel (sliders, eq-curvegen measure), MeasureViewModel, EqLayersViewModel
 │   ├── Models/LiveTestReport.cs # The "eq-livetest-report/1" JSON every tool writes with --json
 │   ├── Models/EqProject.cs      # EQ project JSON, edited in place (unknown keys kept; GUI state under "gui")
 │   ├── Models/EnginePreset.cs   # Version-2 filter preset (layers --preset) the EQ tab sends to eq-daemon / the in-repo APO
 │   └── Services/                # LiveTestService (tool calls), EqApoSession (config.txt backup +
 │                                # Include: live_test.txt), ResultsStore (timestamped run folders), ProcessRunner,
-│                                # ApoPresetFile (the in-repo APO's apo_preset.json: install / remove, never delete)
-├── GUI.Tests/              # xUnit: view models + services against a fake process runner (nothing plays)
-├── CurveGen/                # Python acoustic curve generator
-│   └── curvegen/
-│       ├── measurement.py  # WAV loading, PSD, smoothing
-│       ├── excitation.py   # MLS + two-channel pink/white noise (H1) -> IR; method comparison
-│       ├── flatten.py      # Graphic solver: gains on a fixed 10-band grid
-│       ├── layers.py       # EQ project: auto-EQ + ISO graphic (10/15/31) + user filters + curve points -> one APO config
-│       ├── eqapo_import.py # Equalizer APO config / REW filter export -> an EQ project's user + curve layers
-│       ├── filters.py      # Filter types: the engine's 8 biquads, corner shelves LS/HS, Butterworth LP/HP; Equalizer APO's Filter syntax both ways
-│       ├── fir.py          # The curve layer: log-f interpolation (= GraphicEQ) and its minimum-phase FIR for set_fir
-│       ├── target.py       # Target / house curve ('Hz dB' file, REW format) the auto-EQ aims for instead of flat
-│       ├── parametric.py   # Parametric solver: chooses Fc, Q and gain per filter
-│       ├── channels.py     # Channel layouts + per-channel curve containers
-│       ├── response.py     # Biquad cascade response model (mirrors DSP/Biquad.cpp)
-│       ├── export.py       # JSON preset write/read
-│       └── cli.py          # measure / eqapo / autoeq / layers / import / visualize / plot / send
-│   └── tools/              # Sweep capture + Farina deconvolution (needs sounddevice);
+│                                # ApoPresetFile (the in-repo APO's apo_preset.json: install / remove, never delete),
+│                                # IpcClient (IDaemonClient: eq-daemon's JSON lines), DialogService,
+│                                # LiveTestSettings (+ LiveTestSafety level caps, ToolLocator)
+├── GUI.Tests/              # xUnit: view models + services against TestSupport's FakeRunner / FakeDaemon /
+│                            # FakeDialogs and a TempDir per test (nothing plays, no real tool starts)
+├── CurveGen/                # Python acoustic curve generator (package eq-curvegen, pyproject.toml)
+│   ├── curvegen/
+│   │   ├── measurement.py  # WAV / impulse-response loading, PSD, fractional + variable smoothing, mic calibration
+│   │   ├── loaders.py      # Measurement-format registry (only WAV today)
+│   │   ├── excitation.py   # MLS + two-channel pink/white noise (H1) -> IR; method comparison
+│   │   ├── flatten.py      # Graphic solver (gains on a fixed 10-band grid), passband / roll-off, target curve
+│   │   ├── layers.py       # EQ project: auto-EQ + ISO graphic (10/15/31) + user filters + curve points -> one APO config
+│   │   ├── eqapo_export.py # Equalizer APO config writer (`eqapo`): filter lines, Preamp, per-channel blocks, `_format_hz`
+│   │   ├── eqapo_import.py # Equalizer APO config / REW filter export -> an EQ project's user + curve layers
+│   │   ├── filters.py      # Filter types: the engine's 8 biquads, corner shelves LS/HS, Butterworth LP/HP; Equalizer APO's Filter syntax both ways
+│   │   ├── fir.py          # The curve layer: log-f interpolation (= GraphicEQ) and its minimum-phase FIR for set_fir
+│   │   ├── target.py       # Target / house curve ('Hz dB' file, REW format) the auto-EQ aims for instead of flat
+│   │   ├── parametric.py   # Parametric solver: chooses Fc, Q and gain (and LSC / HSC shelves) per filter
+│   │   ├── channels.py     # Channel layouts + per-channel curve containers
+│   │   ├── response.py     # Biquad cascade response model (mirrors DSP/Biquad.cpp)
+│   │   ├── export.py       # JSON preset write/read (v1 bands, v2 filters / channel gains / FIR)
+│   │   ├── visualize.py    # 4-stage validation report (visualize / plot)
+│   │   └── cli.py          # measure / eqapo / autoeq / layers / import / visualize / plot / send
+│   ├── tests/              # pytest, one file per module or defect (505 tests collected on 2026-12-01)
+│   └── tools/              # Scripts, not part of the package (tests put tools/ on sys.path):
+│                            # capture.py + sweep.py: sweep capture + Farina deconvolution (needs sounddevice);
 │                            # (MLS / noise H1 deconvolution: curvegen/excitation.py);
 │                            # loopback.py: digital check of the live audio engine (needs soundcard)
 │                            # livetest.py: the L2/L3 steps the GUI runs (devices / level / capture /
 │                            #   compare-methods / predict / compare / l2configs), each with a --json report
 │                            # report.py: that report schema
-├── Equalizer/               # Windows APO DLL (legacy)
+├── Equalizer/               # Windows APO DLL (the in-repo APO)
+│   ├── Equalizer.{h,cpp}   # The APO class: hand-written aggregatable IUnknown, EqPipeline m_eq, apo_preset.json watcher
+│   ├── ComExports.cpp      # Class factory, DllGetClassObject / DllCanUnloadNow / Dll(Un)RegisterServer
+│   ├── Diagnostics.h       # Opt-in file log (EQUALIZER_ENABLE_FILE_LOG)
+│   ├── BandEqualizer.{h,cpp} # 10-band table: the APO's built-in default curve (ApplyDefaultCurve), Tools/WavEqTest
 │   ├── ApoDsp.{h,cpp}      # Per-block gain/EQ/clamp math, extracted from APOProcess for testability (cross-platform)
 │   ├── RegistryUtil.{h,cpp} # Registry helpers behind Dll(Un)RegisterServer, parameterized by root HKEY (Windows-only)
 │   └── tests/              # test_band_equalizer.cpp / test_apo_dsp.cpp (CMake, cross-platform)
@@ -145,10 +164,61 @@ eq-curvegen --help
 
 ## Conventions
 
-- C++: standard is C++17 (per CMakeLists.txt).
-- C#: 
-- Python:
-- Commit messages: [TODO: any format expected, e.g. imperative mood, prefix tags?]
+- C++: standard is C++17 (per CMakeLists.txt; the `.vcxproj` files set it
+  explicitly, see gotchas). DSP code lives in `namespace DSP`, the daemon in
+  `namespace eq`. Tests are plain executables with their own `CHECK` /
+  `CHECK_NEAR` / `RUN_TEST` macros (no gtest/Catch2), named for the behaviour
+  they pin (`LowCornerAtHighRate_IsAccurate`); register every new one with
+  `add_test` so ctest and `build.ps1 -Test` run it.
+- C#: .NET 8, Avalonia 11.1 with ReactiveUI (`ReactiveObject`,
+  `RaiseAndSetIfChanged`), compiled bindings (`x:DataType` in the `.axaml`).
+  `Nullable` and `ImplicitUsings` enabled; file-scoped namespaces
+  (`EqualizerGUI.*`); `sealed` classes by default. No DI container: services
+  come in through constructor parameters with real defaults
+  (`MeasureViewModel(IDialogService, IProcessRunner? runner = null,
+  Action<Action>? post = null, string? settingsPath = null)`) or settable
+  factories (`EqLayersViewModel.DaemonFactory`), so tests pass fakes and the
+  app passes nothing. Anything that starts a process, talks to the daemon or
+  shows a dialog goes behind an interface (`IProcessRunner`, `IDaemonClient`,
+  `IDialogService`). The GUI never parses tool text: Python tools write a
+  `--json` report (`Models/LiveTestReport.cs`), and project / preset JSON is
+  edited as `JsonObject` so unknown keys survive. Tests: xUnit in `GUI.Tests/`
+  (beside `GUI/`, not inside it — `GUI.csproj` compiles every `*.cs` under its
+  folder), with `FakeRunner` / `FakeDaemon` / `FakeDialogs` / `TempDir` from
+  `TestSupport.cs`. A test never starts a real tool, plays audio, or touches
+  the real Equalizer APO folder or `%ProgramData%` preset: point
+  `LiveTestSettings` paths (`EqApoConfigDir`, `ApoPresetPath`, ...) at a
+  `TempDir`.
+- Python: 3.11+, package `eq-curvegen` (`CurveGen/pyproject.toml`, version
+  1.0.0; numpy, scipy, jsonschema; matplotlib only for plots), console script
+  `eq-curvegen = curvegen.cli:main`. Every module opens with a long docstring
+  explaining *why* (sources, formulas, the defect it fixes); library modules
+  use `from __future__ import annotations` and type hints on public functions
+  (numpy arrays, `Tuple[...]` and quoted `"list[str]"` both occur). Vectorised
+  numpy, scipy for signal / optimisation; `@dataclass` for result containers.
+  `curvegen/` is the importable library with no audio-device dependency;
+  `CurveGen/tools/` are standalone scripts that touch devices (sounddevice /
+  soundcard imported lazily inside the functions that need them) and are not
+  in the package — tests put `tools/` on `sys.path`. CLI: one `cmd_<name>(args)
+  -> int` per subcommand, registered with `sub.add_parser` in `main()` and
+  dispatched through a dict; the return value is the exit code. Tools the GUI
+  drives use exit codes 0 pass / 1 fail / 2 error, print `PROGRESS ...` lines,
+  and write their report with `--json PATH`. Printed output stays ASCII (see
+  gotchas). Tests: pytest in `CurveGen/tests/`, one file per module or per
+  defect, synthetic signals generated in the test rather than committed WAVs
+  (`.gitignore` excludes WAV fixtures); a fixed bug gets a test that fails on
+  the old code.
+- Commit messages: one long, dense subject line and usually no body — not
+  imperative-mood-with-tags. Start with the area (`CurveGen:`, `DSP:`, `GUI:`,
+  `APO:`, `DSP + daemon:`, `vm/windows:`, `docs:`, `TEST_RESULTS run N`,
+  `CLAUDE.md:`) or the feature, then say what changed, why (the defect, often
+  with the measured number that exposed it), the before/after numbers, the
+  tests added or changed, and which docs were updated ("ARCHITECTURE 6 EN +
+  PL, CLAUDE.md"). `--` and `;` separate clauses. Code, its tests and its docs
+  may go in one commit or in a run of commits per area (CurveGen, then GUI,
+  then vm, then `docs: ... -- EN + PL`). Merge commits are GitHub's own
+  "Merge pull request #N from tarka1939/claude/<topic>". No attribution
+  trailers: commits carry no `Co-Authored-By` or "Generated with" lines.
 - RT-safety: code in the audio callback path (`DSP/`, `daemon` backends) must not allocate, lock, or block — see `ARCHITECTURE.md` for the RT-safety model before touching this path.
 
 ## Git workflow
@@ -156,7 +226,13 @@ eq-curvegen --help
 This repo should be kept clean and current:
 
 - Commit changes regularly with clear, scoped messages — avoid large, unrelated bundles.
-- Push working versions (i.e. don't push code that fails the build/test commands above) to `origin/main`. [TODO: confirm branch/PR policy — direct push to main, or feature branches + PR?]
+- Work on a feature branch named `claude/<topic>` (e.g. `claude/autoeq-dips`,
+  `claude/maya44-fixes`), never on `main`, and never push directly to `main`.
+  The branch goes to GitHub as a pull request against `main` (`gh pr create`),
+  and is merged there as a merge commit ("Merge pull request #N from ...").
+- Push, open a PR or merge **only when the user explicitly approves that
+  push or merge** — each one; an earlier approval does not carry over. Never
+  push code that fails the build/test commands above.
 - Before committing, run the relevant build/test command(s) from above for whatever module changed.
 - Keep documentation in sync with code changes in the same commit where practical:
   - All docs live in `docs/en/` (English) and `docs/pl/` (Polish), same file
@@ -197,6 +273,10 @@ English paths below; every file has a Polish twin under `docs/pl/`.
   run them.
 - [`docs/en/REPORT_APO_INSTALL_ATTEMPTS.md`](docs/en/REPORT_APO_INSTALL_ATTEMPTS.md) — Description of past problems with installation of APO on Windows machine
 - [`docs/en/ipc_protocol.md`](docs/en/ipc_protocol.md) — IPC command reference
+- [`docs/en/curvegen-tools.md`](docs/en/curvegen-tools.md) — `CurveGen/tools/`:
+  sweep capture and deconvolution, loopback, livetest.py and its `--json` reports, MLS / H1
+- [`docs/en/report.md`](docs/en/report.md) — the January 2026 technical report
+  (translated); historical, where it disagrees ARCHITECTURE / TEST_RESULTS win
 
 ## What to avoid / gotchas
 
@@ -278,6 +358,18 @@ English paths below; every file has a Polish twin under `docs/pl/`.
   cancelling pair on (F23). It may also return LSC / HSC shelves
   (`ParametricCurve.types`): anything that turns its result into filters must
   read the type, not assume PK. Default 15 filters.
+- **An IR's `<stem>.snr.json` is part of the measurement.** `capture.measure_take`
+  records 2 s of silence before every take and writes the background noise
+  against the signal next to the IR; `flatten.passband(valid_hz=)` then keeps
+  every fit (all modes, `eqapo`, `measure`, `autoeq`; `--min-snr`, 0 = off)
+  out of what was not 10 dB above the room. A copied or renamed IR without
+  its sidecar is fitted as before, so noise can be "corrected" again. New
+  code that finds the speaker's range must take `valid_hz`, not just the
+  level rule. `tests/test_noise_floor.py`, `ARCHITECTURE.md` §6. Every
+  take also keeps `<stem>.played.wav` (every output channel) /
+  `<stem>.recorded.wav` (the mic's channel only, as the user asked), float32,
+  `capture.write_signals`, and the level check and `loopback.py`
+  theirs next to `--json`: a new tool that plays and records should too.
 - **Channel level imbalance is a gain, not a filter, and is off by default.**
   `--match-channels` trims louder channels down to the quietest via a `Preamp`
   line inside each channel block. Don't try to implement it by referencing the
@@ -333,8 +425,11 @@ English paths below; every file has a Polish twin under `docs/pl/`.
   carry no rate, so the version-2 preset's `"fir"` does, and `send` and the
   GUI's **Apply to eq-daemon** compare it with `get_state`'s `sample_rate`
   and send nothing on a mismatch. Don't drop that check. A *later* graph
-  rate change is not caught: the PipeWire backend replays the old taps
-  after re-`Prepare()`. The Equalizer APO side (`GraphicEQ:`) is
+  rate change is caught by the daemon: `set_fir` records the design rate
+  (optional `"sample_rate"`, else the graph's), and the PipeWire backend,
+  after re-`Prepare()`, replays the taps only at that rate; otherwise it
+  clears the FIR, logs it, and `get_state` says `fir.dropped_for_rate`
+  (`EqState::FirRateConflicts`). Don't go back to replaying them. The Equalizer APO side (`GraphicEQ:`) is
   rate-independent. Its interpolation, read from Equalizer APO's
   `GainIterator::gainAt` (dB linear in log-f, ends held), is what
   `fir.curve_db` models, but it has not been measured in `eq-win` yet.
@@ -357,7 +452,10 @@ English paths below; every file has a Polish twin under `docs/pl/`.
   smoothing is a setting (`--fit-smoothing N|var`, defaults per mode in
   `layers.MODE_SMOOTHING`), and the parametric solver keeps a filter that
   fills a dip of `MIN_DIP_DB` or more even below `MIN_IMPROVEMENT_DB` — so
-  `--filters` is still a ceiling, not a count. The plan, in order, is in
+  `--filters` is still a ceiling, not a count. Inverse mode leaves narrow
+  notches alone (`layers.find_notches`, `--notch-depth`, 6 dB, <= 1/3 oct,
+  passband only, listed in `auto.notches`); the layers report shades them
+  and the dead zones as plot `"spans"`, which `PlotView` draws. The plan, in order, is in
   `ARCHITECTURE.md` §6.4 — keep it current when any step lands.
 - **`set_bands` and `set_filters` replace each other — last wins.** They are
   two ways of setting the one IIR curve, not two stacked stages;
@@ -402,27 +500,56 @@ English paths below; every file has a Polish twin under `docs/pl/`.
   read the number at face value (F20). It writes two now;
   `test_eqapo_export.py` checks every frequency through a port of that
   parser.
-- **The WASAPI backend is a stub** (`daemon/wasapi_backend.h`) — `Open()`
-  just logs and returns `false`; there is no real WASAPI capture/render
-  code. Don't assume Windows daemon parity with the Linux/PipeWire path.
-  The CMake wiring now builds the header-only stub instead of referencing a
-  `wasapi_backend.cpp` that never existed. The Windows daemon target does now
-  configure, build, link and run (it starts, then exits 1 on
-  `"[IPC] Windows named pipe not yet implemented."`) — but note *how*:
-  `wasapi_backend.h` defines `CreateAudioBackend()` `inline`, and an inline
-  function is only emitted in a translation unit that odr-uses it, so
-  `main.cpp` includes that header directly under `#ifdef BACKEND_WASAPI`.
-  Listing the `.h` in `DAEMON_SOURCES` does *not* do this — CMake doesn't
-  compile headers — and for a while the target configured but failed at link
-  with `unresolved external symbol eq::CreateAudioBackend` while this file
-  claimed it linked fine. macOS and other platforms skip the `eq-daemon`
-  target entirely (no CoreAudio or stub backend source exists), with a
-  message rather than a configure-time failure.
-- **`daemon/tests/test_wasapi_backend.cpp` builds cross-platform *only
-  because* the backend is still a stub** (no real Win32/WASAPI calls in it).
-  Once it grows a real implementation, that test target needs to move behind
-  `if(PLATFORM_WINDOWS)` in `daemon/CMakeLists.txt` like `eq-daemon` itself —
-  it will stop building on Linux/macOS at that point.
+- **The Windows daemon is a bridge between two devices, not a system
+  effect.** `WasapiBackend` captures the *loopback* of an output (`--source`;
+  or an input with `--source-input`), runs `EqPipeline`, and renders to
+  another output (`--sink`). Apps must play to the source, which should be
+  silent itself (a virtual cable): with real speakers as the source you hear
+  them unprocessed *and* the DAC processed. `source == sink` is refused
+  (it would feed back). Shared-mode float32 at the source's rate and
+  channel count; the render stream uses `AUTOCONVERTPCM`, so a sink at
+  another rate is resampled by Windows. Event-driven by the render
+  endpoint, MMCSS "Pro Audio". The non-RT setters run on a control thread
+  as on PipeWire; `Prepare()` runs only between streams, under
+  `m_dspMutex`, never with a stream open. A stream that fails (device
+  unplugged, format change) is reopened after 1 s. It has passed unit
+  tests (device matching, no stream opened) and `--no-audio` IPC tests;
+  **it has not yet processed real audio** — check `TEST_RESULTS.md` before
+  claiming it does. `eq-daemon --list-devices` prints the names
+  `--source` / `--sink` match (exact name wins; an ambiguous substring is an
+  error, not a guess).
+- **`DriftBuffer` (`daemon/drift_buffer.h`) is the only thing between two
+  clocks.** Capture and render run on different devices, so one is always
+  slightly faster. It holds a target fill (`--latency-ms`, default 40): over
+  target + slack it drops back to target (an overrun), empty it renders
+  silence and primes again (an underrun). A source that just stops (nothing
+  playing; WASAPI loopback sends no packets) is *idle*, not an underrun:
+  running dry is judged when data comes back, within `kResumeReads` reads.
+  Counters are in `get_state` (`running`, `underruns`, `overruns`,
+  `latency_frames`); `loopback.py --daemon` retakes a measurement when
+  either count moves during it, so a glitch never becomes a curve.
+- **The Windows IPC is the named pipe `\\.\pipe\eq-daemon`** (`--ipc` for
+  another; tests always use a private one). Overlapped I/O, so `Stop()`
+  interrupts a blocked `ConnectNamedPipe`/`ReadFile`; one instance per
+  client; `PIPE_REJECT_REMOTE_CLIENTS`; a DACL for the daemon's user and
+  SYSTEM only; `FILE_FLAG_FIRST_PIPE_INSTANCE`, so a second daemon fails
+  to start instead of sharing the name. **Don't call
+  `DisconnectNamedPipe` before closing a client** — it discards replies the
+  client has not read yet; the handle is just closed. Line handling
+  (`DrainLines`, CRLF accepted, 4 MiB limit) is shared with the Unix
+  socket. Clients: `curvegen.daemon_ipc` (`send`, `loopback.py --daemon`;
+  `EQ_DAEMON_ENDPOINT`) and the GUI's `IpcClient`. `build.ps1 -Test` sets
+  `EQGUI_DAEMON` so `IpcClientTests` and `test_daemon_ipc.py` run the real
+  daemon with `--no-audio` (no device opened).
+- **The GUI's Measure & Test tab can test eq-daemon instead of Equalizer
+  APO** (section 6, "Engine under test"; `LiveTestSettings.Engine`). Then
+  the output device is the daemon's source and the picked DAC its sink;
+  Start session launches it bypassed (`set_enabled false`), Apply sends the
+  curve's version-2 preset (`--preset` next to the config) through
+  `DaemonApply`, Restore stops it, and Equalizer APO's folder is not
+  touched. `DaemonEngineTests` pin that with a fake `IDaemonHost`.
+- **macOS and other platforms skip the `eq-daemon` target** (no CoreAudio
+  backend exists), with a message rather than a configure-time failure.
 - **`daemon/pipewire_backend.cpp` is only proven against PipeWire 1.0.5.**
   It went years uncompiled (no machine here had `libpipewire-0.3-dev`), was
   "fixed by reading the API", and then *still* failed its first real compile
@@ -493,7 +620,7 @@ English paths below; every file has a Polish twin under `docs/pl/`.
   CMake/Ninja directories. This entry previously claimed the opposite, and
   that claim caused real bugs to sit unnoticed — the whole Windows build was
   broken and nobody could see it. Verified working: the full CMake build and
-  `ctest` (10 tests; 11 on Linux, where `ipc_server_tests` builds),
+  `ctest` (12 tests; 11 on Linux, which builds `ipc_server_tests` instead of `ipc_pipe_tests` and `wasapi_backend_tests`),
   `Equalizer.vcxproj` → `Equalizer.dll`, and both Windows-only test projects
   (`EqualizerRegistryUtilTests` 42 checks, `EqualizerComExportsTests` 236
   checks, 0 failures). `Equalizer.vcxproj` and `EqualizerComExportsTests.vcxproj`
@@ -550,9 +677,9 @@ English paths below; every file has a Polish twin under `docs/pl/`.
   the `eq-win` VM's `inrepo_register` step checks the real key after a real
   `regsvr32`. Write catalog values only through `ApoCatalogEntry`, filled from
   `GetRegistrationProperties()`, so the two cannot disagree.
-- **`daemon/tests/test_ipc_server.cpp` is POSIX-only** — it drives a real Unix
-  domain socket, matching `ipc_server.cpp`'s own `#ifndef _WIN32` body. Its
-  target is guarded by `if(NOT PLATFORM_WINDOWS)` in `daemon/CMakeLists.txt`;
-  it was previously unguarded, which broke the entire Windows CMake build on
-  `'sys/socket.h': No such file or directory`. Unguard it when the Windows
-  named-pipe implementation lands (`ARCHITECTURE.md` §7.2).
+- **`daemon/tests/test_ipc_server.cpp` is POSIX-only; `test_ipc_pipe.cpp`
+  is its Windows twin.** The first drives a real Unix domain socket and is
+  guarded by `if(NOT PLATFORM_WINDOWS)` (unguarded, it once broke the whole
+  Windows build on `'sys/socket.h'`); the second drives the named pipe and
+  is Windows-only. A protocol change needs a check in both, or in
+  `test_daemon_ipc.py`, which runs on either.

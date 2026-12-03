@@ -40,6 +40,10 @@ The GUI enforces these, and `GUI.Tests` pins them:
     for Equalizer APO to reload.
   - **Restore config.txt** puts the original back.
   - **Always press Restore before you leave.**
+- **With eq-daemon as the engine, config.txt is not touched at all.**
+  Start session launches `eq-daemon` (after a confirmation naming the source
+  and the DAC), bypassed; **Restore / stop eq-daemon** stops it, and so does
+  closing the GUI.
 - **Cancel / stop** (bottom right) kills the running tool, and with it the
   playback.
 
@@ -67,7 +71,7 @@ The GUI enforces these, and `GUI.Tests` pins them:
 | 2 | Mic calibration | **...** next to *Mic calibration* | Status shows the number of points. An anechoic chamber removes the room, not the mic: without calibration the result corrects mic + speaker. |
 | 3 | Level | Slider at −30, then **Level check** | Peak and SNR. Raise the level in small steps only if the SNR is poor. Check the amplifier gain first. |
 | 4 | Session | **Start test session** | The status shows `live_test.txt: bypass`. |
-| 5 | L3.1 Before | Channel *L then R* (*L, R, RL, RR* on a 4-channel interface), takes 3, **Measure BEFORE** | Repeatability PASS: spread ≤ 0.1 dB above 100 Hz. Reposition the mic when asked. |
+| 5 | L3.1 Before | Channel *L then R* (*L, R, RL, RR* on a 4-channel interface), takes 3, **Measure BEFORE** | Repeatability PASS: spread ≤ 0.1 dB above 100 Hz. Reposition the mic when asked. Each take starts with 2 s of silence (keep quiet): the report plots it against the signal, the signal-to-noise ratio per take, and the impulse response; below 10 dB SNR is a dead zone the auto-EQ leaves alone. **Silence (s)** and **Noise threshold (dB SNR)** above the button set both (0 = no dead zones); the threshold is also what Generate curve and the EQ tab's auto-EQ use. |
 | 6 | (optional) Methods | **Compare methods**: sweep / MLS / noise | Overlay, difference from the sweep, and coherence for noise. Information only: no pass mark. |
 | 7 | Curve | Mode **Auto-EQ** (the default), **Generate curve + predicted response** | Predicted plot and RMS. For L3.2 and L3.4, also run it once in **Graphic** mode. Optional: a **Target / house curve file** (`Hz dB` lines) instead of flat; the prediction, the EQ tab's auto-EQ and the AFTER comparison then measure the deviation from it, and Harman is ignored. |
 | 8 | Apply | **Apply curve** | `live_test.txt: curve ...`. |
@@ -78,6 +82,29 @@ The GUI enforces these, and `GUI.Tests` pins them:
 
 The loopback buttons (L2.1–L2.4) need a test session too. L2.3n is a
 negative control and is **expected to fail**.
+
+## Engine under test: Equalizer APO or eq-daemon
+
+**Measure & Test → 6. Engine under test** picks what the curve is applied
+with ([`LIVE_TEST_PLAN.md`](LIVE_TEST_PLAN.md) L7 for eq-daemon):
+
+| | Equalizer APO | eq-daemon |
+|---|---|---|
+| Where the curve goes | `live_test.txt` (through the session's `config.txt`) | over the named pipe, as the version-2 preset written next to the config |
+| Output device (step 1) | the DAC | the daemon's **source**: what plays there is equalised. A device nobody listens to, ideally a virtual cable |
+| DAC | the output device | **eq-daemon renders to** (must differ from the output device) |
+| Start session | backs up `config.txt`, bypass include | starts `eq-daemon` bypassed, waits until it reports `running` |
+| Bypass / Apply | rewrites `live_test.txt` | `set_enabled false` / the preset, then `set_enabled true` |
+| Loopback check | records the DAC's loopback | plays on the source, records the DAC's loopback, judges it against the preset; a take with an underrun or overrun is retaken |
+| Restore | puts `config.txt` back | stops `eq-daemon` |
+
+- **Buffer (ms)** is the daemon's target latency between the two clocks
+  (default 40). Raise it if `underruns` climb in the log.
+- The **eq-daemon log** expander shows what it printed: devices, rate,
+  refusals.
+- The engine cannot be switched while a session is active; Restore first.
+- The EQ tab's **Apply to eq-daemon** sends to the same daemon, and in a
+  daemon session that becomes the curve **Measure AFTER** compares with.
 
 ## EQ tab
 
@@ -98,6 +125,12 @@ plays nothing.
     **FIR up to (Hz, 0 = all)**, and Equalizer APO gets it as a
     `GraphicEQ` line. Neither has been measured in a room yet: measure
     AFTER (step 10) with it and with the default fit before keeping it.
+  - **Skip notches (dB, 0 = off)**, inverse only: a dip at least this deep
+    below its surroundings and at most 1/3 octave wide (usually a
+    cancellation, which boost cannot fill) is left alone. Default 6.
+  - The charts shade what the auto-EQ leaves alone: grey for the dead zones
+    (the speaker's roll-off and where the measurement was below the noise
+    threshold), amber for a skipped notch.
   - **Fit to** sets how finely the fit follows the measurement: 1/3 to
     1/48 octave, or variable (1/48 in the bass, 1/3 above 10 kHz). Mode
     default is 1/3 for parametric, 1/12 for wide + FIR and 1/24 for
@@ -181,6 +214,15 @@ Project files:
 - Each run gets a numbered subfolder holding the WAVs, configs,
   `report.json`, `run.json` (the command line, exit code, verdict) and
   `log.txt` (stdout and stderr).
+- **Every take keeps its signals, not only the impulse response:**
+  `<take>.played.wav` (exactly what was sent to the output, every channel:
+  the silence, the test signal at its level, any pre-EQ) and
+  `<take>.recorded.wav` (the raw input of the microphone's channel).
+  32-bit float, so a take can be re-analysed without playing it again. The
+  level check writes `level.played.wav` / `level.recorded.wav`; a loopback
+  check `loopback.played.wav` and `loopback_take<n>.recorded.wav` for every
+  take, discarded ones included (the report's `recorded` is the one judged).
+  At 48 kHz the recording is about 0.2 MB per second of take.
 - **Open past session...** reloads every run's plots and verdicts.
 - **Export PNG** writes the selected run's plots into its folder, and
   **Folder** opens that folder.

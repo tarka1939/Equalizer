@@ -45,8 +45,8 @@ stan rejestru.
 | Obszar | Stan |
 |---|---|
 | `daemon/pipewire_backend.cpp` | Nigdy niekompilowany — na żadnej dotychczas używanej maszynie nie było `libpipewire-0.3-dev`. Nieudowodniony. |
-| Dźwięk demona na Windows | `wasapi_backend.h` to zaślepka; `Open()` loguje i zwraca `false`. |
-| IPC na Windows (demon ↔ GUI) | Niezaimplementowane po obu stronach (`ARCHITECTURE.md` §7.2). Przycisk **Connect** w GUI nie może się udać na Windows — to oczekiwane, a nie defekt. |
+| Dźwięk demona na Windows | `wasapi_backend.cpp` przechwytuje loopback jednego wyjścia i odtwarza na drugie. Ma testy jednostkowe (dopasowanie urządzeń, bufor dryfu), ale jeszcze nie przetworzył prawdziwego dźwięku — `LIVE_TEST_PLAN.md` L7. |
+| IPC na Windows (demon ↔ GUI) | Potok nazwany po obu stronach (`ARCHITECTURE.md` §7.2), testowany z prawdziwym demonem z `--no-audio`. |
 | Ścieżka FIR / splotu | Jej jedynym producentem jest warstwa krzywej projektu EQ (`curvegen/fir.py`, minimalnofazowy, domyślnie 16384 współczynniki, najwyżej 65536), wysyłana przez `eq-curvegen send` i **Apply to eq-daemon** w GUI. Współczynniki są projektowane dla jednej częstotliwości próbkowania. Sama korekcja pomieszczenia nadal idzie przez filtry, nie przez FIR. |
 | Dekonwolucja sweepu | Niezaimplementowana. Zob. ostrzeżenie w fazie 3. |
 
@@ -213,19 +213,16 @@ dotnet build GUI/GUI.csproj -c Release --nologo
 ### 1.6 Smoke test demona (Windows)
 
 ```cmd
-build\daemon\eq-daemon.exe --no-audio
+build\msvc\daemon\eq-daemon.exe --list-devices
+build\msvc\daemon\eq-daemon.exe --no-audio
 ```
 
-**Oczekiwane — ta „porażka” to poprawny wynik:**
-
-```
-eq-daemon v1.0 starting
-[IPC] Windows named pipe not yet implemented.
-Failed to start IPC server — aborting.
-```
-
-Kod wyjścia 1. Dowodzi, że plik binarny się linkuje i startuje; ścieżka IPC
-na Windows to znana zaślepka (`ARCHITECTURE.md` §7.2).
+**Oczekiwane:** pierwsze wypisuje urządzenia odtwarzające i nagrywające i
+kończy się kodem 0. Drugie nie otwiera żadnego urządzenia, nasłuchuje na
+`\\.\pipe\eq-daemon` i działa do Ctrl+C; `eq-curvegen send --preset <preset>`
+z innego okna dostaje odpowiedź. Jeśli demon już działa, drugi nie
+wystartuje (jeden na nazwę potoku). `build.ps1 -Test` sprawdza to samo na
+prywatnym potoku (`test_daemon_ipc.py`, `IpcClientTests`).
 
 ---
 
@@ -648,7 +645,7 @@ POSIX).
 | Każde pasmo przyklejone do ±12,00 dB | Wejście niebędące IR albo brak `--ir` | Wyeksportuj ponownie IR z REW |
 | Korekcja brzmi o wiele za jasno | Różowy szum podany do `load_wav` | Użyj IR z `--ir` |
 | 1 kHz zawsze pokazuje 0,00 dB | Z konstrukcji | To nie błąd — §7.4 |
-| „Connect” w GUI nie działa na Windows | IPC to zaślepka po obu stronach | Oczekiwane — §7.2 |
+| „Connect” w GUI nie działa na Windows | Nie działa żaden `eq-daemon` (albo działa innego użytkownika) | Uruchom go albo użyj silnika eq-daemon w karcie Measure & Test |
 
 ---
 
@@ -663,7 +660,7 @@ POSIX).
 [ ] 1.3  ComExportsTests ........ 42 kontrole, 0 porażek
 [ ] 1.4  pytest ................. 188 passed, 2 oczekiwane ostrzeżenia
 [ ] 1.5  GUI .................... 0 ostrzeżeń, 0 błędów
-[ ] 1.6  eq-daemon ............ startuje, kończy się kodem 1 na zaślepce IPC
+[ ] 1.6  eq-daemon ............ --list-devices wypisuje; --no-audio odpowiada na potoku
 [ ] 2.2  Syntetyczna krzywa ..... 125 Hz ≈ -9,0, 2 kHz ≈ +4,8, preamp -4,07
 [ ] 3.1  IR „przed” przechwycona z REW
 [ ] 3.2  Krzywa wygenerowana, żadne pasmo nie jest przyklejone do limitu

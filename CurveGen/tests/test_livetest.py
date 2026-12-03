@@ -10,11 +10,13 @@ Nothing here opens a device or plays a sample.
 from __future__ import annotations
 
 import json
+import os
 import sys
 import types
 from pathlib import Path
 
 import numpy as np
+from scipy.io import wavfile
 import pytest
 import scipy.io.wavfile as wav
 import scipy.signal as sg
@@ -273,6 +275,7 @@ class FakeSounddevice(types.ModuleType):
     def __init__(self, room, sr=SR, latency=700):
         super().__init__("sounddevice")
         self.room, self.sr, self.latency, self.played = room, sr, latency, []
+        self.recorded = []
         self._devs = [{"name": "Speakers (DC04U)", "max_output_channels": 2,
                        "max_input_channels": 0, "default_samplerate": sr},
                       {"name": "Mikrofon (UMIK-1)", "max_output_channels": 0,
@@ -321,7 +324,8 @@ class FakeSounddevice(types.ModuleType):
         out = out[:len(mono)] * 0.5 + rng.normal(0, 1e-5, len(mono))
         rec = rng.normal(0, 1e-5, (len(mono), channels))
         rec[:, self.mic_on] = out
-        return rec.astype(np.float32)
+        self.recorded.append(rec.astype(np.float32))
+        return self.recorded[-1].copy()
 
 
 @pytest.fixture
@@ -348,11 +352,67 @@ def test_capture_measures_the_known_room_through_the_fake_device(fake_sd, tmp_pa
     assert all(np.all(p[:, 1] == 0) for p in fake_sd.played)          # L only
     assert max(np.max(np.abs(p)) for p in fake_sd.played) == pytest.approx(0.03, rel=1e-3)
     assert all(Path(tmp_path / f"before_L_take{k}.wav").exists() for k in (1, 2, 3))
+    # Not only the IR: exactly what went out and what came back, every channel.
+    for k in (1, 2, 3):
+        sr_p, played = wavfile.read(r["files"][f"take{k}_played"])
+        sr_r, recorded = wavfile.read(r["files"][f"take{k}_recorded"])
+        assert r["files"][f"take{k}_played"] == str(tmp_path / f"before_L_take{k}.played.wav")
+        assert r["files"][f"take{k}_recorded"] == str(tmp_path / f"before_L_take{k}.recorded.wav")
+        assert sr_p == sr_r == SR and played.dtype == recorded.dtype == np.float32
+        np.testing.assert_array_equal(played.reshape(fake_sd.played[k - 1].shape), fake_sd.played[k - 1])      # silence + sweep + tail
+        np.testing.assert_array_equal(recorded, fake_sd.recorded[k - 1][:, fake_sd.mic_on])  # the mic's input, raw
+        assert r["data"]["takes"][k - 1]["in_channel"] == 1
     truth = dict(zip(*livetest.band_values(*livetest.load_response(
         write_ir(tmp_path / "truth.wav", ROOM))[0:2], SR)))
     got = dict(zip(r["data"]["bands_hz"], r["data"]["band_db"][0]))
     for hz in (125.0, 250.0, 2000.0, 8000.0):
         assert got[hz] == pytest.approx(truth[hz], abs=0.3)
+
+
+def test_capture_records_silence_first_and_reports_the_noise_and_the_ir(fake_sd, tmp_path):
+    # A room rumbling below 40 Hz, louder there than the speaker: the take's
+    # noise sidecar must mark it as a dead zone, and the report must show it.
+    real = fake_sd.playrec
+    lp = sg.butter(4, 40.0, "lowpass", fs=SR, output="sos")
+
+    def rumbling(play, **kw):
+        rec = real(play, **kw)
+        rng = np.random.default_rng(7)
+        rec[:, 0] += sg.sosfilt(lp, rng.normal(0, 0.2, len(rec))).astype(np.float32)
+        return rec
+    fake_sd.playrec = rumbling
+    r = livetest.capture_report("DC04U", "UMIK", 0.03, "L", 1, str(tmp_path / "m"), silence=1.5)
+    played = fake_sd.played[0][:, 0]
+    assert not np.any(played[:int(1.5 * SR)]), "something played during the silence"
+    side = tmp_path / "m_take1.snr.json"
+    assert side.exists() and r["files"]["take1_snr"] == str(side)
+    lo, hi = r["data"]["valid_hz"][0]
+    assert 35 < lo < 120 and hi > 15000, (lo, hi)
+    titles = [p["title"] for p in r["plots"]]
+    assert any(t.startswith("Signal-to-noise") for t in titles), titles
+    assert any(t.startswith("Impulse response (") for t in titles), titles
+    assert any("energy-time" in t for t in titles), titles
+    assert any("above the noise" in s for s in r["summary"]), r["summary"]
+    assert "snr_freqs" not in r["data"]["takes"][0]          # arrays stay in the plots
+    assert r["data"]["takes"][0]["silence_s"] == 1.5
+    assert r["data"]["min_snr_db"] == 10.0
+
+    # The threshold the curve will be fitted with: a stricter one gives a
+    # narrower range and is drawn on the SNR plot; 0 means no dead zones.
+    strict = livetest.capture_report("DC04U", "UMIK", 0.03, "L", 1, str(tmp_path / "s"),
+                                     silence=1.5, min_snr=30)
+    assert strict["data"]["valid_hz"][0][0] > lo and strict["data"]["min_snr_db"] == 30
+    snr_plot = next(p for p in strict["plots"] if p["title"].startswith("Signal-to-noise"))
+    assert snr_plot["hlines"][0]["y"] == 30
+    assert any("(30 dB SNR" in s for s in strict["summary"]), strict["summary"]
+    off = livetest.capture_report("DC04U", "UMIK", 0.03, "L", 1, str(tmp_path / "o"),
+                                  silence=1.5, min_snr=0)
+    assert off["data"]["valid_hz"] is None
+    assert any("no dead zones" in s for s in off["summary"]), off["summary"]
+    n = len(fake_sd.played)
+    with pytest.raises(SystemExit, match="min-snr"):
+        livetest.capture_report("DC04U", "UMIK", 0.03, "L", 1, str(tmp_path / "n"), min_snr=-1)
+    assert len(fake_sd.played) == n, "played before refusing a bad --min-snr"
 
 
 def test_nothing_plays_above_the_hard_cap(fake_sd, tmp_path):
@@ -671,7 +731,15 @@ def test_compare_methods_overlays_all_three_and_they_agree(fake_sd, tmp_path):
         assert r["data"]["methods"][m]["diff_worst_above_100_db"] < 0.5
     assert any("Coherence" in p["title"] for p in r["plots"])
     assert any("Difference" in p["title"] for p in r["plots"])
-    assert set(r["files"]) == {"sweep", "MLS", "pink noise"}
+    assert set(r["files"]) == {"sweep", "MLS", "pink noise",
+                               *(f"{m}_{s}" for m in ("sweep", "mls", "noise")
+                                 for s in ("played", "recorded"))}
+    # Played in sweep, MLS, noise order: each file holds its own take's buffers.
+    for k, m in enumerate(("sweep", "mls", "noise")):
+        _, played = wavfile.read(r["files"][f"{m}_played"])
+        _, recorded = wavfile.read(r["files"][f"{m}_recorded"])
+        np.testing.assert_array_equal(played.reshape(fake_sd.played[k].shape), fake_sd.played[k])
+        np.testing.assert_array_equal(recorded, fake_sd.recorded[k][:, fake_sd.mic_on])
 
 
 def test_methods_are_validated_before_anything_plays(fake_sd, tmp_path):
@@ -690,3 +758,48 @@ def test_compare_methods_cli_parses(fake_sd, tmp_path):
                         str(tmp_path / "cm"), "--json", str(out)])
     assert rc == 0
     assert read_report(out)["kind"] == "compare-methods"
+
+
+def test_level_check_keeps_its_signals(fake_sd, tmp_path):
+    r = livetest.level_report("DC04U", "UMIK", 0.03, "L", save=str(tmp_path / "level"))
+    _, played = wavfile.read(r["files"]["played"])
+    _, recorded = wavfile.read(r["files"]["recorded"])
+    np.testing.assert_array_equal(played.reshape(fake_sd.played[0].shape), fake_sd.played[0])
+    np.testing.assert_array_equal(recorded, fake_sd.recorded[0][:, fake_sd.mic_on])
+
+
+def test_loopback_keeps_the_sweep_and_every_take(tmp_path, monkeypatch):
+    # A digital path with no device: each take returns exactly what was played,
+    # except the first, which loses a stretch to silence and is discarded.
+    sys.path.insert(0, str(Path(livetest.__file__).parent))
+    import loopback
+    calls = []
+
+    def fake_take(spk, loop, sig, sr):
+        rec = np.asarray(sig, dtype=np.float64).copy()
+        if not calls:
+            rec[len(rec) // 2:len(rec) // 2 + 4800] = 0.0
+        calls.append(rec)
+        return rec, {}
+    monkeypatch.setattr(loopback, "find_speaker", lambda name: (types.SimpleNamespace(name=name), None))
+    monkeypatch.setattr(loopback, "mix_rate", lambda name: 48000)
+    monkeypatch.setattr(loopback, "take", fake_take)
+    js = tmp_path / "report.json"
+    assert loopback.main(["--device", "DUT", "--json", str(js)]) == 0
+    rep = read_report(js)
+    files = rep["files"]
+    assert len(calls) == 3                                    # 1 discarded + 2 agreeing
+    assert {f"take{n}_recorded" for n in (1, 2, 3)} <= set(files)
+    assert files["recorded"] == files["take3_recorded"]       # the take that was judged
+    assert files["played"] == str(tmp_path / "loopback.played.wav")
+    sr, played = wavfile.read(files["played"])
+    assert sr == 48000 and played.shape[1] == 2
+    for n in (1, 2, 3):
+        _, rec = wavfile.read(files[f"take{n}_recorded"])
+        np.testing.assert_allclose(rec, calls[n - 1].astype(np.float32))
+    # Without --json and --save nothing is written.
+    calls.clear()
+    before = set(os.listdir(tmp_path))
+    monkeypatch.chdir(tmp_path)
+    assert loopback.main(["--device", "DUT", "--takes", "1"]) == 0
+    assert set(os.listdir(tmp_path)) == before

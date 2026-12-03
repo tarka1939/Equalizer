@@ -63,6 +63,15 @@ public sealed class LiveTestService
     public ResultsStore Store { get; private set; }
     /// <summary>The input the microphone is on, 1-based (livetest.py --in-channel).</summary>
     public int InChannel { get; set; } = 1;
+
+    public const double DefaultSilenceS = 2.0, MinSilenceS = 0.5, MaxSilenceS = 30.0;
+    public const double DefaultMinSnrDb = 10.0, MaxMinSnrDb = 60.0;
+    /// <summary>Silence recorded before each take (capture --silence, 0.5-30 s).</summary>
+    public double SilenceS { get; set; } = DefaultSilenceS;
+    /// <summary>Noise threshold, dB SNR (--min-snr): where the speaker was less than this
+    /// above the silence is a dead zone every fit leaves alone; 0 = no dead zones.</summary>
+    public double MinSnrDb { get; set; } = DefaultMinSnrDb;
+    private string[] MinSnrArgs => new[] { "--min-snr", F(MinSnrDb) };
     private string[] InArgs => new[] { "--in-channel", InChannel.ToString(CultureInfo.InvariantCulture) };
 
     public LiveTestService(IProcessRunner runner, Func<ToolPaths> paths, ResultsStore store)
@@ -118,7 +127,9 @@ public sealed class LiveTestService
             "capture", "--out-dev", outDev, "--in-dev", inDev, "--amp", F(amp), "--channel", channel,
             "--takes", takes.ToString(CultureInfo.InvariantCulture),
             "--prefix", Path.Combine(dir, $"{role}_{channel}"),
+            "--silence", F(SilenceS),
         };
+        args.AddRange(MinSnrArgs);
         args.AddRange(InArgs);
         args.AddRange(method.Args());
         args.AddRange(CalArgs(micCal, smoothing));
@@ -155,7 +166,9 @@ public sealed class LiveTestService
         var p = _paths();
         var dir = Store.CreateRunDir($"curve-{opt.Mode}");
         var config = Path.Combine(dir, "curve.txt");
+        // The same correction as a version-2 preset too, for eq-daemon (DaemonPresetName).
         var cg = new List<string> { "-m", "curvegen.cli", "eqapo", "--ir", "--output", config,
+                                    "--preset", Path.Combine(dir, CurvePresetName),
                                     "--mode", opt.Mode, "--max-gain", F(opt.MaxGainDb) };
         if (beforeIrs.Count == 1)
             cg.AddRange(new[] { "--input", beforeIrs.Values.First() });
@@ -166,6 +179,7 @@ public sealed class LiveTestService
             if (opt.MatchChannels) cg.Add("--match-channels");
         }
         cg.AddRange(TargetArgs(opt.Target, opt.Harman));
+        cg.AddRange(MinSnrArgs);
         if (!string.IsNullOrWhiteSpace(micCal)) cg.AddRange(new[] { "--mic-cal", micCal });
 
         var started = DateTime.Now;
@@ -218,12 +232,28 @@ public sealed class LiveTestService
             Prepend(_paths().LiveTest, new[] { "l2configs", "--out-dir", dir }), _paths().ToolsDir, null, ct);
     }
 
+    /// <summary>The curve's version-2 preset, next to its curve.txt, for eq-daemon.</summary>
+    public const string CurvePresetName = "curve.json";
+
+    /// <param name="recordDevice">eq-daemon: record this endpoint's loopback (the
+    /// daemon's sink) instead of <paramref name="device"/>'s (its source), check the
+    /// daemon's drift counters around each take, and judge against
+    /// <paramref name="expectPreset"/> (what was sent to it) rather than a config.</param>
     public Task<RunEntry> LoopbackAsync(string testId, string device, string? expectConfig, double amp,
-                                        Action<string>? onLine, CancellationToken ct)
+                                        Action<string>? onLine, CancellationToken ct,
+                                        string? recordDevice = null, string? expectPreset = null)
     {
         var dir = Store.CreateRunDir($"loopback-{testId}");
         var args = new List<string> { "--device", device, "--amp", F(amp) };
-        if (!string.IsNullOrWhiteSpace(expectConfig))
+        if (!string.IsNullOrWhiteSpace(recordDevice))
+            args.AddRange(new[] { "--record", recordDevice, "--daemon" });
+        if (!string.IsNullOrWhiteSpace(expectPreset))
+        {
+            var copy = Path.Combine(dir, "expected_preset.json");
+            File.Copy(expectPreset, copy, overwrite: true);
+            args.AddRange(new[] { "--expect-preset", copy });
+        }
+        else if (!string.IsNullOrWhiteSpace(expectConfig))
         {
             // Keep the exact expectation with the result, so a reopened run says what it judged against.
             var copy = Path.Combine(dir, "expected_config.txt");
@@ -255,10 +285,12 @@ public sealed class LiveTestService
     /// corrects (--fir-max-hz); null or &lt;= 0 = the whole fit range.</param>
     /// <param name="fitSmoothing">--fit-smoothing (N for 1/N octave, or "var");
     /// null = the mode's default.</param>
+    /// <param name="notchDepthDb">Inverse mode: --notch-depth (0 = fill every dip);
+    /// null = the tool's default.</param>
     public async Task<RunEntry> AutoEqAsync(string ir, string project, int bands, int filters, double maxGainDb,
                                             bool harman, string? micCal, Action<string>? onLine, CancellationToken ct,
                                             string? target = null, string mode = "parametric", double? firMaxHz = null,
-                                            string? fitSmoothing = null)
+                                            string? fitSmoothing = null, double? notchDepthDb = null)
     {
         var p = _paths();
         var dir = Store.CreateRunDir("autoeq");
@@ -273,6 +305,8 @@ public sealed class LiveTestService
         };
         if (mode != "parametric" && firMaxHz is > 0) args.AddRange(new[] { "--fir-max-hz", F(firMaxHz.Value) });
         if (!string.IsNullOrWhiteSpace(fitSmoothing)) args.AddRange(new[] { "--fit-smoothing", fitSmoothing });
+        if (mode == "inverse" && notchDepthDb is { } nd) args.AddRange(new[] { "--notch-depth", F(nd) });
+        args.AddRange(MinSnrArgs);
         args.AddRange(TargetArgs(target, harman));
         if (!string.IsNullOrWhiteSpace(micCal)) args.AddRange(new[] { "--mic-cal", micCal });
         var run = await RunInDirAsync(dir, "autoeq", "Auto-EQ", p.Python, args, p.CurveGenDir, onLine, ct);

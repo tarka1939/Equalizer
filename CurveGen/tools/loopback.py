@@ -11,6 +11,16 @@ too.
   python loopback.py --device DC04U                         # expect flat (bypass)
   python loopback.py --device DC04U --expect curve.txt      # expect that config
 
+Through eq-daemon on Windows (WASAPI backend: it equalises what is played to
+its --source and renders it to its --sink): play to the source, record the
+sink's loopback, and expect the preset that was sent to the daemon:
+
+  python loopback.py --device "CABLE Input" --record MAYA44 --expect-preset p.json --daemon
+
+--daemon also reads the daemon's get_state around every take and refuses a
+take during which the daemon's clock-drift buffer had to correct (an underrun
+or overrun is a glitch in the recording, not the EQ's doing).
+
 This answers "is the curve in the live audio path exactly what CurveGen's model
 says it is?" -- the question an acoustic measurement can only answer to ~1 dB.
 It does not replace one: it says nothing about speakers or the room.
@@ -301,6 +311,33 @@ class EqFilter(tuple):
         self.type = ftype
         self.bw_oct = bw_oct
         return self
+
+
+def parse_engine_preset(path, n_channels=2):
+    """What eq-daemon applies for a preset (`eq-curvegen send`): per channel,
+    the same shape as parse_eqapo's, plus "fir": (taps, rate) for a
+    version-2 preset's FIR stage. Version 1: ten Q-1 peaking bands."""
+    from curvegen import export
+    from curvegen.flatten import DEFAULT_BAND_HZ
+    preset = export.read_preset(path)
+    chans = [{"preamp": 0.0, "filters": [], "graphiceq": []} for _ in range(n_channels)]
+    if not export.is_filter_preset(preset):
+        gains, preamp = export.preset_to_gains(preset)
+        for ch in chans:
+            ch["preamp"] = preamp
+            ch["filters"] = [EqFilter(fc, g, 1.0) for fc, g in zip(DEFAULT_BAND_HZ, gains) if g]
+        return chans
+    filters, preamp = export.preset_to_filters(preset)
+    gains = export.preset_to_channel_gains(preset) or []
+    fir = export.preset_to_fir(preset)
+    for c, ch in enumerate(chans):
+        ch["preamp"] = preamp + (gains[c] if c < len(gains) else 0.0)
+        for f in filters:
+            if f["enabled"] and ("channels" not in f or c in f["channels"]):
+                ch["filters"].append(EqFilter(f["fc"], f["gain_db"], f["q"], f["type"]))
+        if fir:
+            ch["fir"] = fir
+    return chans
 _CHANNEL = re.compile(r"^\s*Channel:\s*(.+?)\s*$", re.I)
 _GRAPHICEQ = re.compile(r"^\s*GraphicEQ:\s*(.*?)\s*$", re.I)
 
@@ -400,6 +437,12 @@ def expected_db(chan, freqs, sr):
         from curvegen.fir import curve_db
         for pts in chan["graphiceq"]:
             curves += curve_db(pts, freqs)
+    if chan.get("fir"):
+        from curvegen.fir import fir_response_db
+        taps, fir_rate = chan["fir"]
+        if int(fir_rate) != int(sr):
+            raise SystemExit(f"the preset's FIR is for {fir_rate} Hz, the stream runs at {sr} Hz")
+        curves = curves + fir_response_db(np.asarray(taps, dtype=float), freqs, sr)
     if not chan["filters"]:
         return chan["preamp"] + curves
     if any(getattr(f, "type", "PK") != "PK" or getattr(f, "bw_oct", None) is not None
@@ -424,6 +467,15 @@ def main(argv=None):
     p.add_argument("--device", help="Render endpoint name substring, e.g. DC04U")
     p.add_argument("--expect", help="Equalizer APO config the endpoint should be applying "
                                     "(default: none, i.e. expect a flat, unity-gain path)")
+    p.add_argument("--expect-preset", default=None, metavar="PRESET",
+                   help="Instead: the eq-daemon preset (version 1 or 2, FIR included) the path "
+                        "should be applying")
+    p.add_argument("--record", default=None, metavar="DEVICE",
+                   help="Record the loopback of this endpoint instead of --device's: eq-daemon's "
+                        "--sink when --device is its --source")
+    p.add_argument("--daemon", nargs="?", const="", default=None, metavar="ENDPOINT",
+                   help="Check eq-daemon's get_state around each take (default endpoint if none "
+                        "given); a take with a drift correction in it is retaken")
     p.add_argument("--amp", type=float, default=0.05,
                    help="Sweep amplitude (default 0.05, -26 dBFS: keeps boosts clear of 0 dBFS)")
     p.add_argument("--rate", type=int, default=None, help="Override the detected mix rate")
@@ -436,6 +488,10 @@ def main(argv=None):
     p.add_argument("--json", default=None, metavar="PATH",
                    help="Also write the result as a JSON report (tools/report.py), "
                         "for the GUI. The exit code is unchanged.")
+    p.add_argument("--save", default=None, metavar="PREFIX",
+                   help="Keep the signals: <PREFIX>.played.wav (the stereo sweep as played) and "
+                        "<PREFIX>_take<n>.recorded.wav for every take, discarded ones too "
+                        "(default: loopback next to --json; none without --json)")
     args = p.parse_args(argv)
 
     if args.list:
@@ -445,30 +501,90 @@ def main(argv=None):
         p.error("--device is required (see --list)")
 
     spk, loop = find_speaker(args.device)
+    rec_name = spk.name
+    if args.record:
+        rec_spk, loop = find_speaker(args.record)
+        rec_name = rec_spk.name
+        if rec_spk.name == spk.name:
+            raise SystemExit("--record names the same endpoint as --device")
     sr = args.rate or mix_rate(spk.name)
     if not sr:
         raise SystemExit(f"could not read the mix rate of {spk.name!r}; pass --rate")
+    if args.expect and args.expect_preset:
+        raise SystemExit("--expect and --expect-preset are alternatives")
     chans = (parse_eqapo(args.expect) if args.expect
+             else parse_engine_preset(args.expect_preset) if args.expect_preset
              else [{"preamp": 0.0, "filters": [], "graphiceq": []}] * 2)
+    daemon = None
+    if args.daemon is not None:
+        from curvegen import daemon_ipc
+        daemon = daemon_ipc.connect(args.daemon or None)
+        st = daemon.ask({"cmd": "get_state"})
+        if not st.get("running"):
+            raise SystemExit("eq-daemon is not running audio (get_state running=false): start it "
+                             "with --source / --sink first")
+        if int(st.get("sample_rate", 0)) != int(sr):
+            print(f"  note: eq-daemon runs at {st.get('sample_rate')} Hz, {spk.name} at {sr} Hz "
+                  "(Windows resamples between them)")
 
     x = make_sweep(F1, F2, DUR, sr)
     pre, post = int(0.5 * sr), int(1.0 * sr)
     mono = np.concatenate([np.zeros(pre), x * args.amp, np.zeros(post)]).astype(np.float32)
     grid = np.geomspace(F_LO, min(F_HI, 0.45 * sr), 400)
 
-    print(f"{spk.name} @ {sr} Hz, sweep {20 * np.log10(args.amp):+.1f} dBFS, "
-          f"expecting {args.expect or 'flat (bypass)'}")
+    print(f"{spk.name} @ {sr} Hz" + (f" -> loopback of {rec_name}" if args.record else "") +
+          f", sweep {20 * np.log10(args.amp):+.1f} dBFS, "
+          f"expecting {args.expect or args.expect_preset or 'flat (bypass)'}")
     takes_log = []
 
     def log(line):
         print(line)
         takes_log.append(line.strip())
 
-    rec = pick_take(lambda: take(spk, loop, np.column_stack([mono, mono]), sr),
+    save = args.save or (os.path.join(os.path.dirname(os.path.abspath(args.json)), "loopback")
+                         if args.json else None)
+    saved = {}
+    if save:
+        import scipy.io.wavfile as wav
+        saved["played"] = save + ".played.wav"
+        wav.write(saved["played"], int(sr), np.column_stack([mono, mono]).astype(np.float32))
+
+    def recorded_take():
+        rec_, info = take(spk, loop, np.column_stack([mono, mono]), sr)
+        if save and rec_ is not None:
+            import scipy.io.wavfile as wav
+            n = len([k for k in saved if k.startswith("take")]) + 1
+            saved[f"take{n}_recorded"] = f"{save}_take{n}.recorded.wav"
+            wav.write(saved[f"take{n}_recorded"], int(sr), np.asarray(rec_, dtype=np.float32))
+            info = dict(info or {}, recorded_file=saved[f"take{n}_recorded"])
+        return rec_, info
+
+    def one_take():
+        if daemon is None:
+            return recorded_take()
+        before = daemon.ask({"cmd": "get_state"})
+        rec_, info = recorded_take()
+        after = daemon.ask({"cmd": "get_state"})
+        glitches = sum(int(after.get(k, 0)) - int(before.get(k, 0))
+                       for k in ("underruns", "overruns"))
+        info = dict(info or {}, daemon_glitches=glitches)
+        if glitches:
+            log(f"  eq-daemon corrected its drift buffer {glitches}x during this take: retaken")
+            return None, dict(info, error="eq-daemon drift correction during the take")
+        return rec_, info
+
+    rec = pick_take(one_take,
                     lambda r: np.array([transfer_db(r[:, c], mono, sr, grid) for c in range(2)]),
                     sr, args.takes, args.max_takes, log=log)
-    context = {"device": spk.name, "sample_rate": sr, "amp": args.amp,
-               "expect": args.expect, "tolerance_db": args.tolerance, "takes_log": takes_log}
+    context = {"device": spk.name, "record": rec_name, "sample_rate": sr, "amp": args.amp,
+               "expect": args.expect or args.expect_preset, "tolerance_db": args.tolerance,
+               "takes_log": takes_log, "daemon": args.daemon is not None, "files": saved}
+    if saved:
+        # The take pick_take used is the last one recorded.
+        used = max((k for k in saved if k.startswith("take")), default=None,
+                   key=lambda k: int(k[4:].split("_")[0]))
+        if rec is not None and used:
+            saved["recorded"] = saved[used]
     if rec is None:
         print(f"\nRIG FAILURE: no {'two agreeing' if args.takes == 2 else 'clean'} takes in "
               f"{args.max_takes}; this says nothing about the audio engine")
@@ -583,7 +699,8 @@ def loopback_report(result, context):
     return {"kind": "loopback", "title": "Digital loopback check",
             "verdict": "pass" if result["pass"] and floor_ok else "fail",
             "summary": summary, "criteria": criteria, "plots": [response, error],
-            "files": {"expect": context["expect"]} if context["expect"] else {},
+            "files": dict(({"expect": context["expect"]} if context["expect"] else {}),
+                          **context.get("files", {})),
             "data": {**{k: v for k, v in context.items() if k != "takes_log"},
                      "preroll_floor_dbfs": result["preroll_floor_dbfs"],
                      "peak_dbfs": result["peak_dbfs"], "exit_code": 0 if result["pass"] else 1}}
@@ -594,7 +711,7 @@ def rig_failure_report(context, takes, max_takes):
             "summary": [f"RIG FAILURE: no {'two agreeing' if takes == 2 else 'clean'} takes in "
                         f"{max_takes}; this says nothing about the audio engine"]
                        + context.get("takes_log", []),
-            "criteria": [], "plots": [], "files": {},
+            "criteria": [], "plots": [], "files": dict(context.get("files", {})),
             "data": {**{k: v for k, v in context.items() if k != "takes_log"}, "exit_code": 2}}
 
 

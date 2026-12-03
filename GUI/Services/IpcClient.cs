@@ -1,3 +1,4 @@
+using System.IO.Pipes;
 using System.Net.Sockets;
 using System.Runtime.InteropServices;
 using System.Text;
@@ -8,7 +9,7 @@ namespace EqualizerGUI.Services;
 /// <summary>
 /// Thin JSON-line IPC client for the eq-daemon.
 /// - Linux/Mac: Unix domain socket at /tmp/eq-daemon.sock
-/// - Windows:   Named pipe \\.\pipe\eq-daemon  (future)
+/// - Windows:   Named pipe \\.\pipe\eq-daemon (local; the daemon admits only its own user)
 ///
 /// The protocol is strictly request/response over a single connection, so
 /// every exchange is serialised through <see cref="_ioGate"/>. Without it,
@@ -20,19 +21,31 @@ namespace EqualizerGUI.Services;
 /// </summary>
 public sealed class IpcClient : IDaemonClient
 {
-    /// <summary>False on Windows: the daemon's named pipe is not implemented (ARCHITECTURE.md §7.2).</summary>
-    public bool IsSupported => !RuntimeInformation.IsOSPlatform(OSPlatform.Windows);
+    /// <summary>Both transports exist now: the Unix socket and, on Windows, the named pipe.</summary>
+    public bool IsSupported => true;
 
     private const string UnixSocketPath = "/tmp/eq-daemon.sock";
-    private const string WindowsPipeName = @"\\.\pipe\eq-daemon";
+    /// <summary>The pipe's name without the \\.\pipe\ prefix (NamedPipeClientStream wants that).</summary>
+    private const string WindowsPipeName = "eq-daemon";
+
+    private readonly string _endpoint;
+
+    /// <param name="endpoint">Another socket path / pipe name (eq-daemon --ipc); null = the default.</param>
+    public IpcClient(string? endpoint = null)
+    {
+        _endpoint = endpoint ?? (RuntimeInformation.IsOSPlatform(OSPlatform.Windows) ? WindowsPipeName : UnixSocketPath);
+        if (_endpoint.StartsWith(@"\\.\pipe\", StringComparison.OrdinalIgnoreCase))
+            _endpoint = _endpoint[@"\\.\pipe\".Length..];
+    }
 
     private Socket?        _socket;
-    private NetworkStream? _stream;
+    private NamedPipeClientStream? _pipe;
+    private Stream?        _stream;
     private StreamReader?  _reader;
 
     private readonly SemaphoreSlim _ioGate = new(1, 1);
 
-    public bool IsConnected => _socket?.Connected ?? false;
+    public bool IsConnected => _pipe?.IsConnected ?? _socket?.Connected ?? false;
 
     // ── Connect / Disconnect ──────────────────────────────────────────────────
 
@@ -41,21 +54,34 @@ public sealed class IpcClient : IDaemonClient
         await _ioGate.WaitAsync(ct);
         try
         {
-            if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
-            {
-                // TODO: implement Named Pipe client for Windows.
-                return false;
-            }
-
             // Release any previous connection first. Reconnecting used to
             // overwrite these three fields and leak the old socket, stream
             // and reader (and the underlying file descriptor with them).
             CloseConnection();
 
+            if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
+            {
+                var pipe = new NamedPipeClientStream(".", _endpoint, PipeDirection.InOut, PipeOptions.Asynchronous);
+                try
+                {
+                    // Short: a daemon that is running accepts at once.
+                    await pipe.ConnectAsync(2000, ct);
+                }
+                catch
+                {
+                    pipe.Dispose();
+                    throw;
+                }
+                _pipe = pipe;
+                _stream = pipe;
+                _reader = new StreamReader(pipe, new UTF8Encoding(false));
+                return true;
+            }
+
             var socket = new Socket(AddressFamily.Unix, SocketType.Stream, ProtocolType.Unspecified);
             try
             {
-                var endPoint = new UnixDomainSocketEndPoint(UnixSocketPath);
+                var endPoint = new UnixDomainSocketEndPoint(_endpoint);
                 await socket.ConnectAsync(endPoint, ct);
             }
             catch
@@ -85,9 +111,11 @@ public sealed class IpcClient : IDaemonClient
         _reader?.Dispose();
         _stream?.Dispose();
         _socket?.Dispose();
+        _pipe?.Dispose();
         _reader = null;
         _stream = null;
         _socket = null;
+        _pipe = null;
     }
 
     public void Dispose()
@@ -141,10 +169,16 @@ public sealed class IpcClient : IDaemonClient
     /// <summary>The daemon's filter limit (eq::kMaxFilters, DSP::FilterBank::kMaxFilters).</summary>
     public const int MaxFilters = 128;
 
-    /// <summary>Install FIR taps (set_fir; at most EnginePreset.MaxFirTaps). Runs before the filters.</summary>
-    public Task<bool> SetFirAsync(IReadOnlyList<double> taps, CancellationToken ct = default)
+    /// <summary>
+    /// Install FIR taps (set_fir; at most EnginePreset.MaxFirTaps). Runs before the filters.
+    /// <paramref name="sampleRate"/> is the rate the taps were designed for; when given
+    /// (&gt; 0) the daemon refuses them if it runs at another rate.
+    /// </summary>
+    public Task<bool> SetFirAsync(IReadOnlyList<double> taps, int sampleRate = 0, CancellationToken ct = default)
     {
-        var cmd = new { cmd = "set_fir", taps = taps.ToArray() };
+        object cmd = sampleRate > 0
+            ? new { cmd = "set_fir", taps = taps.ToArray(), sample_rate = sampleRate }
+            : new { cmd = "set_fir", taps = taps.ToArray() };
         return SendCommandAsync(cmd, ct);
     }
 
@@ -241,6 +275,12 @@ public sealed class DaemonState
     [System.Text.Json.Serialization.JsonPropertyName("filters")]     public DaemonFilter[] Filters { get; set; } = Array.Empty<DaemonFilter>();
     /// <summary>The filter list's per-channel gains; empty for none or from an older daemon.</summary>
     [System.Text.Json.Serialization.JsonPropertyName("channel_gains_db")] public double[] ChannelGainsDb { get; set; } = Array.Empty<double>();
+    /// <summary>Audio is flowing through the engine (WASAPI backend); false from an older daemon.</summary>
+    [System.Text.Json.Serialization.JsonPropertyName("running")]     public bool   Running    { get; set; }
+    /// <summary>Times the stream ran dry / was trimmed back (clock drift between the two devices).</summary>
+    [System.Text.Json.Serialization.JsonPropertyName("underruns")]   public long   Underruns  { get; set; }
+    [System.Text.Json.Serialization.JsonPropertyName("overruns")]    public long   Overruns   { get; set; }
+    [System.Text.Json.Serialization.JsonPropertyName("latency_frames")] public long LatencyFrames { get; set; }
 }
 
 /// <summary>One filter of get_state's "filters" list.</summary>
@@ -261,14 +301,15 @@ public sealed class DaemonFilter
 /// </summary>
 public interface IDaemonClient : IDisposable
 {
-    /// <summary>False where there is no transport to the daemon (Windows, for now).</summary>
+    /// <summary>False where there is no transport to the daemon (a fake may say so).</summary>
     bool IsSupported { get; }
     Task<bool> ConnectAsync(CancellationToken ct = default);
     Task<bool> SetPreampAsync(double gainDb, CancellationToken ct = default);
     Task<bool> SetFiltersAsync(IEnumerable<Models.EqFilter> filters, CancellationToken ct = default);
     Task<bool> SetFiltersAsync(IReadOnlyList<Models.EqFilter> filters, IReadOnlyList<int[]?>? channels,
                                IReadOnlyList<double>? channelGainsDb, CancellationToken ct = default);
-    Task<bool> SetFirAsync(IReadOnlyList<double> taps, CancellationToken ct = default);
+    Task<bool> SetFirAsync(IReadOnlyList<double> taps, int sampleRate = 0, CancellationToken ct = default);
     Task<bool> ClearFirAsync(CancellationToken ct = default);
+    Task<bool> SetEnabledAsync(bool enabled, CancellationToken ct = default);
     Task<DaemonState?> GetStateAsync(CancellationToken ct = default);
 }

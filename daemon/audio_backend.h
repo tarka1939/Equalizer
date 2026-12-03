@@ -1,8 +1,26 @@
 #pragma once
 #include "eq_state.h"
+#include <cstdint>
 #include <memory>
+#include <string>
 
 namespace eq {
+
+/// What main.cpp's command line says about the audio routing. The PipeWire
+/// backend sits in the graph and ignores it; the WASAPI backend needs it:
+/// it captures from `source` and renders to `sink`.
+struct BackendOptions {
+    /// Part of the source endpoint's name (case-insensitive); empty = the
+    /// default endpoint of that kind.
+    std::string source;
+    /// false: `source` is an output endpoint, captured by WASAPI loopback
+    /// (whatever Windows plays to it); true: an input (a line in, a mic).
+    bool sourceIsCapture = false;
+    /// Part of the output endpoint's name; empty = the default output.
+    std::string sink;
+    /// Latency the clock-drift buffer holds, in ms.
+    uint32_t latencyMs = 40;
+};
 
 /// Abstract interface for a platform audio backend.
 ///
@@ -25,6 +43,9 @@ public:
 
     /// Human-readable name of the backend (e.g. "PipeWire", "WASAPI").
     virtual const char* Name() const = 0;
+
+    /// Routing from the command line; before Open(). Default: ignored.
+    virtual void Configure(const BackendOptions&) {}
 
 protected:
     EqState* m_state;  ///< Non-owning pointer — lifetime managed by main().

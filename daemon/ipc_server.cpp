@@ -4,8 +4,10 @@
  * JSON-line IPC server for the eq-daemon.
  *
  * On POSIX systems (Linux/Mac) we use a Unix-domain socket.
- * On Windows the implementation would use a Named Pipe instead
- * (compile with -DPLATFORM_WINDOWS) — a stub is provided here.
+ * On Windows, a named pipe (\\.\pipe\eq-daemon): byte mode, overlapped
+ * I/O so Stop() can interrupt a blocked ConnectNamedPipe / ReadFile, one
+ * instance per client, remote clients rejected, and a DACL granting only
+ * the daemon's own user and SYSTEM (the default one lets Everyone read).
  *
  * JSON parsing is kept minimal (no external library dependency):
  * we handle the small fixed command set ourselves.
@@ -24,7 +26,16 @@
 #include <string>
 #include <vector>
 
-#ifndef _WIN32
+#ifdef _WIN32
+#  ifndef WIN32_LEAN_AND_MEAN
+#    define WIN32_LEAN_AND_MEAN
+#  endif
+#  ifndef NOMINMAX
+#    define NOMINMAX
+#  endif
+#  include <windows.h>
+#  include <sddl.h>
+#else
 #  include <sys/socket.h>
 #  include <sys/stat.h>
 #  include <sys/time.h>
@@ -318,6 +329,92 @@ std::string ErrResponse(const std::string& msg) {
     return "{\"ok\":false,\"error\":\"" + JsonEscape(msg) + "\"}\n";
 }
 
+#ifdef _WIN32
+std::wstring Widen(const std::string& s) {
+    if (s.empty()) return std::wstring();
+    const int n = ::MultiByteToWideChar(CP_UTF8, 0, s.data(), static_cast<int>(s.size()), nullptr, 0);
+    std::wstring w(static_cast<size_t>(n), L'\0');
+    ::MultiByteToWideChar(CP_UTF8, 0, s.data(), static_cast<int>(s.size()), &w[0], n);
+    return w;
+}
+
+/// "D:P(A;;GA;;;<this user's SID>)(A;;GA;;;SY)": the pipe is the daemon's
+/// user's and SYSTEM's only. The default named-pipe DACL grants Everyone
+/// read access; this daemon drives the audio path, so nobody else may talk
+/// to it. Empty on failure (the caller then refuses to start).
+std::wstring OwnerOnlySddl() {
+    HANDLE token = nullptr;
+    if (!::OpenProcessToken(::GetCurrentProcess(), TOKEN_QUERY, &token)) return {};
+    DWORD len = 0;
+    ::GetTokenInformation(token, TokenUser, nullptr, 0, &len);
+    std::vector<unsigned char> buf(len);
+    std::wstring sddl;
+    if (len && ::GetTokenInformation(token, TokenUser, buf.data(), len, &len)) {
+        LPWSTR sid = nullptr;
+        if (::ConvertSidToStringSidW(reinterpret_cast<TOKEN_USER*>(buf.data())->User.Sid, &sid)) {
+            sddl = L"D:P(A;;GA;;;" + std::wstring(sid) + L")(A;;GA;;;SY)";
+            ::LocalFree(sid);
+        }
+    }
+    ::CloseHandle(token);
+    return sddl;
+}
+
+/// One pipe instance, overlapped. `first`: FILE_FLAG_FIRST_PIPE_INSTANCE, so
+/// a second daemon (or a test server) on the same name fails instead of
+/// silently sharing it.
+HANDLE CreatePipeInstance(const std::wstring& name, bool first) {
+    const std::wstring sddl = OwnerOnlySddl();
+    if (sddl.empty()) return INVALID_HANDLE_VALUE;
+    PSECURITY_DESCRIPTOR sd = nullptr;
+    if (!::ConvertStringSecurityDescriptorToSecurityDescriptorW(
+            sddl.c_str(), SDDL_REVISION_1, &sd, nullptr))
+        return INVALID_HANDLE_VALUE;
+    SECURITY_ATTRIBUTES sa{ sizeof(sa), sd, FALSE };
+    DWORD open = PIPE_ACCESS_DUPLEX | FILE_FLAG_OVERLAPPED;
+    if (first) open |= FILE_FLAG_FIRST_PIPE_INSTANCE;
+    HANDLE h = ::CreateNamedPipeW(name.c_str(), open,
+                                  PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT |
+                                  PIPE_REJECT_REMOTE_CLIENTS,
+                                  PIPE_UNLIMITED_INSTANCES, 64 * 1024, 64 * 1024, 0, &sa);
+    ::LocalFree(sd);
+    return h;
+}
+
+/// Wait for an overlapped operation, or for `stop` / `timeoutMs`. On a stop
+/// or a timeout the I/O is cancelled and false returned; `bytes` gets the
+/// count on success.
+bool WaitIo(HANDLE h, OVERLAPPED& ov, HANDLE stop, DWORD timeoutMs, DWORD& bytes) {
+    HANDLE events[2] = { ov.hEvent, stop };
+    const DWORD r = ::WaitForMultipleObjects(2, events, FALSE, timeoutMs);
+    if (r == WAIT_OBJECT_0)
+        return ::GetOverlappedResult(h, &ov, &bytes, FALSE) != FALSE;
+    ::CancelIoEx(h, &ov);
+    ::GetOverlappedResult(h, &ov, &bytes, TRUE);   // let the cancel finish before `ov` goes away
+    return false;
+}
+
+/// Write it all; false if the client went away or stopped reading for 2 s
+/// (it would otherwise wedge this thread, and Stop()'s join with it).
+bool PipeWriteAll(HANDLE h, HANDLE stop, const std::string& s) {
+    OVERLAPPED ov{};
+    ov.hEvent = ::CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    size_t sent = 0;
+    bool ok = true;
+    while (ok && sent < s.size()) {
+        ::ResetEvent(ov.hEvent);
+        DWORD n = 0;
+        const DWORD chunk = static_cast<DWORD>(std::min<size_t>(s.size() - sent, 1u << 20));
+        if (!::WriteFile(h, s.data() + sent, chunk, nullptr, &ov) &&
+            ::GetLastError() != ERROR_IO_PENDING) { ok = false; break; }
+        ok = WaitIo(h, ov, stop, 2000, n) && n > 0;
+        sent += n;
+    }
+    ::CloseHandle(ov.hEvent);
+    return ok;
+}
+#endif
+
 #ifndef _WIN32
 /// Write the whole buffer, looping over partial writes. Returns false if the
 /// peer went away or stopped reading. ::write() on a socket is permitted to
@@ -348,17 +445,40 @@ bool WriteAll(int fd, const char* data, size_t len) {
 
 // ── IpcServer ────────────────────────────────────────────────────────────────
 
-IpcServer::IpcServer(EqState* state) : m_state(state) {}
+IpcServer::IpcServer(EqState* state)
+#ifdef _WIN32
+    : m_state(state), m_endpoint(kPipeName) {}
+#else
+    : m_state(state), m_endpoint(kSocketPath) {}
+#endif
 
 IpcServer::~IpcServer() { Stop(); }
 
 bool IpcServer::Start() {
 #ifdef _WIN32
-    std::cerr << "[IPC] Windows named pipe not yet implemented.\n";
-    return false;
+    if (m_running.load()) return true;
+    // The first instance is created here, not in the accept thread, so a
+    // name already taken (another daemon) fails Start() itself.
+    HANDLE first = CreatePipeInstance(Widen(m_endpoint), true);
+    if (first == INVALID_HANDLE_VALUE) {
+        std::cerr << "[IPC] CreateNamedPipe " << m_endpoint << " failed (error "
+                  << ::GetLastError() << "): is another eq-daemon running?\n";
+        return false;
+    }
+    m_stopEvent = ::CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    if (!m_stopEvent) {
+        ::CloseHandle(first);
+        return false;
+    }
+    m_nextPipe = first;
+    m_running = true;
+    m_thread  = std::thread(&IpcServer::AcceptLoop, this);
+    std::cout << "[IPC] Listening on " << m_endpoint << "\n";
+    return true;
 #else
+    const char* path = m_endpoint.c_str();
     // Remove stale socket file.
-    ::unlink(kSocketPath);
+    ::unlink(path);
 
     m_listenFd = ::socket(AF_UNIX, SOCK_STREAM, 0);
     if (m_listenFd < 0) {
@@ -368,7 +488,7 @@ bool IpcServer::Start() {
 
     sockaddr_un addr{};
     addr.sun_family = AF_UNIX;
-    std::strncpy(addr.sun_path, kSocketPath, sizeof(addr.sun_path) - 1);
+    std::strncpy(addr.sun_path, path, sizeof(addr.sun_path) - 1);
 
     if (::bind(m_listenFd, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) < 0) {
         std::perror("[IPC] bind");
@@ -380,7 +500,7 @@ bool IpcServer::Start() {
     // Restrict the socket to the owning user. A Unix socket created under the
     // process umask is commonly world-writable, which would let any local
     // account drive this daemon's audio processing.
-    if (::chmod(kSocketPath, S_IRUSR | S_IWUSR) < 0)
+    if (::chmod(path, S_IRUSR | S_IWUSR) < 0)
         std::perror("[IPC] chmod (continuing)");
 
     if (::listen(m_listenFd, 8) < 0) {
@@ -407,7 +527,7 @@ bool IpcServer::Start() {
 
     m_running = true;
     m_thread  = std::thread(&IpcServer::AcceptLoop, this);
-    std::cout << "[IPC] Listening on " << kSocketPath << "\n";
+    std::cout << "[IPC] Listening on " << m_endpoint << "\n";
     return true;
 #endif
 }
@@ -416,7 +536,11 @@ void IpcServer::Stop() {
     if (!m_running.exchange(false) && !m_thread.joinable())
         return;  // never started, or already stopped
 
-#ifndef _WIN32
+#ifdef _WIN32
+    // 1. Wake the accept loop and every client: all of them wait on this
+    //    event beside their own I/O, and cancel that I/O when it fires.
+    if (m_stopEvent) ::SetEvent(static_cast<HANDLE>(m_stopEvent));
+#else
     // 1. Wake the accept loop. Note we do NOT close m_listenFd yet: the
     //    accept thread is still polling it, and closing a descriptor another
     //    thread is using is a use-after-free in disguise (the number can be
@@ -450,11 +574,14 @@ void IpcServer::Stop() {
     if (m_listenFd >= 0) {
         ::close(m_listenFd);
         m_listenFd = -1;
-        ::unlink(kSocketPath);
+        ::unlink(m_endpoint.c_str());
     }
     for (int& fd : m_wakePipe) {
         if (fd >= 0) { ::close(fd); fd = -1; }
     }
+#else
+    if (m_nextPipe) { ::CloseHandle(static_cast<HANDLE>(m_nextPipe)); m_nextPipe = nullptr; }
+    if (m_stopEvent) { ::CloseHandle(static_cast<HANDLE>(m_stopEvent)); m_stopEvent = nullptr; }
 #endif
 }
 
@@ -505,11 +632,102 @@ void IpcServer::AcceptLoop() {
             m_clients.push_back(std::move(entry));
         }
     }
+#else
+    const std::wstring name = Widen(m_endpoint);
+    HANDLE stop = static_cast<HANDLE>(m_stopEvent);
+    OVERLAPPED ov{};
+    ov.hEvent = ::CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    while (m_running.load()) {
+        HANDLE pipe = static_cast<HANDLE>(m_nextPipe);
+        if (!pipe || pipe == INVALID_HANDLE_VALUE) {
+            // Creating the next instance failed (out of handles?): retry
+            // rather than spin, and never stop listening for good.
+            if (::WaitForSingleObject(stop, 500) == WAIT_OBJECT_0) break;
+            HANDLE h = CreatePipeInstance(name, false);
+            m_nextPipe = (h == INVALID_HANDLE_VALUE) ? nullptr : h;
+            continue;
+        }
+        ::ResetEvent(ov.hEvent);
+        bool connected = false;
+        if (::ConnectNamedPipe(pipe, &ov)) {
+            connected = true;
+        } else {
+            const DWORD err = ::GetLastError();
+            if (err == ERROR_PIPE_CONNECTED) {
+                connected = true;               // the client was quicker than us
+            } else if (err == ERROR_IO_PENDING) {
+                DWORD ignored = 0;
+                HANDLE events[2] = { ov.hEvent, stop };
+                const DWORD r = ::WaitForMultipleObjects(2, events, FALSE, 200);
+                ReapFinishedClients();
+                if (r == WAIT_OBJECT_0) {
+                    connected = ::GetOverlappedResult(pipe, &ov, &ignored, FALSE) != FALSE;
+                } else if (r == WAIT_TIMEOUT) {
+                    // Keep the pending connect: a later wait picks it up.
+                    // (Re-issuing ConnectNamedPipe on a pending instance is
+                    // an error, so wait on the same OVERLAPPED again.)
+                    while (m_running.load()) {
+                        const DWORD r2 = ::WaitForMultipleObjects(2, events, FALSE, 200);
+                        ReapFinishedClients();
+                        if (r2 == WAIT_TIMEOUT) continue;
+                        if (r2 == WAIT_OBJECT_0)
+                            connected = ::GetOverlappedResult(pipe, &ov, &ignored, FALSE) != FALSE;
+                        break;
+                    }
+                }
+                if (!connected) {
+                    ::CancelIoEx(pipe, &ov);
+                    ::GetOverlappedResult(pipe, &ov, &ignored, TRUE);
+                }
+            }
+        }
+        if (!m_running.load()) break;
+        if (!connected) {
+            // A client that connected and left before we saw it, or an
+            // error: recycle the instance.
+            ::DisconnectNamedPipe(pipe);
+            continue;
+        }
+        // Hand this instance to a client thread; listen on a fresh one.
+        HANDLE h = CreatePipeInstance(name, false);
+        m_nextPipe = (h == INVALID_HANDLE_VALUE) ? nullptr : h;
+        auto entry = std::make_unique<ClientThread>();
+        ClientThread* raw = entry.get();
+        raw->thread = std::thread([this, pipe, raw]() {
+            HandleClient(reinterpret_cast<intptr_t>(pipe));
+            raw->done.store(true, std::memory_order_release);
+        });
+        {
+            std::lock_guard<std::mutex> lock(m_clientsMutex);
+            m_clients.push_back(std::move(entry));
+        }
+    }
+    ::CloseHandle(ov.hEvent);
 #endif
 }
 
-void IpcServer::HandleClient(int fd) {
+bool IpcServer::DrainLines(std::string& buf,
+                           const std::function<bool(const std::string&)>& write) {
+    size_t pos;
+    while ((pos = buf.find('\n')) != std::string::npos) {
+        std::string line = buf.substr(0, pos);
+        buf.erase(0, pos + 1);
+        if (!line.empty() && line.back() == '\r') line.pop_back();   // a CRLF client
+        if (!write(ProcessCommand(line)))
+            return false;  // client likely gone
+    }
+    // A client that never sends a newline would otherwise grow `buf`
+    // without limit -- an unauthenticated local memory-exhaustion DoS.
+    if (buf.size() > kMaxLineBytes) {
+        write(ErrResponse("command line too long"));
+        return false;
+    }
+    return true;
+}
+
+void IpcServer::HandleClient(intptr_t handle) {
 #ifndef _WIN32
+    const int fd = static_cast<int>(handle);
     // Bounded blocking reads so this thread notices Stop() and can be joined
     // instead of sitting in read() forever on an idle connection. The send
     // timeout matters for the same reason: a peer that connects and then never
@@ -536,30 +754,38 @@ void IpcServer::HandleClient(int fd) {
         buf.append(tmp, static_cast<size_t>(n));
 
         // Process complete newline-delimited lines.
-        size_t pos;
-        bool disconnect = false;
-        while ((pos = buf.find('\n')) != std::string::npos) {
-            std::string line = buf.substr(0, pos);
-            buf.erase(0, pos + 1);
-            std::string resp = ProcessCommand(line);
-            if (!WriteAll(fd, resp.c_str(), resp.size())) {
-                disconnect = true;  // client likely gone
-                break;
-            }
-        }
-        if (disconnect) break;
-
-        // A client that never sends a newline would otherwise grow `buf`
-        // without limit -- an unauthenticated local memory-exhaustion DoS.
-        if (buf.size() > kMaxLineBytes) {
-            std::string resp = ErrResponse("command line too long");
-            WriteAll(fd, resp.c_str(), resp.size());
+        if (!DrainLines(buf, [fd](const std::string& resp) {
+                return WriteAll(fd, resp.c_str(), resp.size());
+            }))
             break;
-        }
     }
     ::close(fd);
 #else
-    (void)fd;
+    HANDLE pipe = reinterpret_cast<HANDLE>(handle);
+    HANDLE stop = static_cast<HANDLE>(m_stopEvent);
+    OVERLAPPED ov{};
+    ov.hEvent = ::CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    std::string buf;
+    std::vector<char> tmp(64 * 1024);
+    while (m_running.load()) {
+        ::ResetEvent(ov.hEvent);
+        DWORD n = 0;
+        if (!::ReadFile(pipe, tmp.data(), static_cast<DWORD>(tmp.size()), nullptr, &ov) &&
+            ::GetLastError() != ERROR_IO_PENDING)
+            break;                                   // client closed (ERROR_BROKEN_PIPE)
+        if (!WaitIo(pipe, ov, stop, INFINITE, n) || n == 0)
+            break;                                   // stopping, or the client went away
+        buf.append(tmp.data(), n);
+        if (!DrainLines(buf, [pipe, stop](const std::string& resp) {
+                return PipeWriteAll(pipe, stop, resp);
+            }))
+            break;
+    }
+    ::CloseHandle(ov.hEvent);
+    // Close, not DisconnectNamedPipe: that discards replies the client has
+    // not read yet (the "command line too long" one, say); after a plain
+    // close the client reads them, then gets ERROR_BROKEN_PIPE.
+    ::CloseHandle(pipe);
 #endif
 }
 
@@ -643,15 +869,35 @@ std::string IpcServer::ProcessCommand(const std::string& line) {
             return ErrResponse("taps array exceeds max length (" + std::to_string(EqState::kMaxFirTaps) + ")");
         if (!AllFinite(taps))
             return ErrResponse("taps contains a non-finite value");
-        m_state->SetImpulseResponse(taps.data(), static_cast<uint32_t>(taps.size()));
+        // Taps carry no rate: record the one they were designed for. A sender
+        // that states it ("sample_rate") is refused on a mismatch; otherwise
+        // the graph's current rate is assumed. The backend drops the FIR if
+        // the graph has moved to another rate by the time it installs it.
+        const float graphRate = m_state->sample_rate.load();
+        float firRate = graphRate;
+        if (line.find("\"sample_rate\"") != std::string::npos) {
+            const float stated = JsonGetFloat(line, "sample_rate", -1.f);
+            if (!(stated > 0.f) || !std::isfinite(stated))
+                return ErrResponse("invalid sample_rate");
+            if (EqState::FirRateConflicts(stated, graphRate))
+                return ErrResponse("FIR designed for " + std::to_string(static_cast<long>(stated)) +
+                                   " Hz, graph runs at " + std::to_string(static_cast<long>(graphRate)) + " Hz");
+            firRate = stated;
+        }
+        m_state->SetImpulseResponse(taps.data(), static_cast<uint32_t>(taps.size()), firRate);
         m_state->current_fir_length = static_cast<uint32_t>(taps.size());
-        std::cout << "[IPC] set_fir applied (" << taps.size() << " taps)\n";
+        m_state->fir_rate.store(firRate);
+        m_state->fir_dropped_for_rate.store(0.f);
+        std::cout << "[IPC] set_fir applied (" << taps.size() << " taps, designed for "
+                  << firRate << " Hz)\n";
         return OkResponse();
     }
 
     if (cmd == "clear_fir") {
         m_state->ClearImpulseResponse();
         m_state->current_fir_length = 0;
+        m_state->fir_rate.store(0.f);
+        m_state->fir_dropped_for_rate.store(0.f);
         std::cout << "[IPC] clear_fir applied\n";
         return OkResponse();
     }
@@ -667,7 +913,14 @@ std::string IpcServer::ProcessCommand(const std::string& line) {
            << ",\"enabled\":"   << (m_state->enabled.load() ? "true" : "false")
            << ",\"sample_rate\":" << m_state->sample_rate.load()
            << ",\"channels\":"  << m_state->channels.load()
-           << ",\"fir_length\":" << m_state->current_fir_length
+           << ",\"fir_length\":" << m_state->current_fir_length.load()
+           << ",\"fir\":{\"taps\":" << m_state->current_fir_length.load()
+           << ",\"sample_rate\":" << m_state->fir_rate.load()
+           << ",\"dropped_for_rate\":" << m_state->fir_dropped_for_rate.load() << "}"
+           << ",\"running\":" << (m_state->running.load() ? "true" : "false")
+           << ",\"underruns\":" << m_state->underruns.load()
+           << ",\"overruns\":" << m_state->overruns.load()
+           << ",\"latency_frames\":" << m_state->latency_frames.load()
            << ",\"curve\":\"" << (m_state->current_is_filters ? "filters" : "bands") << "\""
            << ",\"filters\":[";
         if (m_state->current_is_filters) {

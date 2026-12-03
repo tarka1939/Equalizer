@@ -285,9 +285,60 @@ void EqState_SetImpulseResponseTruncatesOversizedInput() {
     CHECK(state.pending_ir.size() == eq::EqState::kMaxFirTaps);
 }
 
+// ── FIR design rate ─────────────────────────────────────────────────────
+
+void EqState_FirRateConflictsOnlyOnAStatedDifferentRate() {
+    using eq::EqState;
+    CHECK(EqState::FirRateConflicts(48000.f, 48000.f) == false);
+    CHECK(EqState::FirRateConflicts(48000.f, 44100.f) == true);
+    CHECK(EqState::FirRateConflicts(44100.f, 96000.f) == true);
+    CHECK(EqState::FirRateConflicts(0.f, 44100.f) == false);   // not stated
+    CHECK(EqState::FirRateConflicts(48000.f, 0.f) == false);
+}
+
+void EqState_ImpulseResponseCarriesItsDesignRateToTheConsumer() {
+    eq::EqState state;
+    std::array<float, 2> taps{ 0.9f, -0.3f };
+    state.SetImpulseResponse(taps.data(), 2, 44100.f);
+
+    std::vector<float> out;
+    uint32_t len = 0;
+    float rate = 0.f;
+    CHECK(state.ConsumePendingIr(out, len, rate) == true);
+    CHECK(len == 2u);
+    CHECK(rate == 44100.f);
+
+    // Without a rate the consumer sees 0 ("not stated"), never a conflict.
+    state.SetImpulseResponse(taps.data(), 2);
+    CHECK(state.ConsumePendingIr(out, len, rate) == true);
+    CHECK(rate == 0.f);
+}
+
+void EqState_DroppingTheFirForARateChangeIsReportedUntilTheNextFir() {
+    eq::EqState state;
+    state.NoteFirInstalled(16384, 48000.f);
+    CHECK(state.current_fir_length.load() == 16384u);
+    CHECK(state.fir_rate.load() == 48000.f);
+    CHECK(state.fir_dropped_for_rate.load() == 0.f);
+
+    // What the backend does when the graph moves to 44.1 kHz.
+    CHECK(eq::EqState::FirRateConflicts(state.fir_rate.load(), 44100.f));
+    state.NoteFirDropped(state.fir_rate.load());
+    CHECK(state.current_fir_length.load() == 0u);
+    CHECK(state.fir_rate.load() == 0.f);
+    CHECK(state.fir_dropped_for_rate.load() == 48000.f);
+
+    state.NoteFirInstalled(4096, 44100.f);
+    CHECK(state.current_fir_length.load() == 4096u);
+    CHECK(state.fir_dropped_for_rate.load() == 0.f);
+}
+
 }  // namespace
 
 int main() {
+    RUN_TEST(EqState_FirRateConflictsOnlyOnAStatedDifferentRate);
+    RUN_TEST(EqState_ImpulseResponseCarriesItsDesignRateToTheConsumer);
+    RUN_TEST(EqState_DroppingTheFirForARateChangeIsReportedUntilTheNextFir);
     RUN_TEST(EqState_DefaultsAreSane);
     RUN_TEST(EqState_SetGainsMarksDirtyAndStoresPending);
     RUN_TEST(EqState_ConsumePendingReturnsTrueOnceThenFalse);

@@ -96,8 +96,8 @@ Key facts:
 - The APO and the daemon are **independent**. They share no process, state
   or IPC; each links `DSP/` directly.
 - The GUI's equalizer sliders and `eq-curvegen send` talk **only to the
-  daemon**. On Windows the IPC is a stub on both ends, so the sliders control
-  nothing there.
+  daemon**: a Unix socket on Linux, the named pipe `\\.\pipe\eq-daemon` on
+  Windows.
 - The path that works end to end on Windows today goes around both engines:
   CurveGen writes an **Equalizer APO config**, and Equalizer APO applies it.
   The GUI's Measure & Test and EQ tabs use this path.
@@ -185,8 +185,12 @@ Details: [`ARCHITECTURE.md`](ARCHITECTURE.md) §3 and §7.1/§7.7,
 
   The sample rate is read from the graph clock, and the bands are redesigned
   whenever it changes. Built and tested against PipeWire 1.0.5.
-- **Windows:** the WASAPI backend is a stub, and so is the named-pipe IPC. The
-  binary builds, starts and exits with code 1.
+- **Windows:** a WASAPI bridge between two devices: it captures the
+  loopback of a source output (ideally a virtual cable that apps play to),
+  equalises it and renders it to the DAC. A drift buffer sits between the
+  two clocks (`--latency-ms`, underruns and overruns in `get_state`). IPC
+  over a named pipe. Unit- and IPC-tested; not yet measured on real audio
+  (`LIVE_TEST_PLAN.md` L7).
 - **macOS:** there is no backend; the target is skipped.
 
 **IPC protocol:** newline-delimited JSON over the Unix socket
@@ -312,7 +316,7 @@ Details: [`ARCHITECTURE.md`](ARCHITECTURE.md) §6,
 `cd GUI && dotnet run`. There are three tabs:
 
 - **Equalizer:** 10 sliders (±12 dB), preamp and on/off, sent to the daemon.
-  This works on Linux only; on Windows the IPC is a stub.
+  Needs a running `eq-daemon` (Linux or Windows).
 - **Measure & Test:** runs the live tests L2 (digital loopback) and L3
   (acoustic loop) from buttons, and plots each tool's report. Steps:
   setup → devices → level check → capture → method comparison → curve and
@@ -400,7 +404,7 @@ Details: [`TEST_PLAN.md`](TEST_PLAN.md) phase 3,
 
 | Level | What | Where |
 |---|---|---|
-| Unit | DSP maths, PartitionedConvolver, OverlapAdd, EqPipeline, APO block maths, EqState, IPC over a real socket, WASAPI stub (ctest); COM and registry (Visual Studio projects); CurveGen (pytest); GUI view models and services (xUnit) | every machine |
+| Unit | DSP maths, PartitionedConvolver, OverlapAdd, EqPipeline, APO block maths, EqState, IPC over a real socket (POSIX) or named pipe (Windows), the WASAPI drift buffer and device matching (ctest); the real daemon with `--no-audio` (pytest, xUnit); COM and registry (Visual Studio projects); CurveGen (pytest); GUI view models and services (xUnit) | every machine |
 | L0 | Inventory: devices, installed APOs, registry | test machine |
 | L1 | The offline gate: everything above passes | test machine, VMs |
 | L2 | **Digital loopback:** play through the live Windows engine and capture after the APOs. This checks that Equalizer APO applies each CurveGen config exactly; the pass mark is 0.25 dB. | host, `eq-win` VM |
@@ -408,6 +412,7 @@ Details: [`TEST_PLAN.md`](TEST_PLAN.md) phase 3,
 | L4 | The in-repo APO inside `audiodg.exe`, measured by loopback | host (admin), `eq-win` VM |
 | L5 | The daemon in a live PipeWire graph; the pass mark is 0.05 dB from the model | `eq-linux` VM |
 | L6 | GUI smoke test on the Windows desktop | not yet run |
+| L7 | eq-daemon on Windows (WASAPI): transparency, a curve, a FIR, drift, recovery, the GUI flow | not yet run |
 
 The VMs are disposable VirtualBox machines, restored from a clean snapshot
 for every run: `python vm/linux/run_tests.py` and
@@ -466,10 +471,10 @@ Defects found by these runs and fixed (numbered F1–F22 in
   precise FIR plus IIR for shelves and wide bells; the steps there (a
   longer partitioned FIR, done; auto-EQ as FIR; optional mixed-phase
   correction with a latency budget) are in `ARCHITECTURE.md` §6.4.
-- **Windows:** the daemon's WASAPI backend and both ends of the named-pipe IPC
-  are stubs, so the GUI's Equalizer tab controls nothing on Windows. The
-  in-repo APO has no IPC; it reads its curve from a preset file
-  (`ARCHITECTURE.md` §3).
+- **Windows:** the daemon equalises one device's output into another, not
+  the whole system (that is what an APO does), and its streaming has not
+  been measured yet (`LIVE_TEST_PLAN.md` L7). The in-repo APO has no IPC;
+  it reads its curve from a preset file (`ARCHITECTURE.md` §3).
 - **macOS:** no audio backend.
 - **The 1 kHz reference:** a defect exactly at 1 kHz is invisible to the
   correction, by construction.

@@ -117,6 +117,7 @@ Equalizer APO does run there.
 | L4 | **In-repo `Equalizer.dll` processes live audio** | agent, in the `eq-win` VM | ✅ pass in `eq-win` with the legacy `,5` key, 0.014 dB — after fixing F15–F17 (Run 4); composite key alone not loaded; ✅ **pass on the host DC04U, 0.014 dB** (Run 6) |
 | L5 | Linux daemon: first compile, then a live PipeWire graph | agent, in the `eq-linux` VM | ✅ pass — after fixing F8–F10 (`TEST_RESULTS.md` Run 3) |
 | L6 | GUI smoke on Windows | agent | ⏳ |
+| L7 | **eq-daemon on Windows** (WASAPI): transparency, a curve, a FIR, drift, recovery, the GUI flow | you (routing) → agent | ⏳ not run — routing (virtual cable or a second output) to be chosen |
 
 ---
 
@@ -154,7 +155,7 @@ what proves it *runs*.
 `TEST_PLAN.md` phases 0–2, unchanged. Nothing below is worth running if this
 is red. Current expected numbers: ctest **7/7**, four DLL configurations,
 **28** + **42** Windows checks, pytest **188 passed, 2 warnings**, GUI 0/0,
-`eq-daemon` exits 1 on the IPC stub, Phase 2 synthetic curve
+`eq-daemon --no-audio` answers on its pipe (`build.ps1 -Test` runs that), Phase 2 synthetic curve
 **−9.01 dB @ 125 Hz / +4.84 dB @ 2 kHz / preamp −4.07 dB**.
 
 Requires `pip install soundcard sounddevice` in the venv for everything below.
@@ -476,11 +477,48 @@ goes to `pw_live_test.json` in the run's results folder.
 
 `dotnet run` from `GUI/`: the window opens; a preset written by
 `eq-curvegen measure` loads and moves the ten sliders to its gains; **Connect**
-fails with a clear message (expected, the Windows IPC is a stub on both ends —
-`ARCHITECTURE.md` §7.2). The **Measure & Test** and **EQ** tabs render
+reaches an `eq-daemon` that is running (named pipe, `ARCHITECTURE.md` §7.2)
+and fails with a clear message when none is. The **Measure & Test** and **EQ** tabs render
 without starting any tool or playing anything; their logic is covered by
 `dotnet test GUI.Tests` (a fake process runner and temp folders stand in for
 Python and Equalizer APO's config folder).
+
+### L7 — eq-daemon on Windows (WASAPI) [you: routing → agent]
+
+The goal is to run every later live test through `eq-daemon` instead of
+Equalizer APO. The backend (`ARCHITECTURE.md` §4.3) captures the loopback of
+a **source** output and renders to a **sink** output, so a test needs two
+playback devices, and the source should be one nobody listens to:
+
+- **A — virtual cable (recommended).** VB-CABLE's "CABLE Input" as the
+  source, the DAC as the sink. Installing VB-CABLE is a driver install:
+  **only with your approval**, from vb-audio.com.
+- **B — no new driver.** A second real output as the source (e.g. the
+  Realtek speakers, turned down) and the DAC as the sink. It is not yet
+  known whether Windows' loopback of a muted endpoint carries the signal
+  (it is taken before the volume, but check in L7.1).
+
+Nothing here touches Equalizer APO's `config.txt` or the registry; the daemon
+is an ordinary user process, and **Restore / stop eq-daemon** (GUI) or
+closing it ends the test. Levels start at −30 dBFS as everywhere else.
+
+```cmd
+dist\bin\eq-daemon.exe --list-devices
+dist\bin\eq-daemon.exe --source "CABLE Input" --sink "DAC name" --latency-ms 40
+```
+
+| Step | Pass criterion |
+|---|---|
+| L7.0 Devices | `--list-devices` lists both; the daemon starts, `get_state` shows `"running": true`, the stream rate and channels, `underruns` 0 |
+| L7.1 Transparency | bypassed (`set_enabled false`): `loopback.py --device SOURCE --record SINK --daemon` flat within 0.25 dB on both channels, offset ≈ 0 (Windows' own resampling, if the two devices differ in rate, shows here) |
+| L7.2 A curve | `eq-curvegen send --preset P` (version 2: PK, shelves, per-channel), then `loopback.py ... --daemon --expect-preset P`: max \|error\| ≤ 0.25 dB, offset within ±0.05 dB, as L2.2 |
+| L7.3 A FIR | a preset with the curve layer's FIR at the stream rate: same criterion; one at another rate is refused by `send` and by the daemon, which is left as it was |
+| L7.4 Drift | 10 minutes of programme: `underruns` and `overruns` per minute recorded; `loopback.py --daemon` retakes any take during which either moved, so no glitch reaches a result |
+| L7.5 Recovery | the sink unplugged and plugged back (or its format changed in Sound settings): the daemon reopens it within ~1 s, the curve still applied |
+| L7.6 GUI | Measure & Test, engine **eq-daemon**: Start session (bypass) → measure before → generate → Apply → measure after → compare, the same flow as with Equalizer APO; the EQ tab's **Apply to eq-daemon** lands in the same daemon |
+
+Status: **not run.** The backend has unit tests and `--no-audio` IPC tests
+only; L7 is its first contact with real streams.
 
 ---
 

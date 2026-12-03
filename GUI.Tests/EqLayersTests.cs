@@ -260,6 +260,45 @@ public class EqLayersTests : IDisposable
     }
 
     [Fact]
+    public async Task TheSilenceAndTheNoiseThreshold_ReachEveryTool_AndAreRemembered()
+    {
+        var vm = Vm();
+        vm.SilenceS = 4.5;
+        vm.MinSnrDb = 20;
+        vm.Eq.IrPath = Ir();
+        await vm.Eq.AutoEqAsync();
+        Assert.Equal("20", FakeRunner.Arg(Assert.Single(_runner.Calls), "--min-snr"));
+
+        var svc = vm.Service;
+        var fake = _runner.Behaviour;
+        _runner.Behaviour = _ => new ProcessResult(1, "", "", false);   // only the arguments matter here
+        _runner.Calls.Clear();
+        await svc.CaptureAsync("before", "Spk", "Mic", 0.03, "L", 1, null, 6, null, CancellationToken.None);
+        var cap = Assert.Single(_runner.Calls);
+        Assert.Equal("4.5", FakeRunner.Arg(cap, "--silence"));
+        Assert.Equal("20", FakeRunner.Arg(cap, "--min-snr"));
+
+        _runner.Calls.Clear();
+        await svc.GenerateCurveAsync(new Dictionary<string, string> { ["L"] = Ir() },
+                                     new CurveOptions("parametric", false, 6, false), null, 6, null,
+                                     CancellationToken.None);
+        Assert.Equal("20", FakeRunner.Arg(_runner.Calls[0], "--min-snr"));
+        _runner.Behaviour = fake;
+
+        // Out of range is clamped, 0 (no dead zones) is allowed; both are saved.
+        vm.SilenceS = 0.1;
+        Assert.Equal(0.5, vm.SilenceS);
+        vm.MinSnrDb = 0;
+        Assert.Equal(0, vm.MinSnrDb);
+        await vm.Eq.AutoEqAsync();                 // settings are saved when an action starts
+        Assert.Equal("0", FakeRunner.Arg(_runner.Calls.Last(), "--min-snr"));
+        var again = Vm();
+        Assert.Equal(0.5, again.SilenceS);
+        Assert.Equal(0, again.MinSnrDb);
+        Assert.Equal(0, again.Service.MinSnrDb);
+    }
+
+    [Fact]
     public async Task AutoEq_InverseModeAndFitSmoothingReachTheCli()
     {
         var vm = Vm();
@@ -286,6 +325,30 @@ public class EqLayersTests : IDisposable
         call = Assert.Single(_runner.Calls);
         Assert.Equal("parametric", FakeRunner.Arg(call, "--mode"));
         Assert.Equal("24", FakeRunner.Arg(call, "--fit-smoothing"));
+        Assert.Null(FakeRunner.Arg(call, "--notch-depth"));            // inverse mode only
+        Assert.False(vm.Eq.AutoIsInverse);
+
+        _runner.Calls.Clear();
+        vm.Eq.AutoModeIndex = 2;
+        Assert.True(vm.Eq.AutoIsInverse);
+        Assert.Equal(6, vm.Eq.NotchDepthDb);
+        vm.Eq.NotchDepthDb = 0;                                         // fill every dip
+        await vm.Eq.AutoEqAsync();
+        Assert.Equal("0", FakeRunner.Arg(Assert.Single(_runner.Calls), "--notch-depth"));
+        vm.Eq.NotchDepthDb = 99;
+        Assert.Equal(40, vm.Eq.NotchDepthDb);
+    }
+
+    [Fact]
+    public void ThePlotModel_ReadsShadedSpans()
+    {
+        var spec = System.Text.Json.JsonSerializer.Deserialize<PlotSpec>(
+            "{\"title\":\"EQ layers\",\"series\":[],\"spans\":[{\"x0\":10,\"x1\":42,\"kind\":\"dead\"," +
+            "\"label\":\"not corrected\"},{\"x0\":2700,\"x1\":2900,\"kind\":\"notch\",\"label\":\"notch\"}]}")!;
+        Assert.Equal(2, spec.Spans.Count);
+        Assert.Equal(("dead", 10.0, 42.0), (spec.Spans[0].Kind, spec.Spans[0].X0, spec.Spans[0].X1));
+        Assert.Equal("notch", spec.Spans[1].Kind);
+        Assert.Empty(System.Text.Json.JsonSerializer.Deserialize<PlotSpec>("{\"title\":\"x\"}")!.Spans);
     }
 
     [Fact]
@@ -469,7 +532,7 @@ public class EqLayersTests : IDisposable
         Assert.Empty(_runner.Calls);
         Assert.Empty(_dialogs.Asked);
         Assert.Empty(daemon.Sent);
-        Assert.Contains("Windows", vm.Eq.Status);
+        Assert.Contains("no transport", vm.Eq.Status);
     }
 
     [Fact]

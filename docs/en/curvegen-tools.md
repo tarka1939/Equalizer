@@ -95,6 +95,20 @@ matters. Aim for an input peak near
 flags clipping. If no level gives both adequate peak and SNR, the ambient noise
 floor is too high — measure when it is quieter rather than pushing the level.
 
+Every take starts with 2 s of silence (`capture.SILENCE_S`; `livetest.py
+capture --silence SEC`). Its spectrum against the recording's while the
+signal played goes next to the IR as `<stem>.snr.json`, and the auto-EQ
+(`eq-curvegen eqapo / measure / autoeq`, `--min-snr`, default 10 dB) leaves
+alone every frequency where the speaker was not that far above it.
+Beside the IR, every take also writes `<stem>.played.wav` (the output
+buffer as played: all channels, silence, excitation, pre-EQ) and
+`<stem>.recorded.wav` (the raw input of the microphone's channel), float32
+(`capture.write_signals`); `loopback.py` does the same next to `--json` or
+at `--save PREFIX`, one recording per take.
+`livetest.py capture --min-snr DB` draws the report's dead zones at the
+same threshold (0 = none); the GUI passes one value to all three. Keep the
+sidecar with the IR when you copy or rename one.
+
 Run from this directory: `capture.py` imports `sweep` as a sibling module.
 
 The resulting WAV is an impulse response, so pass `--ir`:
@@ -115,7 +129,16 @@ is kept, so a `Preamp:` line is checked as well:
 python loopback.py --list                                 # endpoints and mix rates
 python loopback.py --device DC04U                         # expect flat: nothing installed
 python loopback.py --device DC04U --expect curve.txt      # expect exactly this config
+# eq-daemon on Windows: play on its source, record its sink, judge against the preset
+python loopback.py --device "CABLE Input" --record DAC --daemon --expect-preset curve.json
 ```
+
+`--record DEVICE` records another output's loopback than the one played on
+(the daemon's sink). `--expect-preset` takes a version-1 or version-2 preset
+(filters with their channels and channel gains, and a FIR, which must be
+for the stream's rate) instead of an Equalizer APO config. `--daemon
+[ENDPOINT]` reads `get_state` before and after each take and retakes any
+take during which the daemon counted an underrun or an overrun.
 
 It exits non-zero unless every point from 30 Hz to 16 kHz is within
 `--tolerance` (0.25 dB). Both streams get a WASAPI buffer as long as the

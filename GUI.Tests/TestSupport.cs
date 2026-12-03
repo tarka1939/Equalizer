@@ -95,9 +95,11 @@ public sealed class FakeDaemon : IDaemonClient
         ChannelGainsDb = channelGainsDb?.ToList();
         return Task.FromResult(true);
     }
-    public Task<bool> SetFirAsync(IReadOnlyList<double> taps, CancellationToken ct = default)
+    public int FirRate { get; private set; }
+    public Task<bool> SetFirAsync(IReadOnlyList<double> taps, int sampleRate = 0, CancellationToken ct = default)
     {
         Sent.Add("set_fir");
+        FirRate = sampleRate;
         if (!Connected) return Task.FromResult(false);
         Fir = taps.ToList();
         return Task.FromResult(true);
@@ -109,12 +111,21 @@ public sealed class FakeDaemon : IDaemonClient
         Fir = null;
         return Task.FromResult(true);
     }
+    public bool? Enabled { get; private set; }
+    public bool Running { get; set; } = true;
+    public Task<bool> SetEnabledAsync(bool enabled, CancellationToken ct = default)
+    {
+        Sent.Add($"set_enabled {(enabled ? "true" : "false")}");
+        if (!Connected) return Task.FromResult(false);
+        Enabled = enabled;
+        return Task.FromResult(true);
+    }
     public Task<DaemonState?> GetStateAsync(CancellationToken ct = default)
     {
         Sent.Add("get_state");
         return Task.FromResult<DaemonState?>(new DaemonState
         {
-            SampleRate = SampleRate, FirLength = Fir?.Count ?? 0,
+            SampleRate = SampleRate, FirLength = Fir?.Count ?? 0, Running = Running, Enabled = Enabled ?? true,
             PreampDb = Preamp ?? 0, Curve = Filters is null ? "bands" : "filters",
             Filters = (Filters ?? new()).Select(f => new DaemonFilter { Type = f.Type, Fc = f.Fc, Q = f.Q, GainDb = f.GainDb, Enabled = f.Enabled }).ToArray(),
         });

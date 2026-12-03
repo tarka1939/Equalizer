@@ -4,9 +4,17 @@
 
 The daemon exposes a JSON-line protocol over:
 - **Linux**: Unix domain socket at `/tmp/eq-daemon.sock`
-- **Windows**: Named pipe `\\.\pipe\eq-daemon`
+- **Windows**: Named pipe `\\.\pipe\eq-daemon` — local clients only, and only
+  the user the daemon runs as (and SYSTEM) may open it. One daemon per name:
+  a second one fails to start.
 
-Each message is a single UTF-8 JSON object followed by `\n`.
+`eq-daemon --ipc PATH` uses another socket path or pipe name (the tests do,
+so a running daemon is never touched). Clients: `curvegen.daemon_ipc`
+(`eq-curvegen send --socket`, `loopback.py --daemon`, or the
+`EQ_DAEMON_ENDPOINT` environment variable) and the GUI's `IpcClient`.
+
+Each message is a single UTF-8 JSON object followed by `\n` (`\r\n` is
+accepted too). One line may be up to 4 MiB, enough for a 65536-tap `set_fir`.
 
 ---
 
@@ -123,12 +131,17 @@ order (FIR runs first, then IIR, when both are configured).
 Taps carry no sample rate. An EQ project's curve layer arrives here as taps
 designed for one rate (a version-2 preset's `"fir"`, through
 `eq-curvegen send` or the GUI), and both senders check `get_state`'s
-`sample_rate` first. If the graph changes rate afterwards, the daemon keeps
-running the same taps (the backend replays them after re-preparing), so
-their response moves in frequency by the ratio of the rates until they are
-sent again.
+`sample_rate` first. The daemon therefore records the rate a FIR was
+designed for: the optional `sample_rate` of `set_fir` (refused with an error
+if it is not the rate `get_state` reports), else the graph's rate when the
+command arrived. If the graph changes rate afterwards, the backend does
+**not** replay taps designed for another rate (their response would move in
+frequency by the ratio of the rates): it clears the FIR stage, logs it, and
+`get_state` reports it (`fir.dropped_for_rate`). The IIR curve is
+redesigned for the new rate as before. Send the FIR again, designed for the
+new rate.
 ```json
-{ "cmd": "set_fir", "taps": [0.5, 0.3, -0.1] }
+{ "cmd": "set_fir", "taps": [0.5, 0.3, -0.1], "sample_rate": 48000 }
 ```
 
 ### `clear_fir`
@@ -157,6 +170,11 @@ Query full current state.
   "sample_rate": 48000,
   "channels": 2,
   "fir_length": 0,
+  "fir": { "taps": 0, "sample_rate": 0, "dropped_for_rate": 0 },
+  "running": true,
+  "underruns": 0,
+  "overruns": 0,
+  "latency_frames": 1920,
   "curve": "filters",
   "filters": [ { "type": "PK", "fc": 1000, "q": 2, "gain_db": 6, "enabled": true,
                  "channels": [0] } ],
@@ -172,6 +190,21 @@ per-channel gains (`[]` for none, and while the curve is bands). The
 top-level `channels` is the stream's channel count. `gains_db` is the last `set_bands` curve either way.
 `fir_length` is the number of taps currently applied by `set_fir` (`0` if
 no FIR is configured, i.e. `clear_fir` was called or it was never set).
+`fir` repeats it as `taps` and adds `sample_rate`, the rate the running FIR
+was designed for (`0` if none), and `dropped_for_rate`: non-zero when the
+backend removed a FIR designed for that rate because the graph moved to
+another one (it stays until the next `set_fir` / `clear_fir`). `fir_length`
+is unchanged and stays `0` after such a drop.
+`running` is true while the backend is moving audio (a PipeWire node in the
+graph, or the WASAPI capture and render streams open); false with
+`--no-audio`, before the first stream opens and while a failed one is being
+reopened. `underruns` and `overruns` count the WASAPI backend's drift-buffer
+events since start-up (a render period with no captured audio to give it,
+and captured audio dropped to bring the buffer back to its target);
+`latency_frames` is that target. All three stay `0` on PipeWire, which has a
+single clock. A client measuring through the daemon should compare the two
+counters before and after a take and discard the take if either moved
+(`loopback.py --daemon` does).
 `sample_rate` is the rate the DSP is currently *designed for*. On PipeWire it
 follows the graph clock: after the graph changes rate, the daemon re-prepares
 and redesigns the curve on its control thread, normally within 200 ms, and

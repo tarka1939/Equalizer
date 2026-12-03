@@ -42,6 +42,10 @@ GUI ich pilnuje, a `GUI.Tests` je utrwala:
     czeka 3 s, aż Equalizer APO go przeładuje.
   - **Restore config.txt** przywraca oryginał.
   - **Zawsze naciśnij Restore przed wyjściem.**
+- **Z eq-daemon jako silnikiem config.txt nie jest w ogóle ruszany.**
+  Start session uruchamia `eq-daemon` (po potwierdzeniu, które wymienia
+  źródło i przetwornik) z obejściem; **Restore / stop eq-daemon** go
+  zatrzymuje, podobnie jak zamknięcie GUI.
 - **Cancel / stop** (prawy dolny róg) zabija działające narzędzie, a z nim
   odtwarzanie.
 
@@ -71,7 +75,7 @@ GUI ich pilnuje, a `GUI.Tests` je utrwala:
 | 2 | Kalibracja mikrofonu | **...** obok *Mic calibration* | Status pokazuje liczbę punktów. Komora bezechowa usuwa pomieszczenie, a nie mikrofon: bez kalibracji wynik koryguje mikrofon + głośnik. |
 | 3 | Poziom | Suwak na −30, potem **Level check** | Szczyt i SNR. Podnoś poziom małymi krokami, tylko jeśli SNR jest słaby. Najpierw sprawdź wzmocnienie wzmacniacza. |
 | 4 | Sesja | **Start test session** | Status pokazuje `live_test.txt: bypass`. |
-| 5 | L3.1 Przed | Kanał *L then R* (*L, R, RL, RR* w interfejsie 4-kanałowym), nagrania 3, **Measure BEFORE** | Powtarzalność PASS: rozrzut ≤ 0,1 dB powyżej 100 Hz. Przestaw mikrofon, gdy GUI o to poprosi. |
+| 5 | L3.1 Przed | Kanał *L then R* (*L, R, RL, RR* w interfejsie 4-kanałowym), nagrania 3, **Measure BEFORE** | Powtarzalność PASS: rozrzut ≤ 0,1 dB powyżej 100 Hz. Przestaw mikrofon, gdy GUI o to poprosi. Każde nagranie zaczyna się od 2 s ciszy (zachowaj ciszę): raport pokazuje ją na tle sygnału, stosunek sygnał-szum dla każdego nagrania i odpowiedź impulsową; poniżej 10 dB SNR jest martwa strefa, której auto-EQ nie koryguje. **Silence (s)** i **Noise threshold (dB SNR)** nad przyciskiem ustawiają jedno i drugie (0 = bez martwych stref); próg stosują też Generate curve i auto-EQ w karcie EQ. |
 | 6 | (opcjonalnie) Metody | **Compare methods**: sweep / MLS / szum | Nałożenie, różnica od sweepu i koherencja dla szumu. Tylko informacyjnie: bez progu zaliczenia. |
 | 7 | Krzywa | Tryb **Auto-EQ** (domyślny), **Generate curve + predicted response** | Wykres przewidywany i RMS. Dla L3.2 i L3.4 uruchom to też raz w trybie **Graphic**. Opcjonalnie: **Target / house curve file** (linie `Hz dB`) zamiast płaskiej; przewidywanie, auto-EQ w zakładce EQ i porównanie AFTER mierzą wtedy odchylenie od niej, a Harman jest pomijany. |
 | 8 | Zastosowanie | **Apply curve** | `live_test.txt: curve ...`. |
@@ -82,6 +86,29 @@ GUI ich pilnuje, a `GUI.Tests` je utrwala:
 
 Przyciski loopbacku (L2.1–L2.4) też potrzebują sesji testowej. L2.3n to
 kontrola negatywna i **ma nie przejść**.
+
+## Silnik pod testem: Equalizer APO albo eq-daemon
+
+**Measure & Test → 6. Engine under test** wybiera, czym krzywa jest
+stosowana ([`LIVE_TEST_PLAN.md`](LIVE_TEST_PLAN.md) L7 dla eq-daemon):
+
+| | Equalizer APO | eq-daemon |
+|---|---|---|
+| Dokąd idzie krzywa | `live_test.txt` (przez `config.txt` sesji) | przez potok nazwany, jako preset w wersji 2 zapisany obok konfiguracji |
+| Urządzenie wyjściowe (krok 1) | przetwornik | **źródło** demona: to, co tam gra, jest korektowane. Urządzenie, którego nikt nie słucha, najlepiej wirtualny kabel |
+| Przetwornik | urządzenie wyjściowe | **eq-daemon renders to** (musi się różnić od urządzenia wyjściowego) |
+| Start session | kopia `config.txt`, include z obejściem | uruchamia `eq-daemon` z obejściem, czeka, aż zgłosi `running` |
+| Bypass / Apply | przepisuje `live_test.txt` | `set_enabled false` / preset, potem `set_enabled true` |
+| Kontrola loopbackiem | nagrywa loopback przetwornika | gra na źródło, nagrywa loopback przetwornika, ocenia go względem presetu; nagranie z underrunem albo overrunem jest powtarzane |
+| Restore | przywraca `config.txt` | zatrzymuje `eq-daemon` |
+
+- **Buffer (ms)** to docelowe opóźnienie demona między dwoma zegarami
+  (domyślnie 40). Zwiększ je, jeśli w logu rosną `underruns`.
+- Rozwijany **eq-daemon log** pokazuje, co wypisał: urządzenia,
+  częstotliwość, odmowy.
+- Silnika nie da się zmienić w trakcie aktywnej sesji; najpierw Restore.
+- **Apply to eq-daemon** z karty EQ wysyła do tego samego demona, a w sesji
+  demona staje się krzywą, z którą porównuje **Measure AFTER**.
 
 ## Zakładka EQ
 
@@ -103,6 +130,13 @@ Niczego nie odtwarza.
     jako linię `GraphicEQ`. Żaden nie został jeszcze zmierzony w
     pomieszczeniu: przed zostawieniem zmierz AFTER (krok 10) z nim i z
     domyślnym dopasowaniem.
+  - **Skip notches (dB, 0 = off)**, tylko inverse: dołek co najmniej tak
+    głęboki względem otoczenia i nie szerszy niż 1/3 oktawy (zwykle
+    znoszenie się ścieżek, którego podbicie nie wypełni) zostaje pominięty.
+    Domyślnie 6.
+  - Wykresy zacieniają to, czego auto-EQ nie rusza: na szaro martwe strefy
+    (opadanie głośnika i miejsca, gdzie pomiar był poniżej progu szumu), na
+    bursztynowo pominięty notch.
   - **Fit to** ustala, jak dokładnie dopasowanie podąża za pomiarem: od 1/3
     do 1/48 oktawy albo zmienne (1/48 w basie, 1/3 powyżej 10 kHz).
     Domyślnie 1/3 dla parametrycznego, 1/12 dla wide + FIR i 1/24 dla
@@ -185,6 +219,15 @@ Pliki projektu:
 - Każdy przebieg dostaje numerowany podfolder z plikami WAV, konfiguracjami,
   `report.json`, `run.json` (wiersz poleceń, kod wyjścia, werdykt) i
   `log.txt` (stdout i stderr).
+- **Każde nagranie zachowuje swoje sygnały, nie tylko odpowiedź impulsową:**
+  `<nagranie>.played.wav` (dokładnie to, co wysłano na wyjście, wszystkie
+  kanały: cisza, sygnał testowy na swoim poziomie, ewentualny pre-EQ) i
+  `<nagranie>.recorded.wav` (surowe wejście z kanału mikrofonu). 32-bitowy float, więc nagranie da się przeanalizować ponownie
+  bez odtwarzania. Kontrola poziomu zapisuje `level.played.wav` /
+  `level.recorded.wav`; kontrola loopbackiem `loopback.played.wav` i
+  `loopback_take<n>.recorded.wav` dla każdego nagrania, także odrzuconych
+  (`recorded` w raporcie to to, które oceniono). Przy 48 kHz nagranie to
+  około 0,2 MB na sekundę.
 - **Open past session...** wczytuje z powrotem wykresy i werdykty każdego
   przebiegu.
 - **Export PNG** zapisuje wykresy wybranego przebiegu do jego folderu, a

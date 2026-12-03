@@ -26,4 +26,8 @@
     <AvaloniaResource Include="Assets\**" />
   </ItemGroup>
 
+  <ItemGroup>
+    <!-- GUI.Tests reach MeasureViewModel.Service (the host the EQ tab shares). -->
+    <InternalsVisibleTo Include="GUI.Tests" />
+  </ItemGroup>
 </Project>

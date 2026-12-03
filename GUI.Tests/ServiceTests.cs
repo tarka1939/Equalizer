@@ -186,6 +186,8 @@ public class LiveTestServiceTests
         Assert.Equal("3", FakeRunner.Arg(call, "--takes"));
         Assert.Equal("cal.txt", FakeRunner.Arg(call, "--mic-cal"));
         Assert.Equal("6", FakeRunner.Arg(call, "--smoothing"));
+        Assert.Equal("2", FakeRunner.Arg(call, "--silence"));       // the defaults
+        Assert.Equal("10", FakeRunner.Arg(call, "--min-snr"));
         Assert.StartsWith(run.Folder, FakeRunner.Arg(call, "--prefix"));
         Assert.Equal(Path.Combine(run.Folder, "report.json"), FakeRunner.Arg(call, "--json"));
     }

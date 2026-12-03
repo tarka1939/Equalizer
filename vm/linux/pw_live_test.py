@@ -804,12 +804,26 @@ def rate_change(rig, record, tol):
     """Force the graph to 44.1 kHz: the daemon must re-Prepare (control thread
     + reconfiguration handshake) and redesign the curve at the new rate."""
     meta = ["pw-metadata", "-n", "settings", "0", "clock.force-rate"]
+    # A FIR designed for the current rate (a unit impulse: audibly nothing).
+    # It must not survive the rate change: taps carry no rate, so replaying
+    # them at 44.1 kHz would be a different filter.
+    fir_rate0 = int(configure(gains=TEST_GAINS, fir=[1.0, 0.0, 0.0, 0.0]).get("sample_rate") or 0)
     subprocess.run([*meta, "44100"], capture_output=True)
     try:
         t0 = time.time()
         while rig.fs != 44100 and time.time() - t0 < 5:
             time.sleep(0.1)
         fs = rig.fs
+        t1, fstate = time.time(), {}
+        while time.time() - t1 < 3:
+            fstate = ipc({"cmd": "get_state"})
+            if int(fstate.get("sample_rate") or 0) == fs:
+                break
+            time.sleep(0.1)
+        fir_info = fstate.get("fir") or {}
+        fir_dropped = (fstate.get("fir_length") == 0
+                       and fir_info.get("taps") == 0
+                       and int(fir_info.get("dropped_for_rate") or 0) == fir_rate0 != fs)
         configure(gains=TEST_GAINS)
         # The daemon picks the new graph rate up from the clock and re-prepares
         # on its control thread (<= 200 ms); get_state reports the rate it has
@@ -827,8 +841,10 @@ def rate_change(rig, record, tol):
         ch48 = compare(rec, sig, fs, lambda f: eq_db(f, 48000, TEST_GAINS), tol)
         applied = int(state.get("sample_rate") or 0)
         record("L5.4h graph rate change to 44.1 kHz",
-               fs == 44100 and applied == fs and all(c["pass"] for c in ch),
+               fs == 44100 and applied == fs and all(c["pass"] for c in ch)
+               and fir_dropped,
                graph_rate=fs, daemon_reported_rate=applied,
+               fir_designed_for=fir_rate0, fir_state_after=fir_info,
                seconds_to_apply=round(t_apply, 2),
                err_vs_48k_design_db=round(max(c["max_abs_err_db"] for c in ch48), 3),
                channels=ch)

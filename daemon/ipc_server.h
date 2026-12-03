@@ -1,6 +1,7 @@
 #pragma once
 #include "eq_state.h"
 #include <atomic>
+#include <cstdint>
 #include <functional>
 #include <memory>
 #include <mutex>
@@ -13,7 +14,9 @@ namespace eq {
 /// JSON-line IPC server.
 ///
 /// - Linux/Mac: Unix domain socket at /tmp/eq-daemon.sock
-/// - Windows:   Named pipe \\.\pipe\eq-daemon
+/// - Windows:   Named pipe \\.\pipe\eq-daemon (overlapped I/O, one
+///              instance per client, local clients only, owner + SYSTEM
+///              only; a second daemon's Start() fails on the first instance)
 ///
 /// Each connection is handled in a separate thread.  Commands are
 /// processed synchronously; the response is written before the next
@@ -45,6 +48,11 @@ public:
     static constexpr const char* kSocketPath  = "/tmp/eq-daemon.sock";
     static constexpr const char* kPipeName    = R"(\\.\pipe\eq-daemon)";
 
+    /// Use another name (tests run a server of their own beside a real
+    /// daemon). POSIX: a socket path; Windows: a pipe name. Before Start().
+    void SetEndpoint(const std::string& endpoint) { m_endpoint = endpoint; }
+    const std::string& Endpoint() const { return m_endpoint; }
+
     /// Longest single command line accepted from a client. A client that
     /// never sends a newline would otherwise grow the per-connection buffer
     /// without bound. Sized to comfortably hold the largest legitimate
@@ -68,8 +76,19 @@ public:
 
 private:
     void AcceptLoop();
-    void HandleClient(int fd);
+    void HandleClient(intptr_t fd);   // POSIX: a socket fd; Windows: a pipe HANDLE
     std::string ProcessCommand(const std::string& line);
+
+    /// Run every complete line in `buf` through ProcessCommand and hand each
+    /// reply to `write`. False: disconnect (a write failed or the line limit
+    /// was passed). Shared by both transports.
+    bool DrainLines(std::string& buf, const std::function<bool(const std::string&)>& write);
+
+    std::string m_endpoint;
+#ifdef _WIN32
+    void* m_stopEvent = nullptr;    // manual-reset; set by Stop()
+    void* m_nextPipe  = nullptr;    // the instance AcceptLoop waits on
+#endif
 
     /// Join any client threads that have finished, so a long-lived server
     /// doesn't accumulate thread objects for connections that already ended.

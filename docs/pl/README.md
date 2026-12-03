@@ -340,9 +340,11 @@ View modele i serwisy testów na żywo i warstw EQ w GUI są testowane w
 `GUI.Tests` (`dotnet test GUI.Tests`, z atrapą uruchamiania procesów —
 żadne narzędzie nie startuje, nic nie gra); pierwotna zakładka Equalizer nie
 jest. Ścieżki APO/WASAPI dla Windows są teraz częściowo pokryte (matematyka
-wzmocnienia/EQ/obcinania, zaślepka WASAPI i zachowanie COM/rejestru mają
-testy), ale `LockForProcess()`, `DllRegisterServer`/`DllUnregisterServer` i
-prawdziwe backendy PipeWire/CoreAudio nadal nie są testowane.
+wzmocnienia/EQ/obcinania, dopasowanie urządzeń i bufor dryfu backendu
+WASAPI, IPC przez potok nazwany i zachowanie COM/rejestru mają testy), ale
+`DllRegisterServer`/`DllUnregisterServer` i działające strumienie backendu
+WASAPI nie są (`LIVE_TEST_PLAN.md` L7); backend PipeWire jest testowany w VM
+`eq-linux` (L5).
 
 ---
 
@@ -359,9 +361,10 @@ Equalizer/
 │   ├── main.cpp
 │   ├── eq_state.h          # Bezblokadowy stan RT↔nie-RT
 │   ├── audio_backend.h     # Abstrakcyjny interfejs backendu
-│   ├── ipc_server.{h,cpp}  # Serwer JSON-line na gnieździe Unix
+│   ├── ipc_server.{h,cpp}  # Serwer JSON-line: gniazdo Unix / potok nazwany Windows
 │   ├── pipewire_backend.{h,cpp}  # Filtr PipeWire dla Linuksa
-│   └── wasapi_backend.h    # Windows WASAPI (zaślepka)
+│   ├── wasapi_backend.{h,cpp}    # Windows: loopback jednego wyjścia -> EQ -> odtwarzanie na drugie
+│   └── drift_buffer.h      # FIFO między dwoma zegarami WASAPI
 ├── GUI/                    # GUI w C# / Avalonia
 │   ├── GUI.csproj
 │   ├── Views/
