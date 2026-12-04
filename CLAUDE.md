@@ -173,7 +173,12 @@ eq-curvegen --help
   they pin (`LowCornerAtHighRate_IsAccurate`); register every new one with
   `add_test` so ctest and `build.ps1 -Test` run it.
 - C#: .NET 8, Avalonia 11.1 with ReactiveUI (`ReactiveObject`,
-  `RaiseAndSetIfChanged`), compiled bindings (`x:DataType` in the `.axaml`).
+  `RaiseAndSetIfChanged`), `x:DataType` in the `.axaml` -- which does *not*
+  make `{Binding}` compiled here (no `AvaloniaUseCompiledBindingsByDefault`):
+  a cast like `$parent[ItemsControl].((vm:X)DataContext)` inside a
+  `DataTemplate` must be a `{CompiledBinding}`, or the reflection binder
+  cannot resolve `vm:` and the app crashes when the first row is drawn (the
+  EQ tab did, on any project with a user filter or curve point).
   `Nullable` and `ImplicitUsings` enabled; file-scoped namespaces
   (`EqualizerGUI.*`); `sealed` classes by default. No DI container: services
   come in through constructor parameters with real defaults
