@@ -45,8 +45,8 @@ Z celu pracy (rozdział 1) wyprowadzono następujące wymagania funkcjonalne:
   konfigurowalny bufor między dwoma zegarami (domyślnie 40 ms).
 - **WN4 - bezpieczeństwo słuchu i sprzętu.** Nic nie jest odtwarzane bez
   kliknięcia i potwierdzenia, które podaje urządzenie, metodę i poziom. Testy
-  akustyczne zaczynają się od −30 dBFS, poziom jest ograniczony do −6 dBFS i
-  oznaczany jako głośny powyżej −20 dBFS. Automatyczny preamp gwarantuje, że
+  akustyczne zaczynają się od -30 dBFS, poziom jest ograniczony do -6 dBFS i
+  oznaczany jako głośny powyżej -20 dBFS. Automatyczny preamp gwarantuje, że
   suma filtrów nie przesteruje sygnału.
 - **WN5 - nieinwazyjność.** Program nie może trwale zmieniać konfiguracji
   użytkownika: zmiany w `config.txt` Equalizer APO odbywają się w ramach sesji

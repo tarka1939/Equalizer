@@ -23,7 +23,7 @@
   <text class="s" x="150" y="98" text-anchor="middle">projektuje współczynniki</text>
   <text class="s" x="150" y="116" text-anchor="middle">(sin, cos, pow, FFT, alokacje)</text>
   <text class="s" x="150" y="134" text-anchor="middle">do NIEAKTYWNEGO slotu,</text>
-  <text class="s" x="150" y="152" text-anchor="middle">potem: index.store(1−i, release)</text>
+  <text class="s" x="150" y="152" text-anchor="middle">potem: index.store(1-i, release)</text>
 
   <rect class="box" x="330" y="30" width="240" height="150" rx="8"/>
   <text class="t" x="450" y="56" text-anchor="middle">Podwójny bufor</text>
@@ -72,5 +72,5 @@
   <path class="ln" d="M640,270 L668,270"/>
   <path class="ln" d="M760,270 L788,270"/>
   <text class="s" x="450" y="330" text-anchor="middle">Etap FIR lub IIR jest pomijany, gdy nie zmienia sygnału; płaska krzywa kosztuje jedną kopię bufora.</text>
-  <text class="s" x="450" y="350" text-anchor="middle">Opóźnienie etapu FIR: B − 1 = 255 próbek (5,3 ms przy 48 kHz) niezależnie od długości filtra.</text>
+  <text class="s" x="450" y="350" text-anchor="middle">Opóźnienie etapu FIR: B - 1 = 255 próbek (5,3 ms przy 48 kHz) niezależnie od długości filtra.</text>
 </svg>

@@ -119,7 +119,7 @@ kanałów i FIR warstwy krzywej.
 **L7 - demon jako most WASAPI.** Na laptopie użytkownika (wyjście Realtek, kabel
 wirtualny VB-CABLE jako domyślne wyjście systemu, 48 kHz) demon okazał się
 przezroczysty w obejściu (0,050 dB), krzywą parametryczną osobną dla kanałów
-(5 filtrów, wzmocnienia kanałów, preamp −5,86 dB) zastosował z dokładnością
+(5 filtrów, wzmocnienia kanałów, preamp -5,86 dB) zastosował z dokładnością
 0,097 dB, a FIR o 16 384 współczynnikach - 0,052 dB. FIR przeznaczony dla
 44,1 kHz został odrzucony zarówno przez narzędzie wysyłające, jak i przez
 samego demona. W dziesięciominutowym teście dryfu (szum różowy, aktywny FIR)
@@ -147,11 +147,11 @@ Jedynie pasmo 31 Hz miało rozrzut 1,00 dB.
 ![Rys. 7.2. Poziomy pasm względem 1 kHz przed korekcją i po dwóch przejściach pętli w pomieszczeniu rzeczywistym](figures/out/rys_przebieg1.png){width=100%}
 
 Odchylenie RMS zmalało o 79 %, a dwa największe defekty - +6,85 dB przy 62 Hz
-i +8,70 dB przy 8 kHz - zostały zmniejszone do +1,43 dB i −0,32 dB (tabela 7.3,
+i +8,70 dB przy 8 kHz - zostały zmniejszone do +1,43 dB i -0,32 dB (tabela 7.3,
 rysunek 7.2). Model przewidział wynik pierwszego przejścia z błędem średnio
 0,46 dB (najwyżej 1,19 dB). Ten przebieg ujawnił też błąd ówczesnego solvera
 graficznego: korekcja przy 62 Hz pogorszyła pasma 125 i 250 Hz (z +1,40 na
-−3,16 dB i z +0,28 na −1,79 dB), ponieważ wzmocnienia wyznaczano pasmo po
+-3,16 dB i z +0,28 na -1,79 dB), ponieważ wzmocnienia wyznaczano pasmo po
 paśmie. Drugie przejście naprawiło to iteracyjnie, ale właściwą poprawką był
 solver kaskadowy opisany w rozdziale 6. Wynik ten należy traktować jako
 weryfikację pętli, a nie jako krzywą do słuchania: nieskalibrowany mikrofon
@@ -161,14 +161,14 @@ sprawia, że korekcja obejmuje również jego własną charakterystykę.
 
 Drugi przebieg akustyczny wykonano w komorze bezechowej, z jednym głośnikiem na
 interfejsie ESI MAYA44 USB i mikrofonem pomiarowym bez pliku kalibracji, przy
-poziomie szczytowym −30 dBFS. Korekcję nakładano cyfrowo na sygnał testowy
+poziomie szczytowym -30 dBFS. Korekcję nakładano cyfrowo na sygnał testowy
 przed odtworzeniem, tymi samymi współczynnikami, których używa silnik, co
 pozwoliło sprawdzić matematykę krzywej z prawdziwym głośnikiem bez zmiany
 konfiguracji komputera. Wyniki:
 
 - trzy metody pomiaru zgodziły się w granicach 0,2 dB od 50 Hz do 20 kHz;
 - sam głośnik: odchylenie RMS powyżej 100 Hz 1,31 dB, po korekcji
-  parametrycznej (9 filtrów, preamp −5,37 dB) **0,49 dB**, przy przewidywaniu
+  parametrycznej (9 filtrów, preamp -5,37 dB) **0,49 dB**, przy przewidywaniu
   0,48 dB;
 - głośnik z nałożonym syntetycznym „pomieszczeniem” (siedem nierównomierności
   od 63 Hz do 8 kHz): 3,94 dB przed, 1,09 dB po korekcji graficznej i 1,33 dB po
@@ -176,7 +176,7 @@ konfiguracji komputera. Wyniki:
 
 Każdy pomiar „po” trafił w przewidywanie modelu, co potwierdza, że pętla
 zamyka się na rzeczywistym sprzęcie. Przebieg ujawnił jednak dwa problemy: przy
-−30 dBFS powtarzalność wyniosła 0,12 dB zamiast wymaganych 0,1 dB (F24), a
+-30 dBFS powtarzalność wyniosła 0,12 dB zamiast wymaganych 0,1 dB (F24), a
 solver parametryczny przegrał z graficznym, zużywając filtry na znoszącą się
 parę w górze pasma (F23). Po tym przebiegu solver otrzymał półki oraz wagę
 zerową na krawędziach pasma głośnika; przewidywany wynik dla tego samego
@@ -191,8 +191,8 @@ dokumentacji testów.
 
 | Nr | Defekt | Skutek | Jak wykryto i naprawiono |
 |--|--------|--------|--------|
-| #3 | solver graficzny odwracał pomiar pasmo po paśmie | korekcja psuła pasma sąsiednie (+1,40 → −3,16 dB) | pomiar w pomieszczeniu; solver kaskadowy z ograniczeniami |
-| F4 | dekonwolucja zachowywała 256 próbek przed szczytem odpowiedzi | błąd −0,79 / −0,52 dB przy 31 / 62 Hz | walidacja offline; okno 4096 próbek |
+| #3 | solver graficzny odwracał pomiar pasmo po paśmie | korekcja psuła pasma sąsiednie (+1,40 → -3,16 dB) | pomiar w pomieszczeniu; solver kaskadowy z ograniczeniami |
+| F4 | dekonwolucja zachowywała 256 próbek przed szczytem odpowiedzi | błąd -0,79 / -0,52 dB przy 31 / 62 Hz | walidacja offline; okno 4096 próbek |
 | F9 | demon nie śledził częstotliwości grafu PipeWire | 0,92 dB błędu przy 44,1 kHz | L5; częstotliwość z zegara grafu |
 | F10 | wywołanie pętli PipeWire w trakcie jej deinicjalizacji | błąd segmentacji przy co drugim zamknięciu | L5, zrzut pamięci; wspólny muteks cyklu życia |
 | F12 | znaki ramek w wyjściu CLI | błąd kodowania cp1252 przy przekierowaniu, każde wywołanie z GUI kończyło się błędem | VM Windows; wyłącznie ASCII, test z cp1252 |

@@ -242,8 +242,8 @@ wygładzony do 1/3 oktawy spadnie o 10 dB, a wewnątrz każdej krawędzi stosuje
 łagodne wygaszenie szerokie na 1/3 oktawy. Dodatkowo `measurement.snr_range`
 ogranicza zakres do częstotliwości, w których pomiar jest co najmniej 10 dB
 ponad tłem. Reguła ta powstała po pierwszym pomiarze na żywo: głośnik mierzący
-−33 dB przy 20 Hz i −60 dB przy 20 kHz otrzymał dziesięć filtrów +12 dB na
-krańcach pasma, a automatyczny preamp wyniósł −56 dB, praktycznie wyciszając
+-33 dB przy 20 Hz i -60 dB przy 20 kHz otrzymał dziesięć filtrów +12 dB na
+krańcach pasma, a automatyczny preamp wyniósł -56 dB, praktycznie wyciszając
 głośnik. Rysunek 6.2 pokazuje działanie reguły na modelu głośnika.
 
 ![Rys. 6.2. Krzywa docelowa korekcji bez ograniczenia pasma i z wygaszeniem poza pasmem głośnika (szare obszary)](figures/out/rys_pasmo.png){width=100%}
@@ -254,8 +254,8 @@ Korektor graficzny ma dziesięć filtrów szczytowych w stałych pasmach ISO, ze
 wspólną dobrocią $Q = 1$. Naturalna implementacja - ustawienie wzmocnienia
 każdego pasma na odwrotność pomiaru w jego środku - jest błędna, ponieważ
 pasma o szerokości oktawy, oddalone o oktawę, silnie się nakładają. Na
-rzeczywistym sprzęcie korekcja −6,85 dB przy 62 Hz ściągnęła pasmo 125 Hz o
-dodatkowe 2-3 dB, zamieniając poprawne +1,40 dB w −3,16 dB. Solver
+rzeczywistym sprzęcie korekcja -6,85 dB przy 62 Hz ściągnęła pasmo 125 Hz o
+dodatkowe 2-3 dB, zamieniając poprawne +1,40 dB w -3,16 dB. Solver
 `solve_cascade_gains` rozwiązuje więc wszystkie wzmocnienia naraz, jako zadanie
 najmniejszych kwadratów z ograniczeniami:
 
@@ -406,8 +406,8 @@ przewidywaną po korekcji, a pod nimi - wygenerowaną konfigurację Equalizer AP
 
 Wymaganie WN4 jest egzekwowane w modelu widoku i utrwalone testami: nic nie
 jest odtwarzane przy starcie ani bez potwierdzenia, które podaje urządzenie,
-metodę i poziom; testy akustyczne zawsze zaczynają się od −30 dBFS, poziom jest
-ograniczony do −6 dBFS, a powyżej −20 dBFS oznaczany jako głośny; przycisk
+metodę i poziom; testy akustyczne zawsze zaczynają się od -30 dBFS, poziom jest
+ograniczony do -6 dBFS, a powyżej -20 dBFS oznaczany jako głośny; przycisk
 anulowania kończy narzędzie wraz z odtwarzaniem. Zgodnie z WN5 plik
 `config.txt` Equalizer APO jest zmieniany tylko w sesji testowej: sesja
 wykonuje jego kopię, zastępuje go jedną linią `Include: live_test.txt`, a

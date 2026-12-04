@@ -29,6 +29,7 @@ SR = 48000.0
 BANDS = [31, 62, 125, 250, 500, 1000, 2000, 4000, 8000, 16000]
 
 plt.rcParams.update({
+    "axes.unicode_minus": False,  # ASCII "-" on negative ticks, as in the text
     "font.family": "Arial",
     "font.size": 9,
     "axes.grid": True,
@@ -56,7 +57,7 @@ def save(fig, name):
     for ax in fig.axes:  # polski przecinek dziesiętny na osi Y
         if getattr(ax, "keep_y", False) or isinstance(ax.yaxis.get_major_formatter(), FixedFormatter):
             continue
-        ax.yaxis.set_major_formatter(FuncFormatter(lambda v, p: f"{v:g}".replace(".", ",").replace("-", "−")))
+        ax.yaxis.set_major_formatter(FuncFormatter(lambda v, p: f"{v:g}".replace(".", ",").replace("-", "-")))
     fig.savefig(OUT / f"{name}.png")
     plt.close(fig)
     print("zapisano", name)
@@ -67,13 +68,13 @@ def fig_biquads():
     fig, (a, b) = plt.subplots(1, 2, figsize=(6.3, 2.6))
     for i, q in enumerate([0.5, 1.0, 2.0, 6.0]):
         a.plot(f, filters.biquad_response_db(f, "PK", 1000, q, 6, SR), color=C[i], label=f"Q = {q:g}".replace(".", ","))
-    a.plot(f, filters.biquad_response_db(f, "PK", 1000, 2.0, -6, SR), color=C[2], ls="--", label="Q = 2, −6 dB")
+    a.plot(f, filters.biquad_response_db(f, "PK", 1000, 2.0, -6, SR), color=C[2], ls="--", label="Q = 2, -6 dB")
     log_axis(a)
     a.set_ylabel("Wzmocnienie [dB]")
     a.set_title("Filtr szczytowy PK, Fc = 1 kHz")
     a.legend(fontsize=7)
     for i, (t, fc, g, lab) in enumerate([("LSC", 100, 6, "LSC 100 Hz +6 dB"),
-                                          ("HSC", 8000, -6, "HSC 8 kHz −6 dB"),
+                                          ("HSC", 8000, -6, "HSC 8 kHz -6 dB"),
                                           ("HP", 40, 0, "HP 40 Hz (Q 0,707)"),
                                           ("LP", 12000, 0, "LP 12 kHz (Q 0,707)")]):
         q = 0.707

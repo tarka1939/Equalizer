@@ -74,7 +74,7 @@ Reguły:
 - `set_fir` z częstotliwością inną niż bieżąca częstotliwość strumienia jest
   odrzucane; FIR zainstalowany wcześniej jest usuwany, gdy strumień zmieni
   częstotliwość, co `get_state` zgłasza jako `fir.dropped_for_rate`.
-- `set_preamp` przyjmuje wartości od −60 do +20 dB; wartości nieskończone są
+- `set_preamp` przyjmuje wartości od -60 do +20 dB; wartości nieskończone są
   odrzucane, bo przeniosłyby się do całego toru jako NaN.
 - Liczniki `underruns` / `overruns` (most WASAPI) pozwalają klientowi odrzucić
   pomiar wykonany w trakcie zakłócenia.
