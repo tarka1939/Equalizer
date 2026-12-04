@@ -33,6 +33,10 @@ def daemon_exe():
 
 @pytest.fixture
 def daemon(tmp_path):
+    yield from _daemon(tmp_path)
+
+
+def _daemon(tmp_path, *extra):
     exe = daemon_exe()
     if exe is None:
         pytest.skip("no eq-daemon binary (set EQ_DAEMON_EXE or build it)")
@@ -40,7 +44,7 @@ def daemon(tmp_path):
         endpoint = r"\\.\pipe\eq-daemon-pytest-" + uuid.uuid4().hex[:8]
     else:
         endpoint = str(tmp_path / "d.sock")
-    proc = subprocess.Popen([str(exe), "--no-audio", "--ipc", endpoint],
+    proc = subprocess.Popen([str(exe), "--no-audio", "--ipc", endpoint, *extra],
                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     try:
         for _ in range(100):
@@ -146,3 +150,42 @@ def test_send_states_the_firs_rate_and_the_daemon_refuses_another(daemon, tmp_pa
         r = c.ask({"cmd": "set_fir", "taps": [1.0, 0.0], "sample_rate": 44100})
         assert r["ok"] is False and "44100" in r["error"]
         assert c.ask({"cmd": "get_state"})["fir"]["taps"] == s["fir_length"]
+
+
+def test_a_preset_at_startup_is_installed_as_if_it_had_been_sent(tmp_path):
+    # --preset: what "Start eq-daemon at sign-in" starts with (the last curve
+    # the GUI applied): filters, channel gains, preamp and FIR, before any
+    # client connects.
+    preset = tmp_path / "p.json"
+    filters = [dict(f, channels=[1]) if i == 1 else f for i, f in enumerate(
+        [layers.make_filter("PK", 1000, 2.0, -3.0), layers.make_filter("HSC", 8000, 0.7, 2.0)])]
+    export.write_filter_preset(str(preset), "x", filters, -2.5, fir_taps=[0.5, 0.25, 0.0],
+                               fir_sample_rate=48000, channel_gains_db=[0.0, -1.5])
+    gen = _daemon(tmp_path, "--preset", str(preset), "--log", str(tmp_path / "d.log"))
+    endpoint = next(gen)
+    try:
+        with daemon_ipc.connect(endpoint) as c:
+            s = c.ask({"cmd": "get_state"})
+    finally:
+        gen.close()
+    assert s["curve"] == "filters" and s["preamp_db"] == -2.5
+    assert [f["type"] for f in s["filters"]] == ["PK", "HSC"]
+    assert s["filters"][1]["channels"] == [1] and "channels" not in s["filters"][0]
+    assert s["fir"] == {"taps": 3, "sample_rate": 48000, "dropped_for_rate": 0}
+    assert "preset" in (tmp_path / "d.log").read_text()
+
+
+def test_a_bad_preset_at_startup_starts_flat_rather_than_not_at_all(tmp_path):
+    # With the Windows default output routed into the daemon, a daemon that
+    # refused to start would be silence.
+    bad = tmp_path / "bad.json"
+    bad.write_text('{"version": 2, "filters": "no"}')
+    gen = _daemon(tmp_path, "--preset", str(bad), "--log", str(tmp_path / "d.log"))
+    endpoint = next(gen)
+    try:
+        with daemon_ipc.connect(endpoint) as c:
+            s = c.ask({"cmd": "get_state"})
+    finally:
+        gen.close()
+    assert s["fir_length"] == 0 and s["preamp_db"] == 0
+    assert "--preset not applied" in (tmp_path / "d.log").read_text()
