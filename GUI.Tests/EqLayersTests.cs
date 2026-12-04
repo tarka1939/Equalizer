@@ -39,7 +39,7 @@ public class EqLayersTests : IDisposable
         {
             PythonPath = "py.exe", CurveGenDir = _t.Sub("CurveGen"), ResultsRoot = _results, EqApoConfigDir = _apo,
             OutputDevice = "Spk", InputDevice = "Mic", LoopbackDevice = "Spk",
-            ApoPresetPath = ApoPresetPath,
+            ApoPresetPath = ApoPresetPath, Engine = "eqapo",
         }.Save(SettingsPath);
         _runner.Behaviour = FakeCurveGen;
     }
@@ -503,7 +503,8 @@ public class EqLayersTests : IDisposable
 
         _dialogs.Answer = true;
         await vm.Eq.ApplyToDaemonAsync();
-        Assert.Equal(new[] { "set_preamp", "set_filters", "clear_fir", "get_state" }, daemon.Sent);
+        Assert.Equal(new[] { "set_preamp", "set_filters", "clear_fir", "get_state", "set_enabled true" }, daemon.Sent);
+        Assert.True(File.Exists(Path.Combine(_t.Path, "daemon_preset.json")));   // kept for the next start, beside the settings
         Assert.Equal(-3.0, daemon.Preamp);
         Assert.Equal(new[]
         {
@@ -808,7 +809,7 @@ public class EqLayersTests : IDisposable
         daemon.Sent.Clear();
         daemon.SampleRate = 48000;
         await vm.Eq.ApplyToDaemonAsync();
-        Assert.Equal(new[] { "get_state", "set_preamp", "set_filters", "set_fir", "get_state" }, daemon.Sent);
+        Assert.Equal(new[] { "get_state", "set_preamp", "set_filters", "set_fir", "get_state", "set_enabled true" }, daemon.Sent);
         Assert.Equal(new[] { 1.0, 0.25, -0.125 }, daemon.Fir);
         Assert.Contains("eq-daemon now runs", vm.Eq.Status);
 
@@ -816,7 +817,8 @@ public class EqLayersTests : IDisposable
         daemon.Sent.Clear();
         vm.Eq.CurveEnabled = false;
         await vm.Eq.ApplyToDaemonAsync();
-        Assert.Equal(new[] { "set_preamp", "set_filters", "clear_fir", "get_state" }, daemon.Sent);
+        Assert.Equal(new[] { "set_preamp", "set_filters", "clear_fir", "get_state", "set_enabled true" }, daemon.Sent);
+        Assert.True(File.Exists(Path.Combine(_t.Path, "daemon_preset.json")));   // kept for the next start, beside the settings
         Assert.Null(daemon.Fir);
     }
 

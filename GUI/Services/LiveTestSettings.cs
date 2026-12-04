@@ -33,10 +33,10 @@ public sealed class LiveTestSettings
     /// (--min-snr of capture's report, eqapo and autoeq); 0 = ignore the noise recording.</summary>
     public double MinSnrDb { get; set; } = LiveTestService.DefaultMinSnrDb;
     public int SmoothingIndex { get; set; } = 3;
-    /// <summary>What the tests run through: "eqapo" (Equalizer APO's config.txt,
-    /// the default) or "daemon" (eq-daemon: the output device is its source,
-    /// <see cref="DaemonSink"/> the DAC it renders to).</summary>
-    public string Engine { get; set; } = "eqapo";
+    /// <summary>What the tests run through: "daemon" (eq-daemon, the default
+    /// since 2026-12-04: the output device is its source, <see cref="DaemonSink"/>
+    /// the DAC it renders to) or "eqapo" (Equalizer APO's config.txt).</summary>
+    public string Engine { get; set; } = "daemon";
     public string DaemonSink { get; set; } = "";
     public int DaemonLatencyMs { get; set; } = 40;
     /// <summary>eq-daemon's binary; empty = found next to the GUI (dist\bin).</summary>

@@ -175,6 +175,10 @@
                         <TextBlock Text="Buffer (ms)" VerticalAlignment="Center"/>
                         <NumericUpDown Value="{Binding DaemonLatencyMs}" Minimum="5" Maximum="2000" Increment="10" FormatString="0" Width="120"/>
                     </StackPanel>
+                    <CheckBox Content="Start eq-daemon at sign-in (this routing, the last curve applied)"
+                              IsChecked="{Binding StartsAtSignIn, Mode=OneWay}" Command="{Binding SignInCommand}"
+                              ToolTip.Tip="Adds eq-daemon to your user's Run key: at every sign-in it equalises the output device above onto this DAC, with the curve last applied to it. Untick to remove."/>
+                    <TextBlock Classes="Note" Text="{Binding SignInStatus}"/>
                 </StackPanel>
                 <TextBlock Classes="Note" Text="{Binding SessionStatus}"/>
                 <WrapPanel>

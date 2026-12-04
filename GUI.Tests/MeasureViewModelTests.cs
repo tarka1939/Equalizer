@@ -25,6 +25,7 @@ public class MeasureViewModelTests : IDisposable
         {
             PythonPath = "py.exe", CurveGenDir = _t.Sub("CurveGen"), ResultsRoot = _t.Sub("results"),
             EqApoConfigDir = _apo, OutputDevice = "Spk", InputDevice = "Mic", LoopbackDevice = "Spk",
+            Engine = "eqapo",
         };
         settings.Save(SettingsPath);
     }
