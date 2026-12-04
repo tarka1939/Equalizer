@@ -513,9 +513,13 @@ English paths below; every file has a Polish twin under `docs/pl/`.
   as on PipeWire; `Prepare()` runs only between streams, under
   `m_dspMutex`, never with a stream open. A stream that fails (device
   unplugged, format change) is reopened after 1 s. It has passed unit
-  tests (device matching, no stream opened) and `--no-audio` IPC tests;
-  **it has not yet processed real audio** — check `TEST_RESULTS.md` before
-  claiming it does. `eq-daemon --list-devices` prints the names
+  tests (device matching, no stream opened) and `--no-audio` IPC tests,
+  and on real audio L7.0-L7.3 (`TEST_RESULTS.md` run 15: CABLE Input ->
+  the laptop's Realtek, bypass 0.05 dB, a per-channel curve 0.10 dB, a FIR
+  0.05 dB); drift over time, recovery and the GUI flow (L7.4-L7.6) are
+  not run yet. A real endpoint's loopback may be 16-bit: `loopback.py`
+  judges the sweep's extent relative to its peak and lets 16-bit takes
+  agree to 0.1 dB (F25, F26). `eq-daemon --list-devices` prints the names
   `--source` / `--sink` match (exact name wins; an ambiguous substring is an
   error, not a guess).
 - **`DriftBuffer` (`daemon/drift_buffer.h`) is the only thing between two

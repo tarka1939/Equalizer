@@ -64,6 +64,9 @@ GAP_SAMPLES = 32      # exact-zero run inside the sweep that marks lost samples
 STALL_SEC = 2.0       # longest wait for a loopback packet a take may contain
 LOUD_REL_DB = 40.0    # the sweep's extent: within this of the take's peak
 AGREE_DB = 0.02       # two clean takes of a digital path agree far closer than this
+AGREE_16BIT_DB = 0.1  # ... unless the loopback is 16-bit: its quantisation noise alone
+                      # moved takes 0.02-0.07 dB apart (L7.2, Realtek), still 2.5x
+                      # under the 0.25 dB pass mark
 
 
 # --------------------------------------------------------------------------
@@ -249,6 +252,21 @@ def _take_note(info):
     return f" ({'; '.join(notes)})" if notes else ""
 
 
+def is_16bit(rec):
+    """True if every sample of the take lies on a 16-bit grid.
+
+    A shared-mode endpoint mixing at 16 bits hands its loopback over at that
+    resolution (the Realtek speakers in L7); the eq-win VM's path was float.
+    """
+    q = np.asarray(rec, dtype=np.float64) * 32768.0
+    return bool(np.max(np.abs(q - np.round(q))) < 1e-3)
+
+
+def agree_db(rec):
+    """How close two clean takes of this kind must be to count as agreeing."""
+    return AGREE_16BIT_DB if is_16bit(rec) else AGREE_DB
+
+
 def pick_take(record, response, sr, takes=2, max_takes=8, log=print):
     """Record until a take can be trusted; return it, or None.
 
@@ -256,7 +274,9 @@ def pick_take(record, response, sr, takes=2, max_takes=8, log=print):
     the transfer function it measures. A take with defects is discarded.
     With takes=2, a clean take is used only once its response matches an
     earlier clean take's to AGREE_DB, so a corruption the defect checks
-    cannot see would have to repeat itself exactly to get through.
+    cannot see would have to repeat itself exactly to get through. A 16-bit
+    take is allowed AGREE_16BIT_DB (agree_db): its quantisation noise alone
+    moves the response by more than AGREE_DB.
     """
     clean = []
     for n in range(1, max_takes + 1):
@@ -268,7 +288,7 @@ def pick_take(record, response, sr, takes=2, max_takes=8, log=print):
         h = response(rec)
         diff = min((float(np.max(np.abs(h - h0))) for h0 in clean), default=None)
         clean.append(h)
-        if takes == 1 or (diff is not None and diff <= AGREE_DB):
+        if takes == 1 or (diff is not None and diff <= agree_db(rec)):
             log(f"  take {n}: clean{_take_note(info)}" +
                 ("" if diff is None else f", agrees with an earlier take to {diff:.3f} dB"))
             return rec

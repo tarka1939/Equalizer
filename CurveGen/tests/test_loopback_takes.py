@@ -153,6 +153,21 @@ def test_takes_that_disagree_are_not_used():
     assert out is c and takes.n == 3          # c agrees with a, not b
 
 
+def test_a_16bit_take_may_differ_by_its_quantisation_noise():
+    # L7.2: the Realtek loopback is 16-bit, and its takes came back 0.02-0.07
+    # dB apart, noise only; all 8 failed the float path's 0.02 dB bar.
+    a, b = _recording(), _recording()
+    a16, b16 = (np.round(x * 32768) / 32768 for x in (a, b))
+    assert loopback.is_16bit(a16) and not loopback.is_16bit(a)
+    level = {id(a): 0.0, id(b): 0.05, id(a16): 0.0, id(b16): 0.05}
+    resp = _response(lambda r: level[id(r)])
+    t = _Takes((a16, {}), (b16, {}))
+    assert loopback.pick_take(t, resp, SR, log=lambda s: None) is b16
+    # A float take 0.05 dB apart is still a disagreement.
+    t = _Takes((a, {}), (b, {}))
+    assert loopback.pick_take(t, resp, SR, max_takes=2, log=lambda s: None) is None
+
+
 def test_giving_up_returns_none():
     bad = _recording()
     takes = _Takes(*[(bad, {"error": "no loopback packets for 10 s"})] * 3)
