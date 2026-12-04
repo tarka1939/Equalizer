@@ -29,7 +29,8 @@ Equalizer/
 │   ├── FilterBank.{h,cpp}  # The IIR engine every host runs: up to 128 biquads (Equalizer APO's 8 types), double, RT-safe swap
 │   ├── EqPipeline.{h,cpp}  # FIR (PartitionedConvolver) then FilterBank; what the PipeWire backend and the APO drive
 │   ├── PresetFile.{h,cpp}  # Strict JSON reader for preset_schema.json v1/v2 (the APO's preset file)
-│   ├── PartitionedConvolver.{h,cpp} # Uniformly partitioned FFT convolution: the FIR stage of EqPipeline (up to 65536 taps)
+│   ├── PartitionedConvolver.{h,cpp} # Uniformly partitioned overlap-add FFT convolution: the FIR stage of EqPipeline (up to 65536 taps)
+│   ├── PartitionedConvolverOls.{h,cpp} # The same, overlap-save: a proof of concept, not in the signal path; tested by the same file
 │   ├── OverlapAdd.{h,cpp}  # Single-block FFT convolution; the reference PartitionedConvolver is tested against
 │   ├── Biquad.{h,cpp}, Equalizer10Band.{h,inline.h} # The old float 10-band engine FilterBank replaced; still
 │   │                        # built and tested (dsp_tests), BandCount used by SetBandsPeaking; response.py mirrors Biquad
@@ -618,7 +619,12 @@ English paths below; every file has a Polish twin under `docs/pl/`.
   `DSP::EqPipeline` (`DSP/EqPipeline.{h,cpp}`), which the PipeWire backend
   and the Windows APO (`Equalizer/`) both drive. It replaced `OverlapAdd`
   there (same interface and `B − 1` latency); don't swap `OverlapAdd` back
-  in, its FFT size follows the 65536-tap limit. On its default curve the APO matched the
+  in, its FFT size follows the 65536-tap limit. It is partitioned
+  *overlap-add* at the thesis supervisor's request (it was overlap-save until
+  2026-12-04); keep it so. `PartitionedConvolverOls` is the overlap-save
+  version, kept as a proof of concept: same cost, same output
+  (`MatchesOverlapSave`), not used by any host -- don't wire it in. Only
+  `PartitionedConvolver.cpp` goes in the two `.vcxproj` files. On its default curve the APO matched the
   `Equalizer10Band` it replaced bit for bit until `FilterBank` went to
   double; now it differs by the old engine's float rounding only
   (`ApoProcess_OutputMatchesTheTenBandEngineItReplaced`).

@@ -51,8 +51,11 @@ zmiana częstotliwości strumienia nie zmienia położenia filtrów.
 ### PartitionedConvolver - etap FIR
 
 Klasa `DSP::PartitionedConvolver` realizuje jednolicie partycjonowany splot
-metodą *overlap-save* z linią opóźniającą w dziedzinie częstotliwości
-(podrozdział 2.5). Przy bloku $B = 256$ ramek filtr jest dzielony na
+metodą *overlap-add* z linią opóźniającą w dziedzinie częstotliwości
+(podrozdział 2.5). Każdy nowy blok $B$ próbek jest dopełniany zerami do $N$
+punktów; po transformacji odwrotnej pierwsze $B$ próbek wraz z „ogonem”
+przeniesionym z poprzednich bloków tworzy wyjście, a pozostałe $N - B$ próbek
+jest dodawane do ogona dla kolejnych bloków. Przy bloku $B = 256$ ramek filtr jest dzielony na
 $P = \lceil M/256 \rceil$ fragmentów, transformowanych raz, poza wątkiem audio,
 FFT o rozmiarze $N \ge 2B$. Na każdy blok i kanał wątek audio wykonuje jedną
 FFT w przód, mnożenie z akumulacją przez fragmenty, które filtr rzeczywiście
@@ -73,6 +76,20 @@ $B-1$, $B$, $B+1$, $3B+7$, 2000 i 20 000 współczynników, przy dowolnym podzia
 sygnału na porcje (różnica względna $2{,}7\cdot 10^{-7}$ dla 20 000
 współczynników) oraz z wcześniejszym silnikiem `OverlapAdd`, pozostawionym w
 repozytorium jako wzorzec.
+
+W repozytorium pozostawiono także wariant tej samej metody oparty na
+*overlap-save* (`PartitionedConvolverOls`), który był pierwszą wersją etapu
+FIR. Nie dopełnia on bloku zerami, lecz przechowuje ostatnie $N$ próbek
+wejścia, a zamiast dodawać ogon, odrzuca początkowe $N - B$ próbek
+transformaty odwrotnej. Oba warianty mają ten sam koszt (jedna FFT w przód i jedna
+odwrotna o rozmiarze $2B$ oraz $P$ mnożeń widm na blok) i to samo opóźnienie,
+a ich wyjścia różnią się tylko błędem zaokrągleń (względnie
+$3{,}3\cdot 10^{-7}$ dla filtru o 20 000 współczynników). Różnią się
+zachowaniem przy zmianie filtru: w *overlap-save* nowy filtr działa od
+następnego bloku, a w *overlap-add* pierwszy blok po zmianie zawiera jeszcze
+ogon starego filtru, co daje jednoblokowe (5,3 ms) płynne przejście zamiast
+skokowej zmiany. W torze sygnału zastosowano *overlap-add*; wariant
+*overlap-save* jest objęty tymi samymi testami i służy jako dowód koncepcji.
 
 ### EqPipeline
 

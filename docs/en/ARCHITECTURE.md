@@ -222,16 +222,19 @@ per-channel filter support yet — not needed until something actually wires
 this engine into a signal chain).
 
 **`PartitionedConvolver`** (`DSP/PartitionedConvolver.{h,cpp}`) is uniformly
-partitioned overlap-save with a frequency-domain delay line. `OverlapAdd`
+partitioned overlap-add with a frequency-domain delay line (UPOLA). `OverlapAdd`
 runs one FFT of at least `blockSize + maxImpulseLength − 1` points per
 block, so a 65536-tap limit would mean a 65536-point FFT for every
 256-frame block, whatever filter is loaded. The partitioned engine cuts the
 filter into `P = ceil(M / B)` pieces of `B` taps, each transformed once
 (non-RT) at `N ≥ 2B` points. Per block and channel the audio thread does
-one forward FFT of the last `N` input samples, which goes into a ring of the
-last `P` spectra, then multiplies and adds those spectra against the
-filter's pieces, then does one inverse FFT; the last `B` samples are the
-output. Only the pieces a filter actually fills are multiplied, so a short
+one forward FFT of the new `B` samples zero-padded to `N`, which goes into
+a ring of the last `P` spectra, then multiplies and adds those spectra
+against the filter's pieces, then does one inverse FFT; its first `B`
+samples plus the tail carried from earlier blocks are the output, and the
+other `N − B` are added to that tail. On a filter swap the carried tail is
+still the old filter's, so the first block after it mixes the two (one
+block, 5.3 ms: a crossfade, not a click). Only the pieces a filter actually fills are multiplied, so a short
 filter costs what it needs, a 65536-tap one about 257 complex multiply-adds
 per sample, and the latency stays `B − 1` frames at any length. Its
 filter is double-buffered and published with one atomic store, like
@@ -239,6 +242,15 @@ filter is double-buffered and published with one atomic store, like
 against direct convolution (lengths 1, B−1, B, B+1, 3B+7, 2000 and 20000,
 irregular chunks, three channels in place) and against `OverlapAdd` on the
 same 4096-tap filter (within 1e-5), plus hot swaps, refusals and `Reset()`.
+It was overlap-save until 2026-12-04 and went to overlap-add at the thesis
+supervisor's recommendation; the two cost the same (one forward and one
+inverse 2B-point FFT and `P` spectral multiply-adds per block) and differ
+only in bookkeeping (keep the last `N` inputs and discard the start of the
+inverse FFT, or zero-pad and carry a tail). The overlap-save version is kept
+as **`PartitionedConvolverOls`**, a proof of concept outside the signal
+path: the same test file runs on it (`partitioned_convolver_ols_tests`),
+and `MatchesOverlapSave` holds the two to each other (3.3e-7 relative on a
+20000-tap filter).
 
 ### 2.4 `FilterBank` and `EqPipeline` — what the hosts actually run
 
