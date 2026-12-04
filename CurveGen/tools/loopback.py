@@ -62,6 +62,7 @@ F_LO, F_HI = 30.0, 16000.0          # comparison range, clear of the sweep's fad
 REPORT_HZ = [31.25, 62.5, 125, 250, 500, 1000, 2000, 4000, 8000, 16000]
 GAP_SAMPLES = 32      # exact-zero run inside the sweep that marks lost samples
 STALL_SEC = 2.0       # longest wait for a loopback packet a take may contain
+LOUD_REL_DB = 40.0    # the sweep's extent: within this of the take's peak
 AGREE_DB = 0.02       # two clean takes of a digital path agree far closer than this
 
 
@@ -210,6 +211,13 @@ def take_defects(rec, sr, info=None):
     4-17 of them came back bit-exact. They mark a glitch in the engine's
     timing, not lost content. They are reported, and the agreement check in
     pick_take covers the rest.
+
+    The sweep's extent is where the take is within 40 dB of its peak
+    (LOUD_REL_DB), not above an absolute level: a real DAC loopback (L7,
+    Realtek through eq-daemon) records the silence around the sweep as a
+    floor of +-1 LSB of 16 bits (3e-5) that is exactly zero most of the
+    time, and with a 1e-5 threshold every take was discarded for thousands
+    of "gaps" in the pre- and post-roll.
     """
     info = info or {}
     if info.get("error"):
@@ -217,7 +225,8 @@ def take_defects(rec, sr, info=None):
     why = []
     if info.get("longest_wait", 0.0) > STALL_SEC:
         why.append(f"the capture stalled for {info['longest_wait']:.1f} s")
-    loud = np.flatnonzero(np.max(np.abs(rec), axis=1) > 1e-5)
+    level = np.max(np.abs(rec), axis=1)
+    loud = np.flatnonzero(level > max(1e-5, level.max() * 10 ** (-LOUD_REL_DB / 20)))
     if len(loud):
         silent = np.all(rec[loud[0]:loud[-1] + 1] == 0, axis=1).astype(np.int8)
         edges = np.flatnonzero(np.diff(np.concatenate([[0], silent, [0]])))
