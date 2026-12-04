@@ -605,6 +605,18 @@ compile time via `BACKEND_PIPEWIRE` / `BACKEND_WASAPI` / `BACKEND_COREAUDIO`
     same bookkeeping as PipeWire's).
   - `eq-daemon --list-devices` prints both lists; a name matches exactly
     first, then as a unique substring (an ambiguous one is an error).
+  - **Startup** (2026-12-04): `--preset FILE` installs a version-1 or -2
+    preset (`DSP::ParsePreset`, the APO's parser) through the same
+    `IpcServer::InstallFilters` / `InstallPreamp` / `InstallFir` the
+    `set_*` commands use, before any client connects; a FIR's design rate
+    goes with it, so the backend drops it if the stream runs at another.
+    A file that cannot be read or parsed is logged and the daemon starts
+    flat, not at all: with the Windows default output routed into it, a
+    daemon that refused to start would be silence. `--log FILE` appends
+    stdout and stderr to a file, unbuffered; `--detach` frees the console
+    (Windows). The GUI's **Start eq-daemon at sign-in** writes that
+    command line to the user's Run key, with the last curve it applied
+    (`daemon_preset.json`, beside its settings).
 - **CoreAudio (macOS) — not present at all**: neither
   `coreaudio_backend.cpp` nor `.h` exists. The CMake branch that referenced
   them (and the fallback branch referencing an equally absent
@@ -679,13 +691,16 @@ smooth_octave               optional Harman)       joint refine of
 
 - **Measurement methods** -- three ways to get that impulse response, chosen
   per measurement and comparable side by side:
-  - *Log sweep* (`tools/sweep.py`, Farina): the default; distortion lands
-    ahead of the IR and is cut off.
+  - *Log sweep* (`tools/sweep.py`, Farina): distortion lands ahead of the
+    IR and is cut off. It was the default until 2026-12-04; `capture.py`
+    and `loopback.py` still use it.
   - *MLS* (`excitation.make_mls` / `mls_ir`): circular cross-correlation of
     the averaged steady-state periods (first period discarded) with the
     +/-1 sequence, exact via `h = (c + sum(c)) / (L+1)`. Distortion and
     DAC/ADC clock drift smear along the whole IR instead of separating out;
-    crest factor 1, so `pick_level` drives it 3 dB lower.
+    crest factor 1, so `pick_level` drives it 3 dB lower. The default of
+    `livetest.py capture` and the GUI since 2026-12-04, at the thesis
+    advisor's preference.
   - *Two-channel noise, H1* (`excitation.make_noise` / `h1_ir`): pink or
     white; `H1 = Gxy / Gxx` from Welch-averaged cross- and auto-spectra
     against the exact played signal, so the noise's colour cancels; also

@@ -25,6 +25,7 @@ public class MeasureViewModelTests : IDisposable
         {
             PythonPath = "py.exe", CurveGenDir = _t.Sub("CurveGen"), ResultsRoot = _t.Sub("results"),
             EqApoConfigDir = _apo, OutputDevice = "Spk", InputDevice = "Mic", LoopbackDevice = "Spk",
+            Engine = "eqapo",
         };
         settings.Save(SettingsPath);
     }
@@ -202,6 +203,18 @@ public class MeasureViewModelTests : IDisposable
         vm2.LoadSession(dir);
         Assert.Single(vm2.Runs);
         Assert.NotNull(vm2.SelectedRun);
+    }
+
+    [Fact]
+    public async Task Capture_DefaultsToMls()
+    {
+        // The thesis advisor's preferred excitation (2026-12-04).
+        var vm = Vm();
+        _dialogs.Answer = true;
+        Assert.Equal("mls", vm.Method);
+        await vm.MeasureAsync("before");
+        Assert.Equal("mls", FakeRunner.Arg(Assert.Single(_runner.Calls), "--method"));
+        Assert.Contains("MLS", _dialogs.Asked.Last().Message);
     }
 
     [Fact]

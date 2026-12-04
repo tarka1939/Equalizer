@@ -90,7 +90,9 @@ kontrola negatywna i **ma nie przejść**.
 ## Silnik pod testem: Equalizer APO albo eq-daemon
 
 **Measure & Test → 6. Engine under test** wybiera, czym krzywa jest
-stosowana ([`LIVE_TEST_PLAN.md`](LIVE_TEST_PLAN.md) L7 dla eq-daemon):
+stosowana ([`LIVE_TEST_PLAN.md`](LIVE_TEST_PLAN.md) L7 dla eq-daemon).
+eq-daemon jest domyślny od 2026-12-04; plik ustawień zapisany wcześniej
+zachowuje silnik, który wskazuje.
 
 | | Equalizer APO | eq-daemon |
 |---|---|---|
@@ -100,15 +102,31 @@ stosowana ([`LIVE_TEST_PLAN.md`](LIVE_TEST_PLAN.md) L7 dla eq-daemon):
 | Start session | kopia `config.txt`, include z obejściem | uruchamia `eq-daemon` z obejściem, czeka, aż zgłosi `running` |
 | Bypass / Apply | przepisuje `live_test.txt` | `set_enabled false` / preset, potem `set_enabled true` |
 | Kontrola loopbackiem | nagrywa loopback przetwornika | gra na źródło, nagrywa loopback przetwornika, ocenia go względem presetu; nagranie z underrunem albo overrunem jest powtarzane |
-| Restore | przywraca `config.txt` | zatrzymuje `eq-daemon` |
+| Restore | przywraca `config.txt` | zatrzymuje `eq-daemon`; demon, którego nie uruchomił, działa dalej z zapisaną krzywą |
 
 - **Buffer (ms)** to docelowe opóźnienie demona między dwoma zegarami
   (domyślnie 40). Zwiększ je, jeśli w logu rosną `underruns`.
 - Rozwijany **eq-daemon log** pokazuje, co wypisał: urządzenia,
   częstotliwość, odmowy.
 - Silnika nie da się zmienić w trakcie aktywnej sesji; najpierw Restore.
-- **Apply to eq-daemon** z karty EQ wysyła do tego samego demona, a w sesji
-  demona staje się krzywą, z którą porównuje **Measure AFTER**.
+- **Apply to eq-daemon** z karty EQ wysyła do tego samego demona, włącza
+  jego EQ, a w sesji demona staje się krzywą, z którą porównuje **Measure
+  AFTER**.
+- Każda krzywa zastosowana w eq-daemon (tutaj albo z karty EQ) jest też
+  zapisywana jako `daemon_preset.json` obok ustawień GUI
+  (`%APPDATA%\SystemEqualizer\`): to krzywa, z którą demon wystartuje
+  następnym razem.
+- **Start eq-daemon at sign-in** po potwierdzeniu dodaje jedną wartość do
+  klucza Run użytkownika: przy każdym logowaniu demon korektuje urządzenie
+  wyjściowe na przetwornik wybrany wyżej, z zapisaną krzywą, z logiem w
+  `eq-daemon.log` obok niej. Odznacz, by ją usunąć. Żeby cokolwiek było
+  słychać, urządzenie wyjściowe (wirtualny kabel) musi zostać domyślnym
+  wyjściem Windows.
+- Jeśli po naciśnięciu **Start test session** demon już działa
+  (uruchomiony przy logowaniu), sesja pyta, czy go użyć, zamiast
+  uruchamiać drugi: na czas pomiarów jest w obejściu, a **Restore** oddaje
+  go z zapisaną krzywą, nadal działającego. Jego trasy nie da się z niego
+  odczytać, więc upewnij się, że to ta wybrana wyżej.
 
 ## Zakładka EQ
 

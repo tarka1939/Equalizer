@@ -74,6 +74,17 @@ public:
     static constexpr float kMaxFilterGainDb = 30.f;
     static constexpr float kMaxFilterQ      = 100.f;
 
+    /// Install a curve exactly as set_filters / set_preamp / set_fir /
+    /// clear_fir do, get_state's record included; the commands call these
+    /// after validating. Public for main.cpp's --preset, which loads the
+    /// curve a GUI saved before the first client connects. Non-RT. A FIR's
+    /// `rate` is its design rate; the backend drops it (fir.dropped_for_rate)
+    /// if the stream runs at another, as after a graph rate change.
+    void InstallFilters(const std::vector<Filter>& filters, const std::vector<float>& channelGains);
+    void InstallPreamp(float db);
+    void InstallFir(const std::vector<float>& taps, float rate);
+    void ClearFir();
+
 private:
     void AcceptLoop();
     void HandleClient(intptr_t fd);   // POSIX: a socket fd; Windows: a pipe HANDLE

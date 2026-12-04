@@ -634,6 +634,19 @@ platformy, wybierana w czasie kompilacji przez `BACKEND_PIPEWIRE` /
     PipeWire).
   - `eq-daemon --list-devices` wypisuje obie listy; nazwa pasuje najpierw
     dokładnie, potem jako jednoznaczny fragment (niejednoznaczny to błąd).
+  - **Start** (2026-12-04): `--preset PLIK` instaluje preset w wersji 1
+    lub 2 (`DSP::ParsePreset`, parser APO) przez te same
+    `IpcServer::InstallFilters` / `InstallPreamp` / `InstallFir`, których
+    używają polecenia `set_*`, zanim połączy się jakikolwiek klient;
+    częstotliwość projektowa FIR idzie razem z nim, więc backend go
+    odrzuca, jeśli strumień działa z inną. Plik, którego nie da się
+    odczytać ani sparsować, trafia do logu, a demon startuje płasko, a nie
+    wcale: gdy domyślne wyjście Windows jest skierowane do niego, demon,
+    który odmówiłby startu, oznaczałby ciszę. `--log PLIK` dopisuje stdout
+    i stderr do pliku, bez buforowania; `--detach` zwalnia konsolę
+    (Windows). **Start eq-daemon at sign-in** w GUI zapisuje ten wiersz
+    poleceń w kluczu Run użytkownika, z ostatnią krzywą, którą zastosowało
+    (`daemon_preset.json`, obok jego ustawień).
 - **CoreAudio (macOS) — w ogóle go nie ma**: nie istnieje ani
   `coreaudio_backend.cpp`, ani `.h`. Gałąź CMake, która się do nich odwoływała
   (i gałąź zapasowa odwołująca się do równie nieobecnego
@@ -711,13 +724,16 @@ smooth_octave               optional Harman)       joint refine of
 
 - **Metody pomiaru** — trzy sposoby uzyskania tej odpowiedzi impulsowej,
   wybierane dla każdego pomiaru i porównywalne obok siebie:
-  - *Sweep logarytmiczny* (`tools/sweep.py`, Farina): domyślny;
-    zniekształcenia lądują przed IR i są odcinane.
+  - *Sweep logarytmiczny* (`tools/sweep.py`, Farina): zniekształcenia
+    lądują przed IR i są odcinane. Był domyślny do 2026-12-04; `capture.py`
+    i `loopback.py` nadal go używają.
   - *MLS* (`excitation.make_mls` / `mls_ir`): kołowa korelacja wzajemna
     uśrednionych okresów ustalonych (pierwszy okres odrzucany) z ciągiem
     +/-1, dokładna przez `h = (c + sum(c)) / (L+1)`. Zniekształcenia i dryf
     zegara DAC/ADC rozmazują się wzdłuż całej IR, zamiast się oddzielić;
     współczynnik szczytu 1, więc `pick_level` steruje nim 3 dB niżej.
+    Domyślny w `livetest.py capture` i w GUI od 2026-12-04, zgodnie z
+    preferencją promotora.
   - *Dwukanałowy szum, H1* (`excitation.make_noise` / `h1_ir`): różowy lub
     biały; `H1 = Gxy / Gxx` z uśrednionych metodą Welcha widm wzajemnych i
     własnych względem dokładnie odtworzonego sygnału, więc barwa szumu się

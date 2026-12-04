@@ -6,6 +6,14 @@ using Xunit;
 namespace EqualizerGUI.Tests;
 
 /// <summary>Records launches; never starts a process.</summary>
+/// <summary>The Run key, in memory.</summary>
+public sealed class FakeAutostart : IAutostart
+{
+    public string? Command { get; private set; }
+    public int Writes { get; private set; }
+    public void Set(string? command) { Command = command; Writes++; }
+}
+
 public sealed class FakeDaemonHost : IDaemonHost
 {
     public List<DaemonLaunch> Launches { get; } = new();
@@ -36,6 +44,9 @@ public sealed class DaemonEngineTests : IDisposable
     private readonly FakeRunner _runner = new();
     private readonly FakeDaemonHost _host = new();
     private readonly FakeDaemon _daemon = new();
+    private readonly FakeAutostart _autostart = new();
+    /// <summary>A daemon this tab did not start is on the pipe (sign-in start).</summary>
+    private bool _external;
     private readonly AudioDevice _source = new("CABLE Input (VB-Audio Virtual Cable)", "output", 2, 48000);
     private readonly AudioDevice _dac = new("Speakers (MAYA44 USB)", "output", 4, 48000);
     private readonly AudioDevice _mic = new("Line (MAYA44 USB)", "input", 4, 48000);
@@ -56,7 +67,9 @@ public sealed class DaemonEngineTests : IDisposable
             Engine = daemonEngine ? "daemon" : "eqapo", DaemonExe = exe,
         }.Save(SettingsPath);
         var vm = new MeasureViewModel(_dialogs, _runner, a => a(), SettingsPath, _host) { ReloadDelay = TimeSpan.Zero };
-        vm.DaemonClientFactory = () => _daemon;
+        // The pipe answers while a daemon runs: one the fake host started, or an external one.
+        vm.DaemonClientFactory = () => { _daemon.Connects = _host.IsRunning || _external; return _daemon; };
+        vm.Autostart = _autostart;
         vm.OutputDevices.Add(_source);
         vm.OutputDevices.Add(_dac);
         vm.InputDevices.Add(_mic);
@@ -209,4 +222,113 @@ public sealed class DaemonEngineTests : IDisposable
         Assert.Equal("eqapo", saved.Engine);
         Assert.Equal(_dac.Name, saved.DaemonSink);
     }
+
+    [Fact]
+    public void EqDaemonIsTheDefaultEngine()
+    {
+        Assert.Equal("daemon", new LiveTestSettings().Engine);
+        var vm = new MeasureViewModel(_dialogs, _runner, a => a(), Path.Combine(_tmp.Path, "fresh.json"), _host);
+        Assert.True(vm.IsDaemonEngine);
+    }
+
+    [Fact]
+    public async Task AppliedCurve_IsSavedBesideTheSettings_ForTheNextStart()
+    {
+        var vm = Vm();
+        CurveTools();
+        await vm.StartSessionAsync();
+        vm.BeforeIrs["L"] = Path.Combine(_tmp.Path, "before_L_take1.wav");
+        await vm.GenerateCurveAsync();
+        await vm.ApplyCurveAsync();
+        Assert.Equal(Path.Combine(_tmp.Path, "daemon_preset.json"), vm.DaemonPresetPath);
+        Assert.True(File.Exists(vm.DaemonPresetPath));
+        Assert.Equal(-3.0, EnginePreset.Load(vm.DaemonPresetPath).PreampDb);
+        await vm.RestoreAsync();
+        Assert.True(File.Exists(vm.DaemonPresetPath));      // stopping keeps it
+    }
+
+    [Fact]
+    public async Task SignIn_IsAddedOnlyAfterConfirming_WithTheRoutingTheSavedCurveAndALog()
+    {
+        var vm = Vm();
+        _dialogs.Answer = false;
+        await vm.ToggleSignInAsync();
+        Assert.Equal(0, _autostart.Writes);
+        Assert.False(vm.StartsAtSignIn);
+
+        _dialogs.Answer = true;
+        await vm.ToggleSignInAsync();
+        var cmd = _autostart.Command!;
+        Assert.True(vm.StartsAtSignIn);
+        Assert.Contains("Run key", _dialogs.Asked.Last().Message);
+        Assert.Contains($"--source \"{_source.Name}\"", cmd);
+        Assert.Contains($"--sink \"{_dac.Name}\"", cmd);
+        Assert.Contains($"--preset {Quote(vm.DaemonPresetPath)}", cmd);
+        Assert.Contains($"--log {Quote(vm.DaemonLogPath)}", cmd);
+        Assert.EndsWith("--detach", cmd);
+        Assert.Empty(_host.Launches);                         // nothing started now
+        AssertApoUntouched();
+
+        await vm.ToggleSignInAsync();                         // and off again
+        Assert.Null(_autostart.Command);
+        Assert.False(vm.StartsAtSignIn);
+    }
+
+    private static string Quote(string p) => DaemonAutostart.Quote(p);
+
+    [Fact]
+    public async Task SignIn_RefusesTheSameDeviceAsSourceAndDac()
+    {
+        var vm = Vm();
+        vm.SelectedSink = _source;
+        await vm.ToggleSignInAsync();
+        Assert.Equal(0, _autostart.Writes);
+        Assert.Contains("must differ", vm.StatusLine);
+    }
+
+    [Fact]
+    public void Quote_IsWhatTheWindowsCommandLineReadsBack()
+    {
+        Assert.Equal("plain", DaemonAutostart.Quote("plain"));
+        Assert.Equal("\"Speakers (MAYA44 USB)\"", DaemonAutostart.Quote("Speakers (MAYA44 USB)"));
+        Assert.Equal("\"C:\\a b\\\\\"", DaemonAutostart.Quote("C:\\a b\\"));   // a trailing backslash is doubled
+        Assert.Throws<ArgumentException>(() => DaemonAutostart.Quote("a\"b"));
+    }
+
+    [Fact]
+    public async Task ARunningDaemon_IsTakenOver_NotStartedTwice_AndHandedBackWithTheSavedCurve()
+    {
+        var vm = Vm();
+        _external = true;
+        File.WriteAllText(vm.DaemonPresetPath, FakePresetJson);
+        await vm.StartSessionAsync();
+        Assert.Empty(_host.Launches);
+        Assert.Contains("already running", _dialogs.Asked.Last().Message);
+        Assert.Equal(false, _daemon.Enabled);                 // bypassed for the session
+        Assert.True(vm.DaemonSessionActive);
+
+        await vm.RestoreAsync();
+        Assert.Equal(0, _host.Stops);                         // not ours to stop
+        Assert.Equal(true, _daemon.Enabled);
+        Assert.Equal(-2.0, _daemon.Preamp);                   // the saved curve went back
+        Assert.False(vm.DaemonSessionActive);
+        Assert.Contains("keeps running", vm.StatusLine);
+    }
+
+    [Fact]
+    public async Task ARunningDaemon_NotTakenOver_StartsNothing()
+    {
+        var vm = Vm();
+        _external = true;
+        _dialogs.Answer = false;
+        await vm.StartSessionAsync();
+        Assert.Empty(_host.Launches);
+        Assert.Null(_daemon.Enabled);
+        Assert.False(vm.DaemonSessionActive);
+    }
+
+    private const string FakePresetJson = """
+        {"version": 2, "name": "saved", "preamp_db": -2.0, "filters": [
+          {"type": "PK", "fc": 500.0, "q": 1.0, "gain_db": -2.0}]}
+        """;
 }

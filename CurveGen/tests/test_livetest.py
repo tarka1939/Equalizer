@@ -345,8 +345,20 @@ def test_devices_lists_wasapi_outputs_and_inputs_with_mix_rates(fake_sd):
         {"name": "Mikrofon (UMIK-1)", "kind": "input", "channels": 1, "mix_rate": SR}]
 
 
+def test_capture_defaults_to_mls_played_3_db_down(fake_sd, tmp_path):
+    # MLS is the default excitation (2026-12-04, the thesis advisor's
+    # preference); being +-1 all the time, it plays 3 dB below the level set.
+    r = livetest.capture_report("DC04U", "UMIK", 0.03, "L", 1, str(tmp_path / "before_L"))
+    assert r["verdict"] == "info" and "(MLS)" in r["summary"][1]       # one take: no repeatability
+    assert max(np.max(np.abs(p)) for p in fake_sd.played) == pytest.approx(0.03 / np.sqrt(2), rel=1e-3)
+    assert livetest.build_parser().parse_args(
+        ["capture", "--out-dev", "a", "--in-dev", "b", "--amp", "0.03", "--channel", "L",
+         "--prefix", "x", "--json", "x.json"]).method == "mls"
+
+
 def test_capture_measures_the_known_room_through_the_fake_device(fake_sd, tmp_path):
-    r = livetest.capture_report("DC04U", "UMIK", 0.03, "L", 3, str(tmp_path / "before_L"))
+    r = livetest.capture_report("DC04U", "UMIK", 0.03, "L", 3, str(tmp_path / "before_L"),
+                                method="sweep")
     assert r["kind"] == "capture" and r["verdict"] == "pass", r["summary"]
     assert len(fake_sd.played) == 3
     assert all(np.all(p[:, 1] == 0) for p in fake_sd.played)          # L only

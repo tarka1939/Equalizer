@@ -513,9 +513,16 @@ English paths below; every file has a Polish twin under `docs/pl/`.
   as on PipeWire; `Prepare()` runs only between streams, under
   `m_dspMutex`, never with a stream open. A stream that fails (device
   unplugged, format change) is reopened after 1 s. It has passed unit
-  tests (device matching, no stream opened) and `--no-audio` IPC tests;
-  **it has not yet processed real audio** — check `TEST_RESULTS.md` before
-  claiming it does. `eq-daemon --list-devices` prints the names
+  tests (device matching, no stream opened) and `--no-audio` IPC tests,
+  and on real audio L7.0-L7.4 (`TEST_RESULTS.md` run 15: CABLE Input ->
+  the laptop's Realtek, bypass 0.05 dB, a per-channel curve 0.10 dB, a FIR
+  0.05 dB, no glitch in 10 minutes); recovery and the GUI flow (L7.5,
+  L7.6) are not run yet. `--preset FILE` starts it with a curve (installed
+  through `IpcServer::Install*`, the `set_*` commands' own path); a bad
+  file is logged and it starts **flat, not at all** -- with the default
+  output routed into it, no daemon is silence. Keep that. A real endpoint's loopback may be 16-bit: `loopback.py`
+  judges the sweep's extent relative to its peak and lets 16-bit takes
+  agree to 0.1 dB (F25, F26). `eq-daemon --list-devices` prints the names
   `--source` / `--sink` match (exact name wins; an ambiguous substring is an
   error, not a guess).
 - **`DriftBuffer` (`daemon/drift_buffer.h`) is the only thing between two
@@ -541,8 +548,14 @@ English paths below; every file has a Polish twin under `docs/pl/`.
   `EQ_DAEMON_ENDPOINT`) and the GUI's `IpcClient`. `build.ps1 -Test` sets
   `EQGUI_DAEMON` so `IpcClientTests` and `test_daemon_ipc.py` run the real
   daemon with `--no-audio` (no device opened).
-- **The GUI's Measure & Test tab can test eq-daemon instead of Equalizer
-  APO** (section 6, "Engine under test"; `LiveTestSettings.Engine`). Then
+- **The GUI's Measure & Test tab tests eq-daemon by default** (since
+  2026-12-04; Equalizer APO is the other choice: section 6, "Engine under
+  test"; `LiveTestSettings.Engine`). Every curve applied to the daemon is
+  saved as `daemon_preset.json` **beside the settings file** (so a test's
+  lands in its `TempDir`); **Start eq-daemon at sign-in** writes the HKCU
+  Run key through `IAutostart` (tests: `FakeAutostart`, never the real
+  registry); a daemon already on the pipe is taken over by Start session
+  and handed back, not stopped, by Restore. Then
   the output device is the daemon's source and the picked DAC its sink;
   Start session launches it bypassed (`set_enabled false`), Apply sends the
   curve's version-2 preset (`--preset` next to the config) through

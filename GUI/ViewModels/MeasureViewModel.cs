@@ -65,7 +65,7 @@ public sealed class MeasureViewModel : ReactiveObject
         _silenceS = ClampSilence(_settings.SilenceS);
         _minSnrDb = ClampMinSnr(_settings.MinSnrDb);
         _smoothingIndex = Math.Clamp(_settings.SmoothingIndex, 0, SmoothingOptions.Count - 1);
-        _engineIndex = _settings.Engine == "daemon" ? 1 : 0;
+        _engineIndex = _settings.Engine == "eqapo" ? 0 : 1;
         _sinkDevice = _settings.DaemonSink;
         _daemonLatencyMs = Math.Clamp(_settings.DaemonLatencyMs, 5, 2000);
 
@@ -86,6 +86,7 @@ public sealed class MeasureViewModel : ReactiveObject
         ApplyCurveCommand = ReactiveCommand.CreateFromTask(ApplyCurveAsync, idle);
         BypassCommand = ReactiveCommand.CreateFromTask(BypassAsync, idle);
         RestoreCommand = ReactiveCommand.CreateFromTask(RestoreAsync, idle);
+        SignInCommand = ReactiveCommand.CreateFromTask(ToggleSignInAsync, idle);
         LoopbackCommand = ReactiveCommand.CreateFromTask<string>(LoopbackAsync, idle);
         CancelCommand = ReactiveCommand.Create(Cancel, this.WhenAnyValue(x => x.IsBusy));
         NewSessionCommand = ReactiveCommand.Create(NewResultsSession, idle);
@@ -340,9 +341,10 @@ public sealed class MeasureViewModel : ReactiveObject
 
     // Measurement method (phase 1). Every method's level is its peak; MLS is
     // played a further 3 dB down by livetest.py, noise peaks at the level set.
+    // MLS is the default (the thesis advisor's preference).
     public IReadOnlyList<string> MethodNames { get; } = new[] { "Sweep", "MLS", "Noise" };
     private static readonly string[] MethodIds = { "sweep", "mls", "noise" };
-    private int _methodIndex;
+    private int _methodIndex = 1;
     public int MethodIndex
     {
         get => _methodIndex;
@@ -409,9 +411,9 @@ public sealed class MeasureViewModel : ReactiveObject
 
     private EqApoSession Session => new(EqApoConfigDir);
     public string SessionStatus => IsDaemonEngine
-        ? (_daemonHost.IsRunning
+        ? (DaemonUp
             ? $"eq-daemon is running: {_daemonRoute}\nApplied: {LiveConfigLabel}{_daemonHealth}"
-            : "eq-daemon is not running. 'Start test session' starts it (bypassed).")
+            : "eq-daemon is not running. 'Start test session' starts it (bypassed), or uses one already running.")
         : Session.Describe() + (Session.IsActive ? $"\nlive_test.txt: {LiveConfigLabel}" : "");
 
     // ── Engine: Equalizer APO or eq-daemon ───────────────────────────────────
@@ -446,7 +448,12 @@ public sealed class MeasureViewModel : ReactiveObject
     public bool IsDaemonEngine => _engineIndex == 1;
 
     /// <summary>The test session's engine is up: Equalizer APO's session, or eq-daemon running.</summary>
-    internal bool EngineActive => IsDaemonEngine ? _daemonHost.IsRunning : Session.IsActive;
+    internal bool EngineActive => IsDaemonEngine ? DaemonUp : Session.IsActive;
+
+    /// <summary>A daemon is under test: one this tab started, or one already
+    /// running (started at sign-in) that the session took over.</summary>
+    private bool DaemonUp => _daemonHost.IsRunning || _daemonAdopted;
+    private bool _daemonAdopted;
 
     private string _sinkDevice;
     private AudioDevice? _selectedSink;
@@ -462,10 +469,159 @@ public sealed class MeasureViewModel : ReactiveObject
 
     private string? _appliedPreset;
 
+    // ── eq-daemon as the everyday engine: its saved curve, sign-in start ─────
+
+    /// <summary>Where sign-in start finds it; tests swap in a fake.</summary>
+    public IAutostart Autostart { get; set; } = new RegistryAutostart();
+
+    private string SettingsDir => Path.GetDirectoryName(_settingsPath ?? LiveTestSettings.DefaultPath)!;
+    /// <summary>The last curve applied to eq-daemon, which it starts with
+    /// (--preset). Beside the settings file, so a test's lives in its temp folder.</summary>
+    public string DaemonPresetPath => Path.Combine(SettingsDir, DaemonAutostart.PresetName);
+    public string DaemonLogPath => Path.Combine(SettingsDir, DaemonAutostart.LogName);
+
+    /// <summary>Keep the preset just applied for the daemon's next start; the
+    /// text to add to the status line.</summary>
+    internal string RememberDaemonPreset(string presetPath) =>
+        DaemonAutostart.RememberPreset(presetPath, DaemonPresetPath, out var err)
+            ? "" : $" (Not saved for the next start: {err})";
+
+    /// <summary>The sign-in command, or null; an unreadable key reads as none.</summary>
+    private string? SignInCommandLine
+    {
+        get
+        {
+            try { return Autostart.Command; }
+            catch (Exception ex) when (ex is System.Security.SecurityException or UnauthorizedAccessException or IOException) { return null; }
+        }
+    }
+    public bool StartsAtSignIn => SignInCommandLine is not null;
+    public string SignInStatus => SignInCommandLine is { } cmd
+        ? $"Starts at sign-in: {cmd}"
+        : "eq-daemon does not start at sign-in.";
+
+    /// <summary>
+    /// Switch sign-in start on (the output device above -> the DAC, with the
+    /// last applied curve) or off. Either way only after a confirmation: it
+    /// is a standing change to what Windows starts for this user.
+    /// </summary>
+    public Task ToggleSignInAsync() => Busy("Start at sign-in", async _ =>
+    {
+        if (StartsAtSignIn)
+        {
+            if (await _dialogs.ConfirmAsync("Start at sign-in",
+                    "Stop starting eq-daemon at sign-in?\n\nA daemon running now keeps running. Whatever " +
+                    $"plays to its source device is not heard on the DAC after the next sign-in unless " +
+                    "eq-daemon is started some other way.", "Remove"))
+            {
+                Autostart.Set(null);
+                StatusLine = "eq-daemon no longer starts at sign-in.";
+            }
+            RaiseSignIn();
+            return;
+        }
+        if (SelectedOutput is null || SelectedSink is null)
+        {
+            StatusLine = "Choose the output device (what plays into eq-daemon) and the DAC it renders to first.";
+            RaiseSignIn();
+            return;
+        }
+        if (SelectedOutput.Name == SelectedSink.Name)
+        {
+            StatusLine = "The output device and eq-daemon's DAC must differ.";
+            RaiseSignIn();
+            return;
+        }
+        var exe = !string.IsNullOrWhiteSpace(_settings.DaemonExe) ? _settings.DaemonExe : DaemonHost.FindDaemon();
+        if (exe is null) { StatusLine = "eq-daemon not found (build it: build.ps1 puts it in dist\\bin)."; RaiseSignIn(); return; }
+        string cmd;
+        try
+        {
+            cmd = DaemonAutostart.CommandLine(new DaemonLaunch(exe, SelectedOutput.Name, SelectedSink.Name, DaemonLatencyMs),
+                                              DaemonPresetPath, DaemonLogPath);
+        }
+        catch (ArgumentException ex) { StatusLine = ex.Message; RaiseSignIn(); return; }
+        var curve = File.Exists(DaemonPresetPath)
+            ? $"the last curve applied to it ({DaemonPresetPath})"
+            : "no curve yet (flat) until one is applied: Apply curve here, or the EQ tab's Apply to eq-daemon";
+        if (await _dialogs.ConfirmAsync("Start at sign-in",
+                $"Start eq-daemon every time you sign in to Windows:\n\n  everything played to {SelectedOutput.Name}\n" +
+                $"  is equalised and played on {SelectedSink.Name}\n  with {curve}.\n\n" +
+                "This adds one value to your user's Run key (HKCU\\...\\CurrentVersion\\Run); untick to remove it. " +
+                $"Its log: {DaemonLogPath}.\n\nFor sound to reach the DAC, {SelectedOutput.Name} must stay the " +
+                "Windows default output (or the app's output).\n\n" + cmd, "Add"))
+        {
+            Autostart.Set(cmd);
+            StatusLine = "eq-daemon starts at sign-in.";
+        }
+        RaiseSignIn();
+    });
+
+    private void RaiseSignIn()
+    {
+        this.RaisePropertyChanged(nameof(StartsAtSignIn));
+        this.RaisePropertyChanged(nameof(SignInStatus));
+    }
+
+    /// <summary>
+    /// A daemon already on the pipe (started at sign-in, or by hand): measure
+    /// through it rather than fail to start a second one (the pipe admits one
+    /// daemon). Its routing cannot be read from it, so the user confirms it.
+    /// </summary>
+    private async Task<bool> TryAdoptDaemonAsync(CancellationToken ct)
+    {
+        using var c = DaemonClientFactory();
+        if (!await c.ConnectAsync(ct)) return false;
+        if (!await _dialogs.ConfirmAsync("Use the running eq-daemon",
+                "eq-daemon is already running (started at sign-in, or by hand). The test session will use it:\n\n" +
+                $"  it must be equalising {SelectedOutput?.Name ?? "the output device above"}\n" +
+                $"  and playing on {SelectedSink?.Name ?? "the DAC above"}.\n\nIt is bypassed now; " +
+                "'Restore / stop' gives it back with the saved curve, still running.", "Use it"))
+        {
+            StatusLine = "Not started: another eq-daemon is running.";
+            return true;
+        }
+        _daemonAdopted = true;
+        _daemonRoute = $"{SelectedOutput?.Name} -> EQ -> {SelectedSink?.Name} (already running)";
+        _appliedConfig = null;
+        await SetBypassAsync(ct);
+        StatusLine = $"Using the running eq-daemon, bypassed: {_daemonRoute}.";
+        return true;
+    }
+
+    /// <summary>End a session on a daemon this tab did not start: it keeps
+    /// running, with the saved curve (or flat) and its EQ on.</summary>
+    private async Task HandBackDaemonAsync(CancellationToken ct)
+    {
+        string msg;
+        using (var c = await DaemonAsync(ct))
+        {
+            if (c is null) msg = "The running eq-daemon is gone.";
+            else if (File.Exists(DaemonPresetPath))
+            {
+                EnginePreset? preset = null;
+                try { preset = EnginePreset.Load(DaemonPresetPath); }
+                catch (Exception ex) when (ex is IOException or InvalidDataException) { msg = $"Cannot read {DaemonPresetPath}: {ex.Message}"; }
+                var (ok, m) = preset is null ? (false, "") : await DaemonApply.SendAsync(c, preset, ct);
+                msg = ok && await c.SetEnabledAsync(true, ct)
+                    ? "The running eq-daemon keeps running with the saved curve."
+                    : $"The running eq-daemon keeps running, but the saved curve did not go back: {m}";
+            }
+            else msg = await c.SetEnabledAsync(true, ct)
+                ? "The running eq-daemon keeps running (no saved curve: flat)."
+                : "The running eq-daemon refused set_enabled.";
+        }
+        _daemonAdopted = false;
+        LiveConfigLabel = "";
+        _appliedConfig = null;
+        _daemonHealth = "";
+        StatusLine = msg;
+    }
+
     /// <summary>The EQ tab sent a chain to the daemon: in a daemon session it is the applied curve.</summary>
     internal void MarkDaemonApplied(string config, string preset)
     {
-        if (!IsDaemonEngine || !_daemonHost.IsRunning) return;
+        if (!IsDaemonEngine || !DaemonUp) return;
         _appliedConfig = config;
         _appliedPreset = preset;
         _appliedMode = "parametric";
@@ -516,6 +672,7 @@ public sealed class MeasureViewModel : ReactiveObject
         if (c is null) return false;
         var (ok, msg) = await DaemonApply.SendAsync(c, preset, ct);
         if (ok && !await c.SetEnabledAsync(true, ct)) { ok = false; msg = "eq-daemon took the curve but refused set_enabled true."; }
+        if (ok) msg += RememberDaemonPreset(presetPath);
         StatusLine = msg;
         if (ok) LiveConfigLabel = label;
         await RefreshDaemonHealthAsync(c, ct);
@@ -586,6 +743,7 @@ public sealed class MeasureViewModel : ReactiveObject
     public ReactiveCommand<Unit, Unit> ApplyCurveCommand { get; }
     public ReactiveCommand<Unit, Unit> BypassCommand { get; }
     public ReactiveCommand<Unit, Unit> RestoreCommand { get; }
+    public ReactiveCommand<Unit, Unit> SignInCommand { get; }
     public ReactiveCommand<string, Unit> LoopbackCommand { get; }
     public ReactiveCommand<Unit, Unit> CancelCommand { get; }
     public ReactiveCommand<Unit, Unit> NewSessionCommand { get; }
@@ -629,7 +787,7 @@ public sealed class MeasureViewModel : ReactiveObject
     public Task MeasureAsync(string role) => Busy($"Measure {role}", async ct =>
     {
         if (!DevicesChosen()) return;
-        if (IsDaemonEngine && !_daemonHost.IsRunning)
+        if (IsDaemonEngine && !DaemonUp)
         {
             StatusLine = "The engine is eq-daemon and it is not running: 'Start test session' first " +
                          "(the output device is what plays into it).";
@@ -752,7 +910,8 @@ public sealed class MeasureViewModel : ReactiveObject
 
     private async Task StartDaemonAsync(CancellationToken ct)
     {
-        if (_daemonHost.IsRunning) { StatusLine = "eq-daemon is already running."; return; }
+        if (DaemonUp) { StatusLine = "eq-daemon is already running."; return; }
+        if (await TryAdoptDaemonAsync(ct)) return;
         if (SelectedOutput is null || SelectedSink is null)
         {
             StatusLine = "Choose the output device (what plays into eq-daemon) and the DAC it renders to (Refresh devices).";
@@ -784,7 +943,7 @@ public sealed class MeasureViewModel : ReactiveObject
         if (CurveConfig is null) { StatusLine = "Generate a curve first."; return; }
         if (IsDaemonEngine)
         {
-            if (!_daemonHost.IsRunning) { StatusLine = "Start eq-daemon first ('Start test session')."; return; }
+            if (!DaemonUp) { StatusLine = "Start eq-daemon first ('Start test session')."; return; }
             if (_curvePreset is null) { StatusLine = "This curve has no eq-daemon preset: generate it again."; return; }
             if (!await ApplyToDaemonAsync(_curvePreset, CurveLabel(CurveConfig), ct)) return;
             _appliedConfig = CurveConfig;
@@ -807,15 +966,17 @@ public sealed class MeasureViewModel : ReactiveObject
         await SetBypassAsync(ct);
     });
 
-    public Task RestoreAsync() => Busy(IsDaemonEngine ? "Stop eq-daemon" : "Restore config.txt", async _ =>
+    public Task RestoreAsync() => Busy(IsDaemonEngine ? "Stop eq-daemon" : "Restore config.txt", async ct =>
     {
         if (IsDaemonEngine)
         {
+            if (_daemonAdopted) { await HandBackDaemonAsync(ct); return; }
             _daemonHost.Stop();
             LiveConfigLabel = "";
             _appliedConfig = null;
             _daemonHealth = "";
-            StatusLine = "eq-daemon stopped. Nothing of it stays behind (no file, no setting).";
+            StatusLine = "eq-daemon stopped. The last curve applied stays saved for its next start (" +
+                         $"{DaemonAutostart.PresetName}); nothing else stays behind.";
             this.RaisePropertyChanged(nameof(DaemonLog));
             return;
         }
@@ -902,7 +1063,7 @@ public sealed class MeasureViewModel : ReactiveObject
     /// </summary>
     private async Task DaemonLoopbackAsync(string test, CancellationToken ct)
     {
-        if (!_daemonHost.IsRunning || SelectedOutput is null || SelectedSink is null)
+        if (!DaemonUp || SelectedOutput is null || SelectedSink is null)
         {
             StatusLine = "Start eq-daemon first ('Start test session').";
             return;
@@ -945,7 +1106,7 @@ public sealed class MeasureViewModel : ReactiveObject
     internal string? MicCal => MicCalOrNull;
     internal string? Target => TargetOrNull;
     internal bool SessionActive => Session.IsActive;
-    internal bool DaemonSessionActive => IsDaemonEngine && _daemonHost.IsRunning;
+    internal bool DaemonSessionActive => IsDaemonEngine && DaemonUp;
     internal ApoPresetFile ApoPreset =>
         new(!string.IsNullOrWhiteSpace(_settings.ApoPresetPath) ? _settings.ApoPresetPath : ApoPresetFile.DefaultPath());
     public ApoPresetFile ApoPresetForTests => ApoPreset;

@@ -123,6 +123,26 @@ cd GUI && dotnet run
 #    Albo kliknij "Room Correction", żeby uruchomić CurveGen z GUI.
 ```
 
+## Szybki start (Windows, bez Equalizer APO)
+
+eq-daemon korektuje to, co gra na wirtualny kabel, i odtwarza to na
+przetworniku ([`LIVE_TEST_PLAN.md`](LIVE_TEST_PLAN.md) L7: w 0,1 dB od
+modelu, bez zakłóceń przez 10 minut).
+
+1. Zainstaluj wirtualny kabel (VB-CABLE) i ustaw **CABLE Input** jako
+   domyślne wyjście Windows.
+2. `.\build.ps1`, potem uruchom `dist\GUI\EqualizerGUI.exe`.
+3. **Measure & Test**: urządzenie wyjściowe **CABLE Input**, silnik
+   **eq-daemon**, **eq-daemon renders to** twój przetwornik. Zmierz,
+   wygeneruj i zastosuj krzywą (albo zbuduj ją w karcie **EQ** i
+   **Apply to eq-daemon**).
+4. Zaznacz **Start eq-daemon at sign-in**: od tej pory demon startuje z
+   ostatnią zastosowaną krzywą.
+
+Ręcznie: `dist\bin\eq-daemon.exe --source "CABLE Input" --sink "<DAC>"
+[--preset krzywa.json]` i `eq-curvegen send --preset krzywa.json` (potem
+`set_enabled true`, bo `send` zostawia demona w obejściu w obejściu).
+
 ## Walidacja offline przez Equalizer APO
 
 Repozytoryjne APO dla Windows i demon mają znane luki, które dziś
@@ -234,7 +254,7 @@ eq-curvegen import --input "C:/Program Files/EqualizerAPO/config/config.txt" --c
 ### Metody pomiaru
 
 Każda metoda daje odpowiedź impulsową, więc wszystko powyżej działa z każdą z
-nich: **sweep logarytmiczny** (`tools/sweep.py`, domyślny), **MLS** i
+nich: **sweep logarytmiczny** (`tools/sweep.py`), **MLS** (domyślna) i
 **dwukanałowy szum różowy lub biały** (H1, z koherencją) w
 `curvegen/excitation.py`, oraz porównanie, które nakłada je na siebie. Zob.
 [`curvegen-tools.md`](curvegen-tools.md).

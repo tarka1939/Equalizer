@@ -722,7 +722,11 @@ public sealed class EqLayersViewModel : ReactiveObject
             return;
         }
         var (ok, msg) = await DaemonApply.SendAsync(daemon, preset, ct);
-        Status = ok ? msg.TrimEnd('.') + $" ({Path.GetFileName(Path.GetDirectoryName(path))})." : msg;
+        // A bypassed daemon (a test session's, or set so by hand) would take
+        // the curve and not be heard with it (TEST_RESULTS run 15).
+        if (ok && !await daemon.SetEnabledAsync(true, ct)) { ok = false; msg = "eq-daemon took the curve but refused set_enabled true."; }
+        Status = ok ? msg.TrimEnd('.') + $" ({Path.GetFileName(Path.GetDirectoryName(path))})." +
+                      _host.RememberDaemonPreset(path) : msg;
         // In a daemon test session this is now the applied curve that
         // "Measure AFTER + compare" judges against (its Equalizer APO twin).
         if (ok && run.Report.FilePath("config") is { } cfg) _host.MarkDaemonApplied(cfg, path);

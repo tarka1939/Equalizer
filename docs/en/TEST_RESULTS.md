@@ -1128,6 +1128,72 @@ parametric solver on the room (below).
 
 ---
 
+## Run 15 — 2026-12-04, live: eq-daemon on Windows, L7.0-L7.4 (digital, living room laptop)
+
+**Setup:** the laptop's own Realtek output (speakers on its headphone jack,
+48 kHz, a 16-bit shared-mode mix, the user's sound enhancements turned off)
+is the daemon's sink; VB-CABLE's **CABLE Input** (installed for this run,
+signed driver) is its source and the Windows default output, so everything
+the laptop plays goes through the daemon.
+`eq-daemon --source "CABLE Input" --sink Realtek --latency-ms 40`, 48 kHz
+stereo. Every check is the digital loopback of the Realtek output
+(`loopback.py --device "CABLE Input" --record Realtek --daemon`), sweep at
+-26 dBFS; the sweeps were audible on the speakers but the microphone was not
+used. Nothing on the host was changed beyond installing VB-CABLE. **Code:**
+branch `claude/l7-live`. **Files:**
+`Documents\SystemEqualizer\LiveTests\20261204-125717-L7\` (each step's
+report, the played sweep and every take's recording; `work\` holds the
+presets).
+
+### Results
+
+| # | Test | Verdict | Numbers |
+|---|---|---|---|
+| 1 | L7.0 devices, start | ✅ PASS | `--list-devices` lists both; `running` true, 48 kHz, 2 ch, 1920 frames (40 ms) buffered; no underrun or overrun while idle |
+| 2 | L7.1 transparency (bypassed), first run | ⚠️ RIG FAILURE | every take discarded for "~55 gaps of digital silence": the check's own false positive (F25) |
+| 3 | L7.1 transparency, after the fix | ✅ PASS | L max \|error\| **0.050 dB**, R 0.037 dB, offset -0.004 dB; 8 takes to find two within 0.02 dB (F26) |
+| 4 | L7.2 per-channel parametric curve (`perch_preset.json`: 5 filters, channel gains, preamp -5.86 dB), first runs | ⚠️ / ❌ | no two takes within 0.02 dB in 8 (F26); then measured flat: the daemon was still bypassed from L7.1, and `send` does not enable it |
+| 5 | L7.2, enabled | ✅ PASS | L max \|error\| **0.083 dB**, R 0.097 dB, offsets -0.007 / -0.008 dB (limit 0.25 / ±0.05) |
+| 6 | L7.3 curve-layer FIR, 16384 taps at 48 kHz | ✅ PASS | L max \|error\| **0.031 dB**, R 0.052 dB, offset -0.005 dB |
+| 7 | L7.3 the same FIR designed at 44.1 kHz | ✅ refused | `send`: "designed for 44100 Hz; the daemon runs at 48000 Hz ... Nothing was sent", exit 1; a raw `set_fir` with `sample_rate` 44100: `ok: false`, and `get_state` still shows the 48 kHz FIR |
+| 8 | L7.4 drift: 10 minutes of pink noise (peak -40 dBFS) into CABLE Input, EQ on with the 16384-tap FIR, `get_state` every 30 s | ✅ PASS | **0** underruns and **0** overruns in 600 s (the counters stayed at the 1 / 2 counted before the test began), `running` throughout, 1920 frames (40 ms) buffered at every sample |
+
+The daemon's first real audio: bypassed it is transparent, and a
+per-channel parametric curve and a 16384-tap FIR arrive within 0.1 dB of the
+model. Since its start the daemon counted 1 underrun and 2 overruns, none
+during a take (`--daemon` would have retaken it) and none in L7.4's ten
+minutes: the two clocks (VB-CABLE's and the Realtek's) stay within the 40 ms
+buffer.
+
+### Findings
+
+- **F25 — `loopback.take_defects` took a 16-bit silence for lost samples.**
+  The check looks for runs of exact zeros between the first and last sample
+  above 1e-5. The Realtek loopback records the silence around the sweep as
+  +-1 LSB of 16 bits (3e-5), exactly zero in 92% of samples, so the pre- and
+  post-roll counted as "the sweep" and their zero runs as gaps; inside the
+  sweep there were only 11 runs of at most 26 samples, all at its near-silent
+  ends. The extent is now everything within 40 dB of the take's peak
+  (`LOUD_REL_DB`). Fixed; `test_loopback_takes.py` has an LSB floor test
+  that fails on the old code.
+- **F26 — two takes of a 16-bit loopback cannot agree to 0.02 dB.** The
+  agreement bar (`AGREE_DB`) was set on the `eq-win` VM's float path, which
+  is bit-exact. Here the takes differed by 0.02-0.07 dB (up to 0.13 dB under
+  the curve's -13.7 dB cut), noise only: the mean level between 100 Hz and
+  10 kHz agreed to 0.0003 dB. A take whose samples all lie on the 16-bit grid
+  now needs to agree to 0.1 dB (`AGREE_16BIT_DB`), still 2.5 times under the
+  0.25 dB pass mark. Fixed, with a test.
+- `eq-curvegen send` sets a curve but leaves a bypassed daemon bypassed, as
+  `set_filters` does. L7.2 in `LIVE_TEST_PLAN.md` now says to enable it.
+
+### Not run
+
+- L7.5 (the sink unplugged and back), L7.6 (the GUI flow with the
+  built-in microphone).
+- Anything acoustic: the microphone was not used in this run.
+
+---
+
 ## Appendix — capture tooling
 
 Written for this run and **now part of the repo**, at

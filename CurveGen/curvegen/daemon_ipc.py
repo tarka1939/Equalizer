@@ -7,10 +7,12 @@ line back.
 """
 from __future__ import annotations
 
+import errno
 import json
 import os
 import socket
 import sys
+import time
 
 DEFAULT_ENDPOINT = r"\\.\pipe\eq-daemon" if sys.platform == "win32" else "/tmp/eq-daemon.sock"
 
@@ -27,7 +29,7 @@ class Connection:
         self._pipe = None
         try:
             if endpoint.startswith("\\\\.\\pipe\\") or endpoint.startswith("//./pipe/"):
-                self._pipe = open(endpoint, "r+b", buffering=0)
+                self._pipe = self._open_pipe(endpoint, timeout)
             else:
                 if not hasattr(socket, "AF_UNIX"):
                     raise DaemonUnavailable(f"{endpoint}: Unix sockets are not available here")
@@ -40,6 +42,26 @@ class Connection:
         except OSError as e:
             self.close()
             raise DaemonUnavailable(f"cannot connect to eq-daemon at {endpoint}: {e}") from None
+
+    @staticmethod
+    def _open_pipe(endpoint: str, timeout: float):
+        """Open the daemon's pipe, waiting while every instance is busy.
+
+        The daemon serves one client per pipe instance and opens the next one
+        after a client connects; a client that arrives in between gets
+        ERROR_PIPE_BUSY, which open() reports as EINVAL. That is not "no
+        daemon" -- the GUI's NamedPipeClientStream waits through it -- so wait
+        too, up to `timeout`. A missing pipe (FileNotFoundError) fails at once.
+        """
+        deadline = time.monotonic() + timeout
+        while True:
+            try:
+                return open(endpoint, "r+b", buffering=0)
+            except OSError as e:
+                busy = getattr(e, "winerror", None) == 231 or e.errno == errno.EINVAL
+                if isinstance(e, FileNotFoundError) or not busy or time.monotonic() >= deadline:
+                    raise
+                time.sleep(0.02)
 
     def _write(self, data: bytes) -> None:
         if self._sock is not None:

@@ -234,8 +234,8 @@ charakterystyka częstotliwościowa:
 
 | Metoda | Jak działa | Mocne i słabe strony |
 |---|---|---|
-| Sweep logarytmiczny (Farina) | Wykładniczy sweep sinusoidalny, dekonwolucja | Domyślna. Zniekształcenia oddzielają się przed IR. |
-| MLS | Ciąg o maksymalnej długości, kołowa korelacja wzajemna | Współczynnik szczytu 1, więc gra o 3 dB ciszej. Zniekształcenia i dryf zegara rozmazują się po całej IR. |
+| Sweep logarytmiczny (Farina) | Wykładniczy sweep sinusoidalny, dekonwolucja | Zniekształcenia oddzielają się przed IR. |
+| MLS | Ciąg o maksymalnej długości, kołowa korelacja wzajemna | Domyślna (preferencja promotora). Współczynnik szczytu 1, więc gra o 3 dB ciszej. Zniekształcenia i dryf zegara rozmazują się po całej IR. |
 | Szum, H1 | Szum różowy lub biały; `H1 = Gxy / Gxx` względem odtworzonego sygnału | Barwa szumu się znosi. Daje też koherencję, miarę jakości dla każdej częstotliwości. |
 
 Porównanie metod nakłada wszystkie trzy, odniesione do 1 kHz, z różnicą
@@ -386,7 +386,7 @@ Wymagania i szczegóły: [`README.md`](README.md),
 Przebieg, który działa dziś na Windows z zainstalowanym Equalizer APO:
 
 1. **Zmierz** pomieszczenie kartą Measure & Test w GUI albo
-   `livetest.py capture`. Każda metoda się nada; domyślny jest sweep. Zrób
+   `livetest.py capture`. Każda metoda się nada; domyślna jest MLS. Zrób
    co najmniej dwa pomiary i sprawdź, czy się powtarzają.
 2. **Wygeneruj** krzywą:
    `eq-curvegen eqapo --input room_ir.wav --ir --output room_curve.txt`.

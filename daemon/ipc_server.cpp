@@ -789,6 +789,39 @@ void IpcServer::HandleClient(intptr_t handle) {
 #endif
 }
 
+void IpcServer::InstallFilters(const std::vector<Filter>& filters, const std::vector<float>& channelGains)
+{
+    const uint32_t n = static_cast<uint32_t>(std::min<size_t>(filters.size(), kMaxFilters));
+    const uint32_t g = static_cast<uint32_t>(std::min<size_t>(channelGains.size(), kMaxChannelGains));
+    m_state->SetFilters(filters.data(), n, channelGains.data(), g);
+    std::copy(filters.begin(), filters.begin() + n, m_state->current_filters.begin());
+    m_state->current_filter_count = n;
+    std::copy(channelGains.begin(), channelGains.begin() + g, m_state->current_channel_gains.begin());
+    m_state->current_channel_gain_count = g;
+    m_state->current_is_filters = true;
+}
+
+void IpcServer::InstallPreamp(float db)
+{
+    m_state->preamp_db.store(db, std::memory_order_relaxed);
+}
+
+void IpcServer::InstallFir(const std::vector<float>& taps, float rate)
+{
+    m_state->SetImpulseResponse(taps.data(), static_cast<uint32_t>(taps.size()), rate);
+    m_state->current_fir_length = static_cast<uint32_t>(taps.size());
+    m_state->fir_rate.store(rate);
+    m_state->fir_dropped_for_rate.store(0.f);
+}
+
+void IpcServer::ClearFir()
+{
+    m_state->ClearImpulseResponse();
+    m_state->current_fir_length = 0;
+    m_state->fir_rate.store(0.f);
+    m_state->fir_dropped_for_rate.store(0.f);
+}
+
 std::string IpcServer::ProcessCommand(const std::string& line) {
     if (line.empty()) return ErrResponse("empty command");
 
@@ -823,15 +856,8 @@ std::string IpcServer::ProcessCommand(const std::string& line) {
                     return ErrResponse("channel_gains_db values must be finite and within +/-"
                                        + std::to_string(static_cast<int>(kMaxChannelGainDb)) + " dB");
         }
-        const uint32_t n = static_cast<uint32_t>(filters.size());
-        const uint32_t g = static_cast<uint32_t>(gains.size());
-        m_state->SetFilters(filters.data(), n, gains.data(), g);
-        std::copy(filters.begin(), filters.end(), m_state->current_filters.begin());
-        m_state->current_filter_count = n;
-        std::copy(gains.begin(), gains.end(), m_state->current_channel_gains.begin());
-        m_state->current_channel_gain_count = g;
-        m_state->current_is_filters = true;
-        std::cout << "[IPC] set_filters applied (" << n << " filters)\n";
+        InstallFilters(filters, gains);
+        std::cout << "[IPC] set_filters applied (" << filters.size() << " filters)\n";
         return OkResponse();
     }
 
@@ -847,7 +873,7 @@ std::string IpcServer::ProcessCommand(const std::string& line) {
                                + std::to_string(static_cast<int>(kMinPreampDb)) + ", "
                                + std::to_string(static_cast<int>(kMaxPreampDb)) + "] dB");
         }
-        m_state->preamp_db.store(db, std::memory_order_relaxed);
+        InstallPreamp(db);
         std::cout << "[IPC] set_preamp " << db << " dB\n";
         return OkResponse();
     }
@@ -884,20 +910,14 @@ std::string IpcServer::ProcessCommand(const std::string& line) {
                                    " Hz, graph runs at " + std::to_string(static_cast<long>(graphRate)) + " Hz");
             firRate = stated;
         }
-        m_state->SetImpulseResponse(taps.data(), static_cast<uint32_t>(taps.size()), firRate);
-        m_state->current_fir_length = static_cast<uint32_t>(taps.size());
-        m_state->fir_rate.store(firRate);
-        m_state->fir_dropped_for_rate.store(0.f);
+        InstallFir(taps, firRate);
         std::cout << "[IPC] set_fir applied (" << taps.size() << " taps, designed for "
                   << firRate << " Hz)\n";
         return OkResponse();
     }
 
     if (cmd == "clear_fir") {
-        m_state->ClearImpulseResponse();
-        m_state->current_fir_length = 0;
-        m_state->fir_rate.store(0.f);
-        m_state->fir_dropped_for_rate.store(0.f);
+        ClearFir();
         std::cout << "[IPC] clear_fir applied\n";
         return OkResponse();
     }

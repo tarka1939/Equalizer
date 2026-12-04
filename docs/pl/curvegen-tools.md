@@ -259,7 +259,9 @@ dwa pasma przyklejone do limitu ±12 dB. Zob. tabelę wejść w
 
 ## Inne metody pomiaru: MLS i szum (H1)
 
-Domyślny jest sweep, ale `curvegen/excitation.py` zamienia dwa inne
+`livetest.py capture` i GUI domyślnie używają MLS (od 2026-12-04, zgodnie
+z preferencją promotora; `--method sweep` dla sweepu), a `capture.py` /
+`loopback.py` grają sweep. `curvegen/excitation.py` zamienia dwa inne
 pobudzenia w ten sam rodzaj odpowiedzi impulsowej, więc wszystko dalej jest
 bez zmian, a trzy metody da się porównać na jednym wykresie
 (`excitation.compare_responses`):

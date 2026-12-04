@@ -76,6 +76,34 @@ def test_zero_crossings_are_not_gaps():
     assert loopback.take_defects(rec, SR) == []
 
 
+def _with_lsb_floor(rec, seed=0):
+    """A real DAC's silence: +-1 LSB of 16 bits in ~8% of samples, else 0.
+
+    What the Realtek loopback recorded around the sweep in L7.1; the old
+    absolute 1e-5 threshold took it for the sweep and its zeros for gaps.
+    """
+    rng = np.random.default_rng(seed)
+    floor = np.where(rng.random(rec.shape) < 0.08,
+                     rng.choice([-1.0, 1.0], rec.shape) / 32768, 0.0)
+    on = np.flatnonzero(np.max(np.abs(rec), axis=1) > 0)
+    quiet = np.ones(len(rec), dtype=bool)
+    quiet[on[0]:on[-1] + 1] = False             # pre- and post-roll only
+    rec = rec.copy()
+    rec[quiet] = floor[quiet]
+    return rec
+
+
+def test_an_lsb_noise_floor_around_the_sweep_is_not_a_gap():
+    assert loopback.take_defects(_with_lsb_floor(_recording()), SR) == []
+
+
+def test_a_gap_inside_the_sweep_is_still_found_over_an_lsb_floor():
+    rec = _recording()
+    rec[30000:30441] = 0.0
+    why = loopback.take_defects(_with_lsb_floor(rec), SR)
+    assert len(why) == 1 and "gaps of digital silence" in why[0]
+
+
 def test_a_recording_that_stops_mid_sweep_is_rejected():
     rec = _recording()[: 2000 + SR]             # ends a second into the sweep
     why = loopback.take_defects(rec, SR)
@@ -123,6 +151,21 @@ def test_takes_that_disagree_are_not_used():
     takes = _Takes((a, {}), (b, {}), (c, {}))
     out = loopback.pick_take(takes, _response(lambda r: level[id(r)]), SR, log=lambda s: None)
     assert out is c and takes.n == 3          # c agrees with a, not b
+
+
+def test_a_16bit_take_may_differ_by_its_quantisation_noise():
+    # L7.2: the Realtek loopback is 16-bit, and its takes came back 0.02-0.07
+    # dB apart, noise only; all 8 failed the float path's 0.02 dB bar.
+    a, b = _recording(), _recording()
+    a16, b16 = (np.round(x * 32768) / 32768 for x in (a, b))
+    assert loopback.is_16bit(a16) and not loopback.is_16bit(a)
+    level = {id(a): 0.0, id(b): 0.05, id(a16): 0.0, id(b16): 0.05}
+    resp = _response(lambda r: level[id(r)])
+    t = _Takes((a16, {}), (b16, {}))
+    assert loopback.pick_take(t, resp, SR, log=lambda s: None) is b16
+    # A float take 0.05 dB apart is still a disagreement.
+    t = _Takes((a, {}), (b, {}))
+    assert loopback.pick_take(t, resp, SR, max_takes=2, log=lambda s: None) is None
 
 
 def test_giving_up_returns_none():

@@ -1184,6 +1184,72 @@ na pomieszczeniu (niżej).
 
 ---
 
+## Przebieg 15 — 2026-12-04, na żywo: eq-daemon na Windows, L7.0-L7.4 (cyfrowo, laptop w salonie)
+
+**Konfiguracja:** własne wyjście Realtek laptopa (głośniki na gnieździe
+słuchawkowym, 48 kHz, 16-bitowy miks w trybie współdzielonym, ulepszenia
+dźwięku wyłączone przez użytkownika) jest ujściem demona; **CABLE Input**
+z VB-CABLE (zainstalowany na ten przebieg, podpisany sterownik) jest jego
+źródłem i domyślnym wyjściem Windows, więc wszystko, co gra laptop, idzie
+przez demona. `eq-daemon --source "CABLE Input" --sink Realtek
+--latency-ms 40`, 48 kHz stereo. Każde sprawdzenie to cyfrowy loopback
+wyjścia Realtek (`loopback.py --device "CABLE Input" --record Realtek
+--daemon`), sweep przy -26 dBFS; sweepy było słychać w głośnikach, ale
+mikrofon nie był używany. Na hoście nic nie zmieniono poza instalacją
+VB-CABLE. **Kod:** gałąź `claude/l7-live`. **Pliki:**
+`Documents\SystemEqualizer\LiveTests\20261204-125717-L7\` (raport każdego
+kroku, odtworzony sweep i nagranie każdego podejścia; w `work\` presety).
+
+### Wyniki
+
+| # | Test | Werdykt | Liczby |
+|---|---|---|---|
+| 1 | L7.0 urządzenia, start | ✅ ZALICZONE | `--list-devices` wymienia oba; `running` true, 48 kHz, 2 kan., 1920 ramek (40 ms) w buforze; bez niedopełnień i przepełnień w spoczynku |
+| 2 | L7.1 przezroczystość (bypass), pierwszy przebieg | ⚠️ AWARIA UKŁADU | każde podejście odrzucone za "~55 przerw cyfrowej ciszy": fałszywy alarm samego sprawdzenia (F25) |
+| 3 | L7.1 przezroczystość, po poprawce | ✅ ZALICZONE | L maks. \|błąd\| **0,050 dB**, R 0,037 dB, przesunięcie -0,004 dB; 8 podejść, by znaleźć dwa zgodne w 0,02 dB (F26) |
+| 4 | L7.2 krzywa parametryczna per kanał (`perch_preset.json`: 5 filtrów, wzmocnienia kanałów, preamp -5,86 dB), pierwsze przebiegi | ⚠️ / ❌ | w 8 podejściach żadne dwa w 0,02 dB (F26); potem pomiar płaski: demon był wciąż w bypassie po L7.1, a `send` go nie włącza |
+| 5 | L7.2, włączony | ✅ ZALICZONE | L maks. \|błąd\| **0,083 dB**, R 0,097 dB, przesunięcia -0,007 / -0,008 dB (limit 0,25 / ±0,05) |
+| 6 | L7.3 FIR warstwy krzywej, 16384 współczynniki przy 48 kHz | ✅ ZALICZONE | L maks. \|błąd\| **0,031 dB**, R 0,052 dB, przesunięcie -0,005 dB |
+| 7 | L7.3 ten sam FIR zaprojektowany dla 44,1 kHz | ✅ odrzucony | `send`: "designed for 44100 Hz; the daemon runs at 48000 Hz ... Nothing was sent", kod 1; surowe `set_fir` z `sample_rate` 44100: `ok: false`, a `get_state` nadal pokazuje FIR dla 48 kHz |
+| 8 | L7.4 dryf: 10 minut szumu różowego (szczyt -40 dBFS) na CABLE Input, EQ włączony z FIR o 16384 współczynnikach, `get_state` co 30 s | ✅ ZALICZONE | **0** niedopełnień i **0** przepełnień w 600 s (liczniki zostały na 1 / 2 sprzed testu), `running` przez cały czas, 1920 ramek (40 ms) w buforze przy każdym odczycie |
+
+Pierwszy prawdziwy dźwięk demona: w bypassie jest przezroczysty, a krzywa
+parametryczna per kanał i FIR o 16384 współczynnikach docierają w granicach
+0,1 dB od modelu. Od startu demon naliczył 1 niedopełnienie i 2
+przepełnienia, żadnego w trakcie podejścia (`--daemon` powtórzyłby je) i
+żadnego w dziesięciu minutach L7.4: dwa zegary (VB-CABLE i Realteka)
+mieszczą się w 40-milisekundowym buforze.
+
+### Ustalenia
+
+- **F25 — `loopback.take_defects` brał 16-bitową ciszę za zgubione próbki.**
+  Sprawdzenie szuka ciągów dokładnych zer między pierwszą a ostatnią próbką
+  powyżej 1e-5. Loopback Realteka zapisuje ciszę wokół sweepu jako +-1 LSB
+  z 16 bitów (3e-5), dokładnie zero w 92% próbek, więc ciszę przed i po
+  liczono jako "sweep", a jej ciągi zer jako przerwy; wewnątrz sweepu było
+  tylko 11 ciągów po najwyżej 26 próbek, wszystkie na jego prawie cichych
+  końcach. Zakres to teraz wszystko w granicach 40 dB od szczytu podejścia
+  (`LOUD_REL_DB`). Naprawione; `test_loopback_takes.py` ma test z podłogą
+  LSB, który nie przechodzi na starym kodzie.
+- **F26 — dwa podejścia 16-bitowego loopbacku nie zgodzą się w 0,02 dB.**
+  Próg zgodności (`AGREE_DB`) ustalono na ścieżce float VM `eq-win`, która
+  jest bit w bit. Tu podejścia różniły się o 0,02-0,07 dB (do 0,13 dB pod
+  cięciem krzywej -13,7 dB), wyłącznie szumem: średni poziom między 100 Hz a
+  10 kHz zgadzał się do 0,0003 dB. Podejście, którego wszystkie próbki leżą
+  na siatce 16 bitów, musi teraz zgadzać się do 0,1 dB (`AGREE_16BIT_DB`),
+  wciąż 2,5 raza poniżej progu zaliczenia 0,25 dB. Naprawione, z testem.
+- `eq-curvegen send` ustawia krzywą, ale demona w bypassie zostawia w
+  bypassie, tak jak `set_filters`. L7.2 w `LIVE_TEST_PLAN.md` każe go teraz
+  włączyć.
+
+### Nie uruchomiono
+
+- L7.5 (ujście odłączone i podłączone), L7.6 (przebieg w GUI z
+  wbudowanym mikrofonem).
+- Nic akustycznego: w tym przebiegu mikrofon nie był używany.
+
+---
+
 ## Załącznik — narzędzia przechwytywania
 
 Napisane na potrzeby tego przebiegu i **teraz część repozytorium**, w
