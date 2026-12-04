@@ -33,10 +33,10 @@ zgadzała się z przewidywaniem modelu w granicach 0,03 dB.
 ## Wnioski
 
 Najważniejszy wniosek z realizacji dotyczy weryfikacji. Kilka poważnych
-defektów – APO, które nigdy nie przetwarzało dźwięku, konfiguracje
+defektów - APO, które nigdy nie przetwarzało dźwięku, konfiguracje
 parametryczne interpretowane przez Equalizer APO jako filtry powyżej
 częstotliwości Nyquista, demon zaprojektowany dla złej częstotliwości
-próbkowania – przeszło przez testy jednostkowe, ponieważ testy dzieliły z kodem
+próbkowania - przeszło przez testy jednostkowe, ponieważ testy dzieliły z kodem
 to samo błędne założenie. Wykrył je dopiero pomiar sygnału, który rzeczywiście
 dociera do przetwornika. Cyfrowy loopback i niezależny wzorzec w postaci
 Equalizer APO okazały się dla projektu narzędziami równie ważnymi jak sam kod

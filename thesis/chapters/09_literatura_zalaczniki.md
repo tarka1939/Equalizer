@@ -96,7 +96,7 @@ Reguły:
 }
 ```
 
-Pole `channels` zawęża filtr do wymienionych kanałów (0 – lewy, 1 – prawy,
+Pole `channels` zawęża filtr do wymienionych kanałów (0 - lewy, 1 - prawy,
 dalej w kolejności Equalizer APO); brak pola oznacza wszystkie kanały.
 `channel_gains_db` to wzmocnienia kanałów stosowane po filtrach. Pole `fir`
 jest opcjonalne; jego `sample_rate` musi być równe częstotliwości strumienia.

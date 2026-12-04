@@ -4,8 +4,8 @@ Celem projektu było opracowanie oprogramowania, które w jednym pakiecie mierzy
 charakterystykę toru odsłuchowego (głośniki wraz z pomieszczeniem), automatycznie
 wyznacza krzywą korekcji i stosuje ją do całego dźwięku odtwarzanego przez system
 operacyjny, a następnie pozwala sprawdzić efekt ponownym pomiarem. Mikrofon
-zamyka w ten sposób pętlę akustycznego sprzężenia zwrotnego: głośnik –
-pomieszczenie – mikrofon – krzywa korekcji – głośnik. Zrealizowany system składa
+zamyka w ten sposób pętlę akustycznego sprzężenia zwrotnego: głośnik -
+pomieszczenie - mikrofon - krzywa korekcji - głośnik. Zrealizowany system składa
 się z czterech współpracujących modułów: wspólnego rdzenia cyfrowego
 przetwarzania sygnałów w C++17 (kaskada do 128 filtrów dwukwadratowych liczona
 w podwójnej precyzji oraz splot partycjonowany dla filtrów FIR do 65 536
@@ -35,8 +35,8 @@ The aim of the project was software that, in one package, measures the
 frequency response of a listening chain (loudspeakers together with the room),
 automatically derives a correction curve, applies it to all audio played by the
 operating system, and lets the user check the result with a new measurement.
-The microphone thus closes an acoustic feedback loop: loudspeaker – room –
-microphone – correction curve – loudspeaker. The system consists of four
+The microphone thus closes an acoustic feedback loop: loudspeaker - room -
+microphone - correction curve - loudspeaker. The system consists of four
 cooperating modules: a shared C++17 digital signal processing core (a cascade of
 up to 128 biquad filters computed in double precision and a uniformly
 partitioned convolver for FIR filters of up to 65,536 taps), two real-time hosts
@@ -81,7 +81,7 @@ response, real-time audio processing, Audio Processing Object, PipeWire.
 | $B$ | rozmiar bloku przetwarzania [próbki] |
 | $M$ | długość filtru FIR [współczynniki] |
 | $\gamma^2(f)$ | funkcja koherencji |
-| APO | Audio Processing Object – wtyczka silnika audio Windows |
+| APO | Audio Processing Object - wtyczka silnika audio Windows |
 | C/A | przetwornik cyfrowo-analogowy (DAC) |
 | COM | Component Object Model |
 | dBFS | decybele względem pełnej skali cyfrowej |
@@ -93,10 +93,10 @@ response, real-time audio processing, Audio Processing Object, PipeWire.
 | IIR | filtr o nieskończonej odpowiedzi impulsowej |
 | IPC | komunikacja międzyprocesowa |
 | IR | odpowiedź impulsowa (*impulse response*) |
-| JSON | JavaScript Object Notation – tekstowy format danych |
+| JSON | JavaScript Object Notation - tekstowy format danych |
 | LSC, HSC | półka dolna i górna (*low / high shelf*) |
 | MLS | ciąg o maksymalnej długości (*maximum length sequence*) |
-| MVVM | wzorzec Model–View–ViewModel |
+| MVVM | wzorzec Model-View-ViewModel |
 | PK | filtr szczytowy (*peaking*) |
 | RMS | wartość skuteczna (średniokwadratowa) |
 | RT | czas rzeczywisty (*real time*) |

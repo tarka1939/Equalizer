@@ -15,7 +15,7 @@ $$
 
 Transformata Fouriera odpowiedzi impulsowej daje charakterystykę
 częstotliwościową $H(f)$, której moduł wyrażony w decybelach,
-$20\log_{10}|H(f)|$, jest **charakterystyką amplitudową** – wielkością, którą
+$20\log_{10}|H(f)|$, jest **charakterystyką amplitudową** - wielkością, którą
 korektor ma wyrównać. Dla kaskady układów (np. kilku filtrów połączonych
 szeregowo) transmitancje się mnożą, a więc ich charakterystyki amplitudowe w
 decybelach **sumują się**. Ta prosta własność jest podstawą całego modelu
@@ -37,7 +37,7 @@ gdzie $c \approx 343$ m/s jest prędkością dźwięku, a $n_x, n_y, n_z$ są
 nieujemnymi liczbami całkowitymi. Dla pokoju o długości 5 m pierwszy mod osiowy
 leży przy ok. 34 Hz. W zakresie niskich częstotliwości mody są rzadkie i
 dobrze rozdzielone, więc każdy z nich wytwarza w charakterystyce wąskie
-podbicie lub – w węźle fali stojącej – dołek. Powyżej częstotliwości
+podbicie lub - w węźle fali stojącej - dołek. Powyżej częstotliwości
 przejściowej (Schroedera)
 
 $$
@@ -46,7 +46,7 @@ $$
 
 gdzie $T_{60}$ to czas pogłosu w sekundach, a $V$ objętość w m³, mody
 nakładają się gęsto i pole akustyczne ma charakter statystyczny. Dla typowego
-pokoju mieszkalnego $f_S$ wynosi ok. 150–300 Hz [@toole2018].
+pokoju mieszkalnego $f_S$ wynosi ok. 150-300 Hz [@toole2018].
 
 ### Konsekwencje dla korekcji
 
@@ -83,7 +83,7 @@ koryguje po **wygładzeniu ułamkowooktawowym** (CPB, *constant percentage
 bandwidth*): wartość w punkcie $f$ jest średnią z pasma od
 $f\cdot 2^{-1/(2N)}$ do $f\cdot 2^{1/(2N)}$, gdzie $1/N$ to szerokość
 pasma w oktawach [@hatziantoniou2000; @iec61260]. Typowe wartości to 1/3
-oktawy do oceny ogólnego kształtu i 1/12–1/24 oktawy do korekcji szczegółowej.
+oktawy do oceny ogólnego kształtu i 1/12-1/24 oktawy do korekcji szczegółowej.
 Stosuje się też **wygładzanie zmienne**, wąskie w basie i szerokie w górze
 pasma, odpowiadające opisanemu wyżej podziałowi na zakres modalny i
 statystyczny; projekt implementuje wariant znany z programu REW: 1/48 oktawy do
@@ -129,7 +129,7 @@ a_0 = 1 + \frac{\alpha}{A},\quad a_1 = -2\cos\omega_0,\quad a_2 = 1 - \frac{\alp
 $$
 
 a wszystkie współczynniki dzieli się przez $a_0$. Przy $G = 0$ dB jest $A = 1$,
-więc licznik i mianownik są identyczne i filtr jest dokładnie przepustem –
+więc licznik i mianownik są identyczne i filtr jest dokładnie przepustem -
 własność, na której opierają się testy (rozdział 7). Analogiczne wzory
 opisują półki (LSC, HSC), filtry dolno- i górnoprzepustowe (LP, HP),
 pasmowoprzepustowy (BP), zaporowy (*notch*, NO) i wszechprzepustowy (AP).
@@ -139,9 +139,9 @@ projektu.
 ![Rys. 2.1. Charakterystyki amplitudowe sekcji dwukwadratowych: filtr szczytowy przy różnych dobrociach (z lewej), półki oraz filtry LP / HP (z prawej); fs = 48 kHz](figures/out/rys_biquady.png){width=100%}
 
 Dobroć określa szerokość pasma: przy $Q = 1{,}414$ filtr ma szerokość
-ok. jednej oktawy, przy $Q = 4{,}318$ – jednej trzeciej oktawy (te wartości
+ok. jednej oktawy, przy $Q = 4{,}318$ - jednej trzeciej oktawy (te wartości
 odpowiadają korektorom graficznym 10- i 31-pasmowym według normy ISO 266
-[@iso266]). Wąskie mody pomieszczenia wymagają dobroci rzędu 5–10.
+[@iso266]). Wąskie mody pomieszczenia wymagają dobroci rzędu 5-10.
 
 ### Precyzja numeryczna
 
@@ -175,7 +175,7 @@ $M$-elementowym wektorem współczynników. Może mieć dowolną charakterystyk�
 amplitudową (np. odwrotność zmierzonej odpowiedzi), a jego rozdzielczość
 częstotliwościowa jest w przybliżeniu odwrotnością długości: 16 384
 współczynniki przy 48 kHz to ok. 341 ms, czyli rozdzielczość ok. 2,9 Hz,
-a 65 536 współczynników – ok. 0,73 Hz. To właśnie potrzebne jest do korekcji
+a 65 536 współczynników - ok. 0,73 Hz. To właśnie potrzebne jest do korekcji
 wąskich modów basowych. Filtr FIR projektuje się w projekcie jako
 **minimalnofazowy** metodą cepstrum rzeczywistego [@oppenheim2010], dzięki
 czemu nie wprowadza on opóźnienia równego połowie swojej długości, jakie
@@ -183,7 +183,7 @@ miałby filtr liniowofazowy (dla 65 536 współczynników byłoby to 0,68 s).
 
 ### Splot blokowy i partycjonowany
 
-Splot bezpośredni kosztuje $M$ mnożeń na próbkę – dla $M = 65\,536$ i
+Splot bezpośredni kosztuje $M$ mnożeń na próbkę - dla $M = 65\,536$ i
 48 000 próbek na sekundę w dwóch kanałach jest to ponad $6\cdot 10^9$ mnożeń
 na sekundę. Szybki splot wykorzystuje FFT: sygnał dzieli się na bloki po $B$
 próbek, transformuje, mnoży przez widmo filtru i transformuje odwrotnie, a
@@ -217,7 +217,7 @@ $$
 x(t) = \sin\!\left[\frac{2\pi f_1 T}{\ln(f_2/f_1)}\left(e^{\frac{t}{T}\ln(f_2/f_1)} - 1\right)\right].
 $$
 
-Odpowiedź impulsową otrzymuje się przez splot nagrania z filtrem odwrotnym –
+Odpowiedź impulsową otrzymuje się przez splot nagrania z filtrem odwrotnym -
 odwróconym w czasie sweepem z obwiednią kompensującą spadek energii o 3 dB na
 oktawę [@farina2000; @muller2001]. Zaletą metody jest to, że produkty
 zniekształceń nieliniowych pojawiają się w wyniku *przed* właściwą
@@ -231,7 +231,7 @@ autokorelacji jest niemal idealną deltą, więc odpowiedź impulsową otrzymuje
 przez kołową korelację wzajemną nagrania (uśrednionego po okresach) z ciągiem,
 co można wykonać szybką transformatą Hadamarda lub FFT [@rife1989]. Zaletą jest
 współczynnik szczytu równy 1 (największa energia przy danym poziomie
-szczytowym), wadą – rozmycie zniekształceń i dryfu zegara przetworników po
+szczytowym), wadą - rozmycie zniekształceń i dryfu zegara przetworników po
 całej odpowiedzi zamiast ich oddzielenia. Metoda MLS jest w projekcie
 domyślna, zgodnie z preferencją opiekuna pracy.
 
@@ -247,10 +247,10 @@ H_1(f) = \frac{G_{xy}(f)}{G_{xx}(f)},\qquad
 $$
 
 gdzie $G_{xx}$, $G_{yy}$ są widmowymi gęstościami mocy wejścia i wyjścia, a
-$G_{xy}$ – wzajemną gęstością widmową, estymowanymi metodą Welcha
+$G_{xy}$ - wzajemną gęstością widmową, estymowanymi metodą Welcha
 [@welch1967]. Barwa szumu znosi się w ilorazie, a funkcja koherencji
 $\gamma^2(f) \in [0, 1]$ mówi, jaką część mocy nagrania w danym paśmie
-wyjaśnia sygnał odtworzony – jest więc wbudowaną miarą jakości pomiaru.
+wyjaśnia sygnał odtworzony - jest więc wbudowaną miarą jakości pomiaru.
 
 ### Stosunek sygnału do szumu tła
 

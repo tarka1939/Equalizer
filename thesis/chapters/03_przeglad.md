@@ -10,7 +10,7 @@ dwukwadratowych, m.in. PK, LSC, HSC, LP, HP), `GraphicEQ` (dowolna krzywa
 realizowana jako minimalnofazowy filtr FIR), `Convolution` (splot z plikiem
 WAV), `Channel` (zawężenie do kanałów) i `Include` (dołączenie innego pliku).
 Equalizer APO jest dojrzały i powszechnie używany, ale niczego nie mierzy, a
-jego format ma nieoczywiste reguły – na przykład częstotliwość zapisana z
+jego format ma nieoczywiste reguły - na przykład częstotliwość zapisana z
 dokładnie trzema cyframi po kropce jest interpretowana jako liczba z
 separatorem tysięcy (rozdział 7). W projekcie Equalizer APO pełni dwie role:
 jest jednym z silników, do których eksportowana jest korekcja, i niezależnym
@@ -57,7 +57,7 @@ Tabela 3.1 zestawia omówione narzędzia z cechami wymaganymi w tym projekcie.
 | przetwarzanie dźwięku całego systemu | tak (Windows) | tak (Linux / różne) | nie | tak (urządzenie) | tak (Windows, Linux) |
 | weryfikacja ponownym pomiarem i przewidywanie | nie | nie | ręcznie | tak | tak, automatycznie |
 | otwarty kod, bez specjalnego sprzętu | tak | tak | bezpłatny, zamknięty | nie | tak |
-| sterowanie programowe (IPC) | plik | plik / websocket | – | – | JSON przez gniazdo / potok |
+| sterowanie programowe (IPC) | plik | plik / websocket | - | - | JSON przez gniazdo / potok |
 
 : Tabela 3.1. Porównanie istniejących rozwiązań z celem projektu
 

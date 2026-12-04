@@ -61,7 +61,7 @@
 
   <!-- APO -->
   <rect class="box" x="20" y="200" width="390" height="70" rx="8"/>
-  <text class="t" x="215" y="225" text-anchor="middle">Equalizer.dll – własne APO (C++)</text>
+  <text class="t" x="215" y="225" text-anchor="middle">Equalizer.dll - własne APO (C++)</text>
   <text class="s" x="215" y="245" text-anchor="middle">obiekt COM ładowany przez audiodg.exe</text>
   <text class="s" x="215" y="262" text-anchor="middle">krzywa z pliku apo_preset.json</text>
 

@@ -12,7 +12,7 @@ ustawienia głośników i miejsca odsłuchu [@kuttruff2016; @toole2018]. W zakre
 mebli oraz własne nierównomierności charakterystyki głośnika. W efekcie ten sam
 zestaw głośników brzmi wyraźnie inaczej w różnych pomieszczeniach, a
 nierównomierność charakterystyki amplitudowej w miejscu odsłuchu rzędu
-±5–10 dB jest w typowym mieszkaniu zjawiskiem powszechnym.
+±5-10 dB jest w typowym mieszkaniu zjawiskiem powszechnym.
 
 Klasycznym środkiem zaradczym jest adaptacja akustyczna (ustroje
 pochłaniające, pułapki basowe), która jest jednak kosztowna, zajmuje miejsce i
@@ -39,13 +39,13 @@ Celem projektu było zaprojektowanie i wykonanie oprogramowania, które w jednym
 pakiecie realizuje pełną pętlę korekcji charakterystyki amplitudowej toru
 odsłuchowego z **akustycznym sprzężeniem zwrotnym**:
 
-1. **pomiar** – odtworzenie sygnału testowego przez głośniki, nagranie go
+1. **pomiar** - odtworzenie sygnału testowego przez głośniki, nagranie go
    mikrofonem i wyznaczenie odpowiedzi impulsowej toru;
-2. **generowanie korekcji** – automatyczne wyznaczenie zestawu filtrów, które
+2. **generowanie korekcji** - automatyczne wyznaczenie zestawu filtrów, które
    sprowadzają zmierzoną charakterystykę do krzywej docelowej;
-3. **zastosowanie** – przetwarzanie całego dźwięku odtwarzanego przez system
+3. **zastosowanie** - przetwarzanie całego dźwięku odtwarzanego przez system
    operacyjny przez wyznaczone filtry, w czasie rzeczywistym;
-4. **weryfikacja i dopracowanie** – ponowny pomiar, porównanie wyniku z
+4. **weryfikacja i dopracowanie** - ponowny pomiar, porównanie wyniku z
    przewidywaniem modelu i, w razie potrzeby, kolejne przejście lub ręczna
    korekta.
 
@@ -85,7 +85,7 @@ potrzebnym do zrozumienia problemu, filtry cyfrowe IIR i FIR, szybki splot oraz
 metody pomiaru odpowiedzi impulsowej. Rozdział 3 zawiera przegląd istniejących
 rozwiązań i porównanie ich z celem projektu. Rozdział 4 formułuje wymagania i
 założenia projektowe, a rozdział 5 opisuje architekturę systemu. Rozdział 6
-omawia implementację poszczególnych modułów, a rozdział 7 – metodykę i wyniki
+omawia implementację poszczególnych modułów, a rozdział 7 - metodykę i wyniki
 weryfikacji, łącznie z defektami, które wykryły dopiero pomiary na żywo.
 Rozdział 8 podsumowuje pracę i wskazuje kierunki dalszego rozwoju. W
 załącznikach zebrano opis protokołu sterującego, formatu presetu i instrukcję

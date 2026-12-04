@@ -166,7 +166,7 @@ def fig_verification():
     ax.set_xlim(0, 0.27)
     from matplotlib.ticker import FuncFormatter
     ax.xaxis.set_major_formatter(FuncFormatter(lambda v, p: f"{v:.2f}".replace(".", ",")))
-    ax.set_xlabel("Maksymalny błąd względem modelu, 20 Hz – 20 kHz [dB]")
+    ax.set_xlabel("Maksymalny błąd względem modelu, 20 Hz - 20 kHz [dB]")
     ax.grid(axis="y", visible=False)
     save(fig, "rys_weryfikacja")
 
@@ -183,7 +183,7 @@ def fig_excitation():
     noise = excitation.make_noise("pink", int(0.05 * fs), fs, seed=1)
     fig, axs = plt.subplots(3, 1, figsize=(6.3, 3.6))
     axs[0].plot(t_sweep * 1000, sweep, lw=0.4, color=C[0])
-    axs[0].set_title("Sweep wykładniczy (dla czytelności zakres zawężony do 20–400 Hz)", fontsize=8)
+    axs[0].set_title("Sweep wykładniczy (dla czytelności zakres zawężony do 20-400 Hz)", fontsize=8)
     axs[1].step(np.arange(200), mls[:200], lw=0.6, color=C[1], where="post")
     axs[1].set_title("MLS rzędu 10 (pierwsze 200 próbek z 1023)", fontsize=8)
     axs[2].plot(np.arange(len(noise)) / fs * 1000, noise / np.max(np.abs(noise)), lw=0.4, color=C[2])

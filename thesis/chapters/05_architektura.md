@@ -6,19 +6,19 @@ System składa się z czterech modułów rozwijanych w jednym repozytorium
 (rysunek 5.1). Ich odpowiedzialności są rozdzielone tak, aby każdy dało się
 zbudować i przetestować niezależnie:
 
-- **Rdzeń DSP** (`DSP/`, C++17) – biblioteka statyczna bez zależności od
+- **Rdzeń DSP** (`DSP/`, C++17) - biblioteka statyczna bez zależności od
   systemu operacyjnego: na wejściu i wyjściu ma wyłącznie bufory próbek.
   Zawiera silnik IIR `FilterBank`, silnik FIR `PartitionedConvolver`, łączący
   je potok `EqPipeline` oraz ścisły parser plików presetów `PresetFile`.
 - **Hosty czasu rzeczywistego**: własne APO dla Windows (`Equalizer/`,
   biblioteka `Equalizer.dll` ładowana przez proces `audiodg.exe`) oraz demon
   `eq-daemon` (`daemon/`) z backendem PipeWire (Linux) lub WASAPI (Windows) i
-  serwerem protokołu sterującego. Oba hosty są niezależne – nie dzielą
-  procesu, stanu ani kanału komunikacji – i oba linkują ten sam rdzeń DSP.
-- **CurveGen** (`CurveGen/`, Python) – pomiar, analiza, generowanie korekcji,
+  serwerem protokołu sterującego. Oba hosty są niezależne - nie dzielą
+  procesu, stanu ani kanału komunikacji - i oba linkują ten sam rdzeń DSP.
+- **CurveGen** (`CurveGen/`, Python) - pomiar, analiza, generowanie korekcji,
   eksport i narzędzia testów na żywo; dostępny jako polecenie `eq-curvegen` i
   zestaw skryptów.
-- **GUI** (`GUI/`, C#/Avalonia) – cienki klient, który uruchamia narzędzia
+- **GUI** (`GUI/`, C#/Avalonia) - cienki klient, który uruchamia narzędzia
   CurveGen, rysuje ich raporty i steruje demonem; sam nie zawiera kodu DSP.
 
 ![Rys. 5.1. Moduły systemu i przepływ danych między nimi](figures/out/diagram_architektura.png){width=100%}
@@ -33,7 +33,7 @@ weryfikować oba zagadnienia osobno (rozdział 7).
 ## Pętla korekcji
 
 Rysunek 5.2 przedstawia pętlę akustycznego sprzężenia zwrotnego realizowaną
-przez system. Kolejne kroki odpowiadają wymaganiom WF1–WF5:
+przez system. Kolejne kroki odpowiadają wymaganiom WF1-WF5:
 
 ![Rys. 5.2. Pętla korekcji z akustycznym sprzężeniem zwrotnym](figures/out/diagram_petla.png){width=100%}
 
@@ -64,9 +64,9 @@ przez system. Kolejne kroki odpowiadają wymaganiom WF1–WF5:
 Wspólnym językiem modułów jest preset JSON opisany schematem JSON Schema
 (`shared/preset_schema.json`). Istnieją dwie wersje:
 
-- **wersja 1** – dokładnie 10 pasm graficznych (częstotliwość i wzmocnienie),
+- **wersja 1** - dokładnie 10 pasm graficznych (częstotliwość i wzmocnienie),
   wspólna dobroć i preamp; odpowiada poleceniu `set_bands`;
-- **wersja 2** – lista do 128 filtrów, każdy z typem (PK, LSC, HSC, LP, HP, BP,
+- **wersja 2** - lista do 128 filtrów, każdy z typem (PK, LSC, HSC, LP, HP, BP,
   NO, AP), częstotliwością, dobrocią, wzmocnieniem, flagą włączenia i
   opcjonalną listą kanałów; do tego wzmocnienia kanałów (do 8) oraz opcjonalny
   filtr FIR (`"fir": {"sample_rate", "taps"}`, do 65 536 współczynników).
@@ -83,7 +83,7 @@ Demon udostępnia protokół JSON-line: każde polecenie i każda odpowiedź to
 jeden obiekt JSON w jednej linii zakończonej znakiem nowej linii. Transportem
 jest gniazdo domeny Unix (`/tmp/eq-daemon.sock`) w Linuksie i potok nazwany
 `\\.\pipe\eq-daemon` w Windows. Polecenia przedstawia tabela 5.1, a pełny opis
-– załącznik A.
+- załącznik A.
 
 | Polecenie | Działanie |
 |---|---------|
@@ -117,8 +117,8 @@ indeksem** (rysunek 5.3). Wątek sterujący (nie-RT) projektuje nowy zestaw
 współczynników w slocie, którego wątek audio nie czyta, a następnie publikuje
 go jednym zapisem atomowym indeksu z semantyką *release*. Wątek audio odczytuje
 indeks raz na bufor z semantyką *acquire* i przetwarza cały bufor jednym,
-spójnym zestawem współczynników. Kosztowne operacje – funkcje
-trygonometryczne, FFT widma filtru, alokacje – odbywają się wyłącznie w wątku
+spójnym zestawem współczynników. Kosztowne operacje - funkcje
+trygonometryczne, FFT widma filtru, alokacje - odbywają się wyłącznie w wątku
 sterującym.
 
 ![Rys. 5.3. Przekazywanie konfiguracji między wątkami (u góry) i tor sygnału w każdym hoście (u dołu)](figures/out/diagram_rt.png){width=100%}
@@ -130,7 +130,7 @@ operacje nie-RT oraz wątki komunikacji (serwer IPC demona albo obserwator pliku
 presetu w APO). Operacja `Prepare()`, która realokuje bufory, nigdy nie
 przebiega równolegle z przetwarzaniem: w APO wykonuje się w
 `LockForProcess()`, zanim silnik zacznie wywoływać `APOProcess()`, a w demonie
-– między strumieniami lub za uzgodnieniem, podczas którego wątek audio
+- między strumieniami lub za uzgodnieniem, podczas którego wątek audio
 przechodzi w tryb przepustu.
 
 ## Integracja modułów w GUI

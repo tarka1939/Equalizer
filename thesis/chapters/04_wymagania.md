@@ -4,57 +4,57 @@
 
 Z celu pracy (rozdział 1) wyprowadzono następujące wymagania funkcjonalne:
 
-- **WF1 – pomiar.** System odtwarza sygnał testowy wybraną metodą (sweep
+- **WF1 - pomiar.** System odtwarza sygnał testowy wybraną metodą (sweep
   wykładniczy, MLS, szum), nagrywa go mikrofonem z wybranego wejścia i wyznacza
   odpowiedź impulsową oraz widmo tła. Kilka pomiarów można porównać, by ocenić
   ich powtarzalność.
-- **WF2 – generowanie korekcji.** Z odpowiedzi impulsowej system wyznacza
+- **WF2 - generowanie korekcji.** Z odpowiedzi impulsowej system wyznacza
   zestaw filtrów: graficzny (stałe pasma ISO), parametryczny (dowolna
   częstotliwość, dobroć i wzmocnienie, z półkami) lub FIR, do krzywej
   płaskiej, nachylonej albo wczytanej z pliku. Korekcja nie obejmuje pasma
   poza zakresem głośnika ani zakresu o niskim stosunku sygnału do szumu.
-- **WF3 – korekcja osobna dla kanałów.** Każdy głośnik może mieć własną
+- **WF3 - korekcja osobna dla kanałów.** Każdy głośnik może mieć własną
   krzywą; wspólny preamp chroni przed przesterowaniem bez przesuwania obrazu
   stereo.
-- **WF4 – zastosowanie w czasie rzeczywistym.** Korekcja obejmuje cały dźwięk
+- **WF4 - zastosowanie w czasie rzeczywistym.** Korekcja obejmuje cały dźwięk
   systemu: w Windows przez własne APO, przez demona pracującego jako most
   WASAPI albo przez Equalizer APO; w Linuksie przez demona w grafie PipeWire.
   Zmiana krzywej nie wymaga restartu usługi audio i nie powoduje przerw w
   dźwięku.
-- **WF5 – weryfikacja.** Przed zastosowaniem system przewiduje
+- **WF5 - weryfikacja.** Przed zastosowaniem system przewiduje
   charakterystykę po korekcji; po zastosowaniu mierzy ją ponownie i porównuje
   z przewidywaniem.
-- **WF6 – edycja ręczna.** Użytkownik może dodać własne filtry, korektor
+- **WF6 - edycja ręczna.** Użytkownik może dodać własne filtry, korektor
   graficzny i dowolne punkty krzywej oraz zaimportować konfigurację Equalizer
   APO lub eksport z REW.
-- **WF7 – sterowanie programowe.** Działający silnik przyjmuje nową krzywą i
+- **WF7 - sterowanie programowe.** Działający silnik przyjmuje nową krzywą i
   zwraca swój stan przez udokumentowany protokół, z którego korzystają GUI i
   narzędzia wiersza poleceń.
 
 ## Wymagania niefunkcjonalne
 
-- **WN1 – bezpieczeństwo czasu rzeczywistego.** Kod wykonywany w wywołaniu
+- **WN1 - bezpieczeństwo czasu rzeczywistego.** Kod wykonywany w wywołaniu
   zwrotnym audio nie może alokować pamięci, blokować się na muteksach ani
   wykonywać wywołań systemowych o nieograniczonym czasie, ponieważ każde
   przekroczenie czasu bufora oznacza słyszalną przerwę.
-- **WN2 – dokładność.** Silnik ma stosować krzywą zgodnie z modelem z
-  dokładnością co najmniej 0,25 dB w zakresie 20 Hz–20 kHz (próg testów L2,
+- **WN2 - dokładność.** Silnik ma stosować krzywą zgodnie z modelem z
+  dokładnością co najmniej 0,25 dB w zakresie 20 Hz-20 kHz (próg testów L2,
   L4 i L7), a w stanie obejścia (*bypass*) być przezroczysty.
-- **WN3 – opóźnienie.** Etap IIR nie dodaje opóźnienia; etap FIR – co najwyżej
+- **WN3 - opóźnienie.** Etap IIR nie dodaje opóźnienia; etap FIR - co najwyżej
   jeden blok (255 próbek, 5,3 ms przy 48 kHz). Most WASAPI utrzymuje
   konfigurowalny bufor między dwoma zegarami (domyślnie 40 ms).
-- **WN4 – bezpieczeństwo słuchu i sprzętu.** Nic nie jest odtwarzane bez
+- **WN4 - bezpieczeństwo słuchu i sprzętu.** Nic nie jest odtwarzane bez
   kliknięcia i potwierdzenia, które podaje urządzenie, metodę i poziom. Testy
   akustyczne zaczynają się od −30 dBFS, poziom jest ograniczony do −6 dBFS i
   oznaczany jako głośny powyżej −20 dBFS. Automatyczny preamp gwarantuje, że
   suma filtrów nie przesteruje sygnału.
-- **WN5 – nieinwazyjność.** Program nie może trwale zmieniać konfiguracji
+- **WN5 - nieinwazyjność.** Program nie może trwale zmieniać konfiguracji
   użytkownika: zmiany w `config.txt` Equalizer APO odbywają się w ramach sesji
   testowej z kopią zapasową i przywróceniem, a zmiany rejestru przy instalacji
   APO są zapisywane i cofane.
-- **WN6 – przenośność.** Rdzeń DSP i protokół sterujący nie zależą od
+- **WN6 - przenośność.** Rdzeń DSP i protokół sterujący nie zależą od
   platformy; zależne od systemu są wyłącznie backendy audio i instalacja APO.
-- **WN7 – testowalność.** Każdy moduł ma testy automatyczne niewymagające
+- **WN7 - testowalność.** Każdy moduł ma testy automatyczne niewymagające
   sprzętu audio; to, czego nie da się sprawdzić bez sprzętu, jest objęte
   udokumentowanymi testami na żywo z kryteriami liczbowymi.
 

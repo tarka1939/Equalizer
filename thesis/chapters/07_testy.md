@@ -2,9 +2,9 @@
 
 ## Strategia
 
-Weryfikacja systemu audio napotyka trudność: najważniejsze własności – czy
+Weryfikacja systemu audio napotyka trudność: najważniejsze własności - czy
 silnik rzeczywiście przetwarza dźwięk, czy robi to zgodnie z modelem i czy
-korekcja poprawia odsłuch – ujawniają się dopiero na żywym silniku audio, w
+korekcja poprawia odsłuch - ujawniają się dopiero na żywym silniku audio, w
 rzeczywistym pomieszczeniu. Takie testy są jednak powolne, zależne od sprzętu
 i modyfikują konfigurację systemu. Przyjęto więc strategię wielopoziomową
 (tabela 7.1): każdy poziom sprawdza to, czego nie potrafi poprzedni, i ma
@@ -25,7 +25,7 @@ liczbowe kryterium zaliczenia ustalone przed wykonaniem.
 
 Kluczowym narzędziem poziomów L2, L4 i L7 jest **cyfrowy loopback**: sygnał
 testowy jest odtwarzany przez silnik audio, a nagrywany jest strumień
-*loopback* urządzenia, czyli dokładnie to, co silnik wysyła do przetwornika –
+*loopback* urządzenia, czyli dokładnie to, co silnik wysyła do przetwornika -
 po wszystkich obiektach APO, cyfrowo, bez mikrofonu i bez wpływu głośności
 systemowej. Nagranie dekonwoluje się do charakterystyki i porównuje z
 charakterystyką przewidzianą przez model CurveGen dla danej konfiguracji. Każdy
@@ -38,7 +38,7 @@ pomiaru.
 Testy C++ są zwykłymi programami z własnymi makrami `CHECK` i `RUN_TEST`,
 zarejestrowanymi w CTest; nazwa każdego testu opisuje utrwalane zachowanie
 (np. `LowCornerAtHighRate_IsAccurate`). Testy Pythona używają pytest, testy
-GUI – xUnit. Stan na dzień oddania pracy przedstawia tabela 7.2.
+GUI - xUnit. Stan na dzień oddania pracy przedstawia tabela 7.2.
 
 | Zestaw | Liczba testów | Zakres |
 |----|----|----------|
@@ -57,8 +57,8 @@ Kilka zasad zwiększyło wartość tych testów:
   COM wywołują `APOProcess()` z rzeczywistymi strukturami
   `APO_CONNECTION_PROPERTY`.
 - **Wzorce niezależne od testowanego kodu.** Filtry porównywane są z
-  implementacją przepisaną z kodu Equalizer APO, splot partycjonowany – ze
-  splotem bezpośrednim, odzyskane odpowiedzi impulsowe – z filtrami o
+  implementacją przepisaną z kodu Equalizer APO, splot partycjonowany - ze
+  splotem bezpośrednim, odzyskane odpowiedzi impulsowe - z filtrami o
   odpowiedzi znanej w postaci zamkniętej.
 - **Każdy naprawiony defekt ma test, który nie przechodzi na starym kodzie.**
   Dotyczy to także defektów projektowych: na przykład dawny solver punktowy
@@ -89,9 +89,9 @@ Rysunek 7.1 zestawia największe zmierzone odchylenia każdego silnika od modelu
 
 ![Rys. 7.1. Największy błąd silników względem modelu CurveGen w testach cyfrowych (próg 0,25 dB dla L2, L4, L7; dla L5 próg 0,05 dB)](figures/out/rys_weryfikacja.png){width=100%}
 
-**L2 – Equalizer APO.** W maszynie wirtualnej i na komputerze użytkownika
+**L2 - Equalizer APO.** W maszynie wirtualnej i na komputerze użytkownika
 (przetwornik iBasso DC04U) Equalizer APO zastosował każdy rodzaj konfiguracji
-generowanej przez CurveGen – graficzną, parametryczną i osobną dla kanałów –
+generowanej przez CurveGen - graficzną, parametryczną i osobną dla kanałów -
 z odchyleniem 0,000 dB od modelu, w tym kontrolę negatywną (konfigurację bez
 końcowego `Channel: all`, która zgodnie z modelem „przecieka” na kolejną).
 Przy pełnej skali odchylenie wyniosło 0,135 dB, co przypisano ogranicznikowi
@@ -99,28 +99,28 @@ wyjściowemu silnika Windows, a nie projektowi. Dopiero ten test ujawnił, że
 wcześniej każda konfiguracja parametryczna była przez Equalizer APO czytana
 błędnie (defekt F20).
 
-**L4 – własne APO.** W maszynie wirtualnej i na komputerze użytkownika
+**L4 - własne APO.** W maszynie wirtualnej i na komputerze użytkownika
 `Equalizer.dll` załadowane przez `audiodg.exe` zastosowało wbudowaną krzywą
 dokładnie raz, z odchyleniem 0,014 dB (RMS 0,003 dB); po cofnięciu instalacji
 urządzenie mierzyło płasko (0,000 dB). Test układów rejestru pokazał, że APO
 działa wyłącznie w slocie efektu strumienia, a wpisanie go do slotów strumienia
 i trybu jednocześnie stosuje krzywą dwukrotnie. Preset parametryczny wczytany
 przez obserwatora podczas odtwarzania został zastosowany z dokładnością
-0,006 dB, a FIR o 4096 współczynnikach – 0,014 dB; FIR zaprojektowany dla
+0,006 dB, a FIR o 4096 współczynnikach - 0,014 dB; FIR zaprojektowany dla
 innej częstotliwości niż 44,1 kHz silnika maszyny wirtualnej został zgodnie z
 założeniem odrzucony.
 
-**L5 – demon w PipeWire.** Po usunięciu defektów F8–F10 demon zaliczył 12 z 12
+**L5 - demon w PipeWire.** Po usunięciu defektów F8-F10 demon zaliczył 12 z 12
 scenariuszy: w obejściu przenosi sygnał bit w bit, a efekt każdego polecenia
 IPC mieści się w 0,05 dB od modelu, także po zmianie częstotliwości grafu.
 Kolejne przebiegi rozszerzały zakres o listy filtrów, krzywe osobne dla
 kanałów i FIR warstwy krzywej.
 
-**L7 – demon jako most WASAPI.** Na laptopie użytkownika (wyjście Realtek, kabel
+**L7 - demon jako most WASAPI.** Na laptopie użytkownika (wyjście Realtek, kabel
 wirtualny VB-CABLE jako domyślne wyjście systemu, 48 kHz) demon okazał się
 przezroczysty w obejściu (0,050 dB), krzywą parametryczną osobną dla kanałów
 (5 filtrów, wzmocnienia kanałów, preamp −5,86 dB) zastosował z dokładnością
-0,097 dB, a FIR o 16 384 współczynnikach – 0,052 dB. FIR przeznaczony dla
+0,097 dB, a FIR o 16 384 współczynnikach - 0,052 dB. FIR przeznaczony dla
 44,1 kHz został odrzucony zarówno przez narzędzie wysyłające, jak i przez
 samego demona. W dziesięciominutowym teście dryfu (szum różowy, aktywny FIR)
 bufor utrzymał 40 ms przy zerowej liczbie zdarzeń *underrun* i *overrun*.
@@ -134,7 +134,7 @@ przetwornikiem iBasso DC04U, głośnikami i nieskalibrowaną macierzą mikrofon�
 laptopa, przy 48 kHz, metodą sweepu wykładniczego; korekcję stosował
 Equalizer APO. Najpierw zmierzono powtarzalność: trzy kolejne pomiary
 niezmienionego pomieszczenia różniły się powyżej 100 Hz najwyżej o 0,09 dB
-(średnio 0,04 dB), więc różnice „przed–po” są sygnałem, a nie rozrzutem.
+(średnio 0,04 dB), więc różnice „przed-po” są sygnałem, a nie rozrzutem.
 Jedynie pasmo 31 Hz miało rozrzut 1,00 dB.
 
 | Metryka (powyżej 100 Hz) | Przed | Po przejściu 1 | Po przejściu 2 |
@@ -146,8 +146,8 @@ Jedynie pasmo 31 Hz miało rozrzut 1,00 dB.
 
 ![Rys. 7.2. Poziomy pasm względem 1 kHz przed korekcją i po dwóch przejściach pętli w pomieszczeniu rzeczywistym](figures/out/rys_przebieg1.png){width=100%}
 
-Odchylenie RMS zmalało o 79 %, a dwa największe defekty – +6,85 dB przy 62 Hz
-i +8,70 dB przy 8 kHz – zostały zmniejszone do +1,43 dB i −0,32 dB (tabela 7.3,
+Odchylenie RMS zmalało o 79 %, a dwa największe defekty - +6,85 dB przy 62 Hz
+i +8,70 dB przy 8 kHz - zostały zmniejszone do +1,43 dB i −0,32 dB (tabela 7.3,
 rysunek 7.2). Model przewidział wynik pierwszego przejścia z błędem średnio
 0,46 dB (najwyżej 1,19 dB). Ten przebieg ujawnił też błąd ówczesnego solvera
 graficznego: korekcja przy 62 Hz pogorszyła pasma 125 i 250 Hz (z +1,40 na
@@ -209,7 +209,7 @@ Dwa z nich zasługują na komentarz. Defekt F17 był niewidoczny dla każdego
 dostępnego wcześniej sygnału: rejestracja kończyła się sukcesem, a proces
 `audiodg.exe` ładował bibliotekę, co dotąd uznawano za dowód działania.
 Rozstrzygnęła go dopiero wersja diagnostyczna zapisująca każde wywołanie
-`QueryInterface` – a test jednostkowy przez długi czas utrwalał odmowę agregacji
+`QueryInterface` - a test jednostkowy przez długi czas utrwalał odmowę agregacji
 jako zachowanie poprawne. Defekt F20 dotyczył zewnętrznego programu i jego
 nieudokumentowanej reguły (obejście dla plików z REW): testy jednostkowe
 czytały wygenerowaną liczbę „dosłownie”, więc przechodziły, mimo że ok. 90 %

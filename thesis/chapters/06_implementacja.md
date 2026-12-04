@@ -9,7 +9,7 @@ powstawała na osobnej gałęzi i trafiała do gałęzi głównej przez *pull re
 
 ## Rdzeń przetwarzania sygnałów
 
-### FilterBank – kaskada filtrów dwukwadratowych
+### FilterBank - kaskada filtrów dwukwadratowych
 
 Klasa `DSP::FilterBank` przechowuje listę do 128 specyfikacji filtrów
 (`FilterSpec`: typ, częstotliwość, dobroć, wzmocnienie, flaga włączenia, maska
@@ -41,14 +41,14 @@ void FilterBank::Process(const float* in, float* out,
 
 Przetwarzanie odbywa się filtr po filtrze w postaci bezpośredniej I, ze
 współczynnikami i stanem w podwójnej precyzji oraz próbkami zaokrąglanymi do
-float między filtrami – tak jak w Equalizer APO. Kanał spoza maski filtru
+float między filtrami - tak jak w Equalizer APO. Kanał spoza maski filtru
 przechodzi przez niego bez zmian, a jego stan pozostaje nietknięty; tak
 realizowana jest korekcja osobna dla każdego głośnika. Po filtrach stosowane
 są wzmocnienia kanałów (do 8). Ponowne wywołanie `Prepare()` przy innej
 częstotliwości próbkowania przeprojektowuje te same specyfikacje, więc
 zmiana częstotliwości strumienia nie zmienia położenia filtrów.
 
-### PartitionedConvolver – etap FIR
+### PartitionedConvolver - etap FIR
 
 Klasa `DSP::PartitionedConvolver` realizuje jednolicie partycjonowany splot
 metodą *overlap-save* z linią opóźniającą w dziedzinie częstotliwości
@@ -77,7 +77,7 @@ repozytorium jako wzorzec.
 ### EqPipeline
 
 `DSP::EqPipeline` łączy oba etapy: jeśli skonfigurowano FIR, najpierw splot,
-potem kaskada IIR. Etap jest pomijany, gdy nie zmienia sygnału – IIR liczy się
+potem kaskada IIR. Etap jest pomijany, gdy nie zmienia sygnału - IIR liczy się
 jako aktywny, jeśli jakikolwiek włączony filtr zmienia sygnał (filtr ze
 wzmocnieniem różnym od zera albo dowolny LP, HP, BP, NO, AP) lub któreś
 wzmocnienie kanału jest niezerowe. Płaska krzywa kosztuje więc tylko kopię
@@ -85,7 +85,7 @@ bufora, a nikt nie płaci opóźnienia FIR, jeśli go nie używa. Przed potokiem
 host stosuje preamp, a po nim obcięcie do zakresu $[-1, 1]$, które zamienia też
 ewentualne wartości NaN na zero.
 
-### PresetFile – parser presetów
+### PresetFile - parser presetów
 
 APO czyta preset z pliku, a parser działający wewnątrz systemowego procesu
 audio musi być odporny na dowolne dane wejściowe. `DSP::PresetFile` jest
@@ -106,10 +106,10 @@ rejestrze dla danego punktu końcowego [@ms_apo]. Własne APO projektu
 `IAudioProcessingObjectRT`, `IAudioProcessingObjectConfiguration` i
 `IAudioSystemEffects`. Najważniejsze są dwie metody:
 
-- `LockForProcess()` – wywoływana, gdy silnik ustala format; odczytuje
+- `LockForProcess()` - wywoływana, gdy silnik ustala format; odczytuje
   częstotliwość próbkowania i liczbę kanałów, przygotowuje `EqPipeline`,
   ustawia krzywą domyślną, wczytuje plik presetu i uruchamia obserwatora pliku;
-- `APOProcess()` – wywoływana w wątku czasu rzeczywistego dla każdego bufora;
+- `APOProcess()` - wywoływana w wątku czasu rzeczywistego dla każdego bufora;
   stosuje preamp, potok i obcięcie. Obliczenia wydzielono do funkcji
   `ApoDsp::ProcessBlock()`, niezależnej od COM, dzięki czemu testuje się je na
   każdej platformie.
@@ -121,7 +121,7 @@ z własnym, zewnętrznym interfejsem `IUnknown` [@ms_com_aggregation]. Pierwsza
 wersja klasy była zbudowana na szablonie `RuntimeClass` biblioteki WRL, który
 agregacji nie obsługuje, a fabryka odpowiadała błędem
 `CLASS_E_NOAGGREGATION`. W efekcie `audiodg.exe` ładował bibliotekę, po czym
-uruchamiał punkt końcowy bez niej – dźwięk był bit w bit nieprzetworzony
+uruchamiał punkt końcowy bez niej - dźwięk był bit w bit nieprzetworzony
 (defekt F17, rozdział 7). Klasa `Equalizer` implementuje obecnie `IUnknown`
 ręcznie: metody jej interfejsów delegują do zewnętrznego obiektu, a
 zagnieżdżony, niedelegujący `InnerUnknown` posiada licznik referencji i
@@ -167,7 +167,7 @@ Demon jest samodzielnym procesem: otwiera backend audio, uruchamia serwer IPC
 i wątek sterujący. Serwer IPC zapisuje żądaną zmianę w strukturze `EqState` i
 budzi wątek sterujący, który projektuje filtry lub widmo FIR i publikuje je
 przez podwójne bufory `EqPipeline`. Wątek audio czyta tylko wartości atomowe.
-We wczesnej wersji wywołanie zwrotne audio samo konsumowało oczekujące zmiany –
+We wczesnej wersji wywołanie zwrotne audio samo konsumowało oczekujące zmiany -
 i wtedy wykonywało funkcje trygonometryczne, a dla `set_fir` także alokację i
 pełną FFT, łamiąc wymaganie WN1; przeniesienie tej pracy do wątku sterującego
 usunęło problem.
@@ -178,7 +178,7 @@ wartości liczbowe są sprawdzane (np. NaN i nieskończoności są odrzucane, bo
 zapisane w stanie filtru unieruchomiłyby go na zawsze). Przy starcie demon
 może wczytać preset (`--preset PLIK`) tą samą ścieżką kodu co polecenia
 `set_*`; plik niepoprawny jest zapisywany w dzienniku, a demon startuje z
-płaską krzywą – gdy domyślne wyjście systemu jest skierowane do demona,
+płaską krzywą - gdy domyślne wyjście systemu jest skierowane do demona,
 odmowa startu oznaczałaby ciszę.
 
 ### Backend PipeWire
@@ -188,7 +188,7 @@ wejściowymi i dwoma wyjściowymi [@pipewire]. Wywołanie zwrotne przeplata
 bufory planarne, przetwarza je potokiem i rozplata z powrotem. Kod ten przez
 długi czas był jedynie czytany względem dokumentacji API, ponieważ żadna
 maszyna deweloperska nie miała bibliotek PipeWire. Pierwsza rzeczywista
-kompilacja i uruchomienie w maszynie wirtualnej ujawniły trzy defekty (F8–F10):
+kompilacja i uruchomienie w maszynie wirtualnej ujawniły trzy defekty (F8-F10):
 błędy kompilacji wynikające z różnic w API PipeWire 1.0, brak śledzenia
 częstotliwości próbkowania grafu (porty filtra negocjują format bez
 częstotliwości, więc trzeba ją odczytywać z zegara grafu w każdym cyklu; przy
@@ -197,13 +197,13 @@ sporadyczny błąd segmentacji przy zamykaniu, wynikający z wywołania funkcji
 pętli PipeWire z innego wątku w trakcie jej deinicjalizacji. Po poprawkach
 demon przechodzi wszystkie testy w działającym grafie PipeWire.
 
-### Backend WASAPI – most między urządzeniami
+### Backend WASAPI - most między urządzeniami
 
 W systemie Windows proces użytkownika nie może wstawić się w strumień innej
 aplikacji (do tego służy APO). Demon działa więc jako **most** (rysunek 6.1):
-przechwytuje dźwięk wyjścia źródłowego w trybie *loopback* [@ms_loopback] –
+przechwytuje dźwięk wyjścia źródłowego w trybie *loopback* [@ms_loopback] -
 najlepiej cichego kabla wirtualnego, np. VB-CABLE [@vbcable], ustawionego
-jako domyślne wyjście systemu – przetwarza go i odtwarza na właściwym
+jako domyślne wyjście systemu - przetwarza go i odtwarza na właściwym
 przetworniku.
 
 ![Rys. 6.1. Demon jako most WASAPI między kablem wirtualnym a przetwornikiem](figures/out/diagram_wasapi.png){width=100%}
@@ -216,11 +216,11 @@ odtwarza ciszę i napełnia się ponownie (*underrun*). Przechwytywanie
 *loopback* nie dostarcza pakietów, gdy nic nie gra, dlatego wyczerpanie bufora
 po zatrzymaniu źródła jest traktowane jako bezczynność, a nie błąd. Liczniki
 zdarzeń są dostępne w `get_state`, a narzędzie pomiarowe powtarza pomiar, jeśli
-któryś z nich zmienił się w jego trakcie – zakłócenie nie może więc stać się
+któryś z nich zmienił się w jego trakcie - zakłócenie nie może więc stać się
 częścią krzywej. Strumień, który zawiedzie (odłączenie urządzenia, zmiana
 formatu), jest zamykany i otwierany ponownie po 1 s.
 
-## CurveGen – pomiar i generowanie korekcji
+## CurveGen - pomiar i generowanie korekcji
 
 ### Pomiar
 
@@ -232,12 +232,12 @@ pierwszej działającej. Odpowiedź impulsową wyznaczają trzy metody z
 podrozdziału 2.6, zaimplementowane w module `excitation.py` i `sweep.py`.
 Przed użyciem każdą zweryfikowano offline: sygnał przepuszczano przez filtr o
 znanej odpowiedzi, a odzyskaną odpowiedź porównywano z wzorcem; trzy metody
-zgadzają się w granicach 0,5 dB w zakresie 40 Hz–16 kHz.
+zgadzają się w granicach 0,5 dB w zakresie 40 Hz-16 kHz.
 
 ### Pasmo korekcji
 
 Funkcja `flatten.passband` wyznacza zakres, w którym głośnik rzeczywiście gra:
-od mediany poziomu w paśmie 200 Hz–2 kHz idzie na zewnątrz, aż poziom
+od mediany poziomu w paśmie 200 Hz-2 kHz idzie na zewnątrz, aż poziom
 wygładzony do 1/3 oktawy spadnie o 10 dB, a wewnątrz każdej krawędzi stosuje
 łagodne wygaszenie szerokie na 1/3 oktawy. Dodatkowo `measurement.snr_range`
 ogranicza zakres do częstotliwości, w których pomiar jest co najmniej 10 dB
@@ -251,11 +251,11 @@ głośnik. Rysunek 6.2 pokazuje działanie reguły na modelu głośnika.
 ### Solver korekcji graficznej
 
 Korektor graficzny ma dziesięć filtrów szczytowych w stałych pasmach ISO, ze
-wspólną dobrocią $Q = 1$. Naturalna implementacja – ustawienie wzmocnienia
-każdego pasma na odwrotność pomiaru w jego środku – jest błędna, ponieważ
+wspólną dobrocią $Q = 1$. Naturalna implementacja - ustawienie wzmocnienia
+każdego pasma na odwrotność pomiaru w jego środku - jest błędna, ponieważ
 pasma o szerokości oktawy, oddalone o oktawę, silnie się nakładają. Na
 rzeczywistym sprzęcie korekcja −6,85 dB przy 62 Hz ściągnęła pasmo 125 Hz o
-dodatkowe 2–3 dB, zamieniając poprawne +1,40 dB w −3,16 dB. Solver
+dodatkowe 2-3 dB, zamieniając poprawne +1,40 dB w −3,16 dB. Solver
 `solve_cascade_gains` rozwiązuje więc wszystkie wzmocnienia naraz, jako zadanie
 najmniejszych kwadratów z ograniczeniami:
 
@@ -285,12 +285,12 @@ wzmocnienie. Działa zachłannie z łącznym dopracowaniem:
    z częstotliwością w skali $\log_{10}$, by zakresy parametrów były
    porównywalne;
 3. scala filtry o zbliżonych częstotliwościach i przycina zbędne;
-4. kończy, gdy kolejny filtr nie poprawia wyniku o zadany próg – liczba
+4. kończy, gdy kolejny filtr nie poprawia wyniku o zadany próg - liczba
    filtrów (domyślnie 15) jest górną granicą, nie wartością docelową.
 
 Reszta jest centrowana, ponieważ stałe przesunięcie w decybelach to głośność,
 a nie kształt. Wyjątkiem od kryterium zatrzymania są filtry wypełniające wąski
-dołek – dołek szeroki na 1/6 oktawy ledwie wpływa na RMS całego pasma, lecz
+dołek - dołek szeroki na 1/6 oktawy ledwie wpływa na RMS całego pasma, lecz
 jest słyszalny. Solver próbuje też wariantu z półką dolną i górną (LSC, HSC)
 dla szerokiego kształtu i wybiera lepszy wynik. Rysunek 6.3 porównuje trzy
 podejścia na syntetycznym pomieszczeniu z dwoma modami basowymi i kilkoma
@@ -317,7 +317,7 @@ których odpowiedzi (w decybelach) się sumują:
 | `auto` | filtry wyznaczone automatycznie z pomiaru; każdy można wyłączyć |
 | `graphic` | korektor graficzny ISO 10, 15 lub 31 pasm (domyślnie 31), ±12 dB |
 | `user` | dowolne filtry użytkownika, w tym półki narożne i strome LP / HP do 48 dB/okt. |
-| `curve` | dowolna krzywa jako punkty częstotliwość–wzmocnienie, realizowana jako minimalnofazowy FIR |
+| `curve` | dowolna krzywa jako punkty częstotliwość-wzmocnienie, realizowana jako minimalnofazowy FIR |
 
 : Tabela 6.1. Warstwy projektu korekcji
 
@@ -371,25 +371,25 @@ GUI zbudowano w architekturze MVVM z biblioteką ReactiveUI. Widoki
 w modelach widoku (`ViewModels/`), a wszystko, co uruchamia proces, komunikuje
 się z demonem lub wyświetla okno dialogowe, jest dostępne przez interfejs
 (`IProcessRunner`, `IDaemonClient`, `IDialogService`, `IAutostart`). Usługi są
-przekazywane przez konstruktory z domyślnymi implementacjami – bez kontenera
-wstrzykiwania zależności – dzięki czemu testy podają atrapy, a aplikacja nie
+przekazywane przez konstruktory z domyślnymi implementacjami - bez kontenera
+wstrzykiwania zależności - dzięki czemu testy podają atrapy, a aplikacja nie
 podaje nic.
 
 Okno główne ma trzy karty:
 
-- **Equalizer** – dziesięć suwaków (±12 dB), preamp i przełącznik obejścia;
+- **Equalizer** - dziesięć suwaków (±12 dB), preamp i przełącznik obejścia;
   zmiany są łączone i wysyłane do demona nie częściej niż co 120 ms, by
   przeciąganie suwaka nie zalewało go poleceniami;
-- **Measure & Test** – prowadzi przez sesję testową: wybór urządzeń i silnika,
+- **Measure & Test** - prowadzi przez sesję testową: wybór urządzeń i silnika,
   kontrolę poziomu, pomiar, porównanie metod, generowanie krzywej z
   przewidywaniem, zastosowanie, ponowny pomiar i porównanie;
-- **EQ** – edytor warstwowego projektu korekcji z wykresem charakterystyki
+- **EQ** - edytor warstwowego projektu korekcji z wykresem charakterystyki
   zmierzonej, sumy warstw i przewidywanej oraz przyciskami zastosowania krzywej
   do demona, własnego APO lub Equalizer APO.
 
 Rysunek 6.4 przedstawia kartę Measure & Test z otwartą sesją pomiarową: po
 lewej kolejne kroki sesji, po prawej lista przebiegów i raport wybranego z nich
-– porównanie trzech metod pomiaru (sweep, MLS, szum różowy) dla jednego
+- porównanie trzech metod pomiaru (sweep, MLS, szum różowy) dla jednego
 głośnika, różnice między metodami oraz koherencję pomiaru szumem.
 
 ![Rys. 6.4. Karta Measure & Test: raport porównania metod pomiaru z sesji testowej](figures/out/gui_measure.png){width=100%}
@@ -398,7 +398,7 @@ Rysunek 6.5 przedstawia kartę EQ z projektem zbudowanym na pomiarze
 pomieszczenia: dziesięć filtrów automatycznego korektora, trzy pasma korektora
 graficznego, dwa filtry użytkownika i trzypunktową krzywą. Wykresy pokazują
 wkład każdej warstwy i ich sumę oraz charakterystykę zmierzoną i
-przewidywaną po korekcji, a pod nimi – wygenerowaną konfigurację Equalizer APO.
+przewidywaną po korekcji, a pod nimi - wygenerowaną konfigurację Equalizer APO.
 
 ![Rys. 6.5. Karta EQ: warstwowy projekt korekcji z wykresami i wygenerowaną konfiguracją](figures/out/gui_eq.png){width=100%}
 
