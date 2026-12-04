@@ -387,9 +387,20 @@ Okno główne ma trzy karty:
   zmierzonej, sumy warstw i przewidywanej oraz przyciskami zastosowania krzywej
   do demona, własnego APO lub Equalizer APO.
 
-[RYSUNEK DO UZUPEŁNIENIA: zrzut ekranu karty Measure & Test w trakcie sesji testowej (Rys. 6.4)]
+Rysunek 6.4 przedstawia kartę Measure & Test z otwartą sesją pomiarową: po
+lewej kolejne kroki sesji, po prawej lista przebiegów i raport wybranego z nich
+– porównanie trzech metod pomiaru (sweep, MLS, szum różowy) dla jednego
+głośnika, różnice między metodami oraz koherencję pomiaru szumem.
 
-[RYSUNEK DO UZUPEŁNIENIA: zrzut ekranu karty EQ z projektem warstwowym i wykresem (Rys. 6.5)]
+![Rys. 6.4. Karta Measure & Test: raport porównania metod pomiaru z sesji testowej](figures/out/gui_measure.png){width=100%}
+
+Rysunek 6.5 przedstawia kartę EQ z projektem zbudowanym na pomiarze
+pomieszczenia: dziesięć filtrów automatycznego korektora, trzy pasma korektora
+graficznego, dwa filtry użytkownika i trzypunktową krzywą. Wykresy pokazują
+wkład każdej warstwy i ich sumę oraz charakterystykę zmierzoną i
+przewidywaną po korekcji, a pod nimi – wygenerowaną konfigurację Equalizer APO.
+
+![Rys. 6.5. Karta EQ: warstwowy projekt korekcji z wykresami i wygenerowaną konfiguracją](figures/out/gui_eq.png){width=100%}
 
 ### Bezpieczeństwo użytkownika
 

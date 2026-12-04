@@ -48,8 +48,9 @@ Bez nich budowanie działa, ale strona tytułowa jest zastępcza.
 
 ## Do uzupełnienia przez autora
 
-- Rys. 6.4 i 6.5 – zrzuty ekranu zakładek „Measure & Test” i „EQ”
-  (w tekście: `[RYSUNEK DO UZUPEŁNIENIA ...]`); opcjonalnie zdjęcia stanowiska.
+- Opcjonalnie zdjęcia stanowiska pomiarowego. Zrzuty ekranu GUI (Rys. 6.4,
+  6.5: `figures/out/gui_*.png`) są gotowe; przy zmianie GUI trzeba je zrobić
+  ponownie.
 - Dziedzina OECD w streszczeniu – sprawdzić z opiekunem.
 - Testy L7.5, L7.6 i uruchamianie przy logowaniu – po ich wykonaniu
   zaktualizować rozdział 7 i tabelę 7.5.

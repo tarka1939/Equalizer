@@ -32,3 +32,6 @@
 % Tabele: interlinia pojedyncza i mniejsza czcionka, jak w szablonie (9 pt).
 \usepackage{etoolbox}
 \AtBeginEnvironment{longtable}{\small\linespread{1.0}\selectfont}
+% Bez dzielenia wyrazów: całe słowo przechodzi do następnej linii (także przy
+% łącznikach); \sloppy powyżej pozwala na szersze odstępy w justowaniu.
+\AtBeginDocument{\hyphenpenalty=10000\exhyphenpenalty=10000}

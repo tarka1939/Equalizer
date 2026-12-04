@@ -15,8 +15,8 @@
 | 6.1 | Demon jako most WASAPI |
 | 6.2 | Krzywa docelowa bez ograniczenia pasma i z wygaszeniem |
 | 6.3 | Pomieszczenie syntetyczne przed i po korekcji trzema solverami |
-| 6.4 | Karta Measure & Test (do uzupełnienia) |
-| 6.5 | Karta EQ (do uzupełnienia) |
+| 6.4 | Karta Measure & Test: raport porównania metod pomiaru |
+| 6.5 | Karta EQ: warstwowy projekt korekcji |
 | 7.1 | Największy błąd silników względem modelu |
 | 7.2 | Pętla korekcji w pomieszczeniu rzeczywistym |
 
