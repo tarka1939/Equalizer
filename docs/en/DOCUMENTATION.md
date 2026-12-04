@@ -229,8 +229,8 @@ is computed:
 
 | Method | How it works | Strengths and weaknesses |
 |---|---|---|
-| Log sweep (Farina) | Exponential sine sweep, deconvolved | The default. Distortion separates out ahead of the IR. |
-| MLS | Maximum-length sequence, circular cross-correlation | Crest factor 1, so it plays 3 dB quieter. Distortion and clock drift smear across the IR. |
+| Log sweep (Farina) | Exponential sine sweep, deconvolved | Distortion separates out ahead of the IR. |
+| MLS | Maximum-length sequence, circular cross-correlation | The default (the thesis advisor's preference). Crest factor 1, so it plays 3 dB quieter. Distortion and clock drift smear across the IR. |
 | Noise, H1 | Pink or white noise; `H1 = Gxy / Gxx` against the played signal | The noise colour cancels. It also gives coherence, a per-frequency quality measure. |
 
 A method comparison overlays the three, referenced to 1 kHz, with each one's
@@ -377,7 +377,7 @@ Requirements and details: [`README.md`](README.md),
 The workflow that works today on Windows with Equalizer APO installed:
 
 1. **Measure** the room with the GUI's Measure & Test tab, or with
-   `livetest.py capture`. Any method works; the sweep is the default. Take at
+   `livetest.py capture`. Any method works; MLS is the default. Take at
    least two measurements and check that they repeat.
 2. **Generate** the curve:
    `eq-curvegen eqapo --input room_ir.wav --ir --output room_curve.txt`.

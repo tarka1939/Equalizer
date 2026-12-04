@@ -205,6 +205,18 @@ public class MeasureViewModelTests : IDisposable
     }
 
     [Fact]
+    public async Task Capture_DefaultsToMls()
+    {
+        // The thesis advisor's preferred excitation (2026-12-04).
+        var vm = Vm();
+        _dialogs.Answer = true;
+        Assert.Equal("mls", vm.Method);
+        await vm.MeasureAsync("before");
+        Assert.Equal("mls", FakeRunner.Arg(Assert.Single(_runner.Calls), "--method"));
+        Assert.Contains("MLS", _dialogs.Asked.Last().Message);
+    }
+
+    [Fact]
     public async Task Capture_PassesTheChosenMethod()
     {
         var vm = Vm();

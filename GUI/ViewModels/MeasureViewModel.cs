@@ -340,9 +340,10 @@ public sealed class MeasureViewModel : ReactiveObject
 
     // Measurement method (phase 1). Every method's level is its peak; MLS is
     // played a further 3 dB down by livetest.py, noise peaks at the level set.
+    // MLS is the default (the thesis advisor's preference).
     public IReadOnlyList<string> MethodNames { get; } = new[] { "Sweep", "MLS", "Noise" };
     private static readonly string[] MethodIds = { "sweep", "mls", "noise" };
-    private int _methodIndex;
+    private int _methodIndex = 1;
     public int MethodIndex
     {
         get => _methodIndex;

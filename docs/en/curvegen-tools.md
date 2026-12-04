@@ -244,7 +244,9 @@ pinned at the ±12 dB clip limit. See the input table in
 
 ## Other measurement methods: MLS and noise (H1)
 
-The sweep is the default, but `curvegen/excitation.py` turns two other
+`livetest.py capture` and the GUI default to MLS (since 2026-12-04, the
+thesis advisor's preference; `--method sweep` for the sweep), and
+`capture.py` / `loopback.py` play the sweep. `curvegen/excitation.py` turns two other
 stimuli into the same kind of impulse response, so everything downstream is
 unchanged and the three can be compared on one plot
 (`excitation.compare_responses`):

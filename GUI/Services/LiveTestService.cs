@@ -24,10 +24,12 @@ public sealed record ToolPaths(string Python, string CurveGenDir)
 public sealed record CurveOptions(string Mode, bool Harman, double MaxGainDb, bool MatchChannels,
                                   string? Target = null);
 
-/// <summary>How a capture excites the speaker: livetest.py --method / --noise / --mls-order / --noise-dur.</summary>
-public sealed record MethodOptions(string Method = "sweep", string Noise = "pink", int MlsOrder = 16, double NoiseDur = 10.0)
+/// <summary>How a capture excites the speaker: livetest.py --method / --noise / --mls-order / --noise-dur.
+/// MLS by default (2026-12-04, the thesis advisor's preference; livetest.py's default too).</summary>
+public sealed record MethodOptions(string Method = "mls", string Noise = "pink", int MlsOrder = 16, double NoiseDur = 10.0)
 {
-    public static readonly MethodOptions Sweep = new();
+    public static readonly MethodOptions Default = new();
+    public static readonly MethodOptions Sweep = new("sweep");
 
     public IEnumerable<string> Args(bool includeMethod = true)
     {
@@ -120,7 +122,7 @@ public sealed class LiveTestService
                                        int takes, string? micCal, int smoothing,
                                        Action<string>? onLine, CancellationToken ct, MethodOptions? method = null)
     {
-        method ??= MethodOptions.Sweep;
+        method ??= MethodOptions.Default;
         var dir = Store.CreateRunDir($"{role}-{channel}");
         var args = new List<string>
         {

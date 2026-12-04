@@ -679,13 +679,16 @@ smooth_octave               optional Harman)       joint refine of
 
 - **Measurement methods** -- three ways to get that impulse response, chosen
   per measurement and comparable side by side:
-  - *Log sweep* (`tools/sweep.py`, Farina): the default; distortion lands
-    ahead of the IR and is cut off.
+  - *Log sweep* (`tools/sweep.py`, Farina): distortion lands ahead of the
+    IR and is cut off. It was the default until 2026-12-04; `capture.py`
+    and `loopback.py` still use it.
   - *MLS* (`excitation.make_mls` / `mls_ir`): circular cross-correlation of
     the averaged steady-state periods (first period discarded) with the
     +/-1 sequence, exact via `h = (c + sum(c)) / (L+1)`. Distortion and
     DAC/ADC clock drift smear along the whole IR instead of separating out;
-    crest factor 1, so `pick_level` drives it 3 dB lower.
+    crest factor 1, so `pick_level` drives it 3 dB lower. The default of
+    `livetest.py capture` and the GUI since 2026-12-04, at the thesis
+    advisor's preference.
   - *Two-channel noise, H1* (`excitation.make_noise` / `h1_ir`): pink or
     white; `H1 = Gxy / Gxx` from Welch-averaged cross- and auto-spectra
     against the exact played signal, so the noise's colour cancels; also

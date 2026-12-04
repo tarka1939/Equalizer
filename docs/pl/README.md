@@ -234,7 +234,7 @@ eq-curvegen import --input "C:/Program Files/EqualizerAPO/config/config.txt" --c
 ### Metody pomiaru
 
 Każda metoda daje odpowiedź impulsową, więc wszystko powyżej działa z każdą z
-nich: **sweep logarytmiczny** (`tools/sweep.py`, domyślny), **MLS** i
+nich: **sweep logarytmiczny** (`tools/sweep.py`), **MLS** (domyślna) i
 **dwukanałowy szum różowy lub biały** (H1, z koherencją) w
 `curvegen/excitation.py`, oraz porównanie, które nakłada je na siebie. Zob.
 [`curvegen-tools.md`](curvegen-tools.md).

@@ -711,13 +711,16 @@ smooth_octave               optional Harman)       joint refine of
 
 - **Metody pomiaru** — trzy sposoby uzyskania tej odpowiedzi impulsowej,
   wybierane dla każdego pomiaru i porównywalne obok siebie:
-  - *Sweep logarytmiczny* (`tools/sweep.py`, Farina): domyślny;
-    zniekształcenia lądują przed IR i są odcinane.
+  - *Sweep logarytmiczny* (`tools/sweep.py`, Farina): zniekształcenia
+    lądują przed IR i są odcinane. Był domyślny do 2026-12-04; `capture.py`
+    i `loopback.py` nadal go używają.
   - *MLS* (`excitation.make_mls` / `mls_ir`): kołowa korelacja wzajemna
     uśrednionych okresów ustalonych (pierwszy okres odrzucany) z ciągiem
     +/-1, dokładna przez `h = (c + sum(c)) / (L+1)`. Zniekształcenia i dryf
     zegara DAC/ADC rozmazują się wzdłuż całej IR, zamiast się oddzielić;
     współczynnik szczytu 1, więc `pick_level` steruje nim 3 dB niżej.
+    Domyślny w `livetest.py capture` i w GUI od 2026-12-04, zgodnie z
+    preferencją promotora.
   - *Dwukanałowy szum, H1* (`excitation.make_noise` / `h1_ir`): różowy lub
     biały; `H1 = Gxy / Gxx` z uśrednionych metodą Welcha widm wzajemnych i
     własnych względem dokładnie odtworzonego sygnału, więc barwa szumu się

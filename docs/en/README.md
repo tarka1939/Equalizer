@@ -224,7 +224,7 @@ eq-curvegen import --input "C:/Program Files/EqualizerAPO/config/config.txt" --c
 ### Measurement methods
 
 Every method produces an impulse response, so all of the above works with any
-of them: the **log sweep** (`tools/sweep.py`, the default), **MLS** and
+of them: the **log sweep** (`tools/sweep.py`), **MLS** (the default) and
 **two-channel pink or white noise** (H1, with coherence) in
 `curvegen/excitation.py`, plus a comparison that overlays them. See
 [`curvegen-tools.md`](curvegen-tools.md).

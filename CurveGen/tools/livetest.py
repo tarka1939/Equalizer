@@ -17,7 +17,7 @@ Everything else is offline and tested on synthetic WAVs (tests/test_livetest.py)
   python livetest.py level     --out-dev DC04U --in-dev UMIK --amp 0.03 --channel L --json l.json
   python livetest.py capture   --out-dev DC04U --in-dev UMIK --amp 0.03 --channel L --takes 3 \
                                --prefix run/before_L [--mic-cal umik.txt] --json c.json \
-                               [--method sweep|mls|noise] [--noise pink|white] \
+                               [--method mls|sweep|noise] [--noise pink|white] \
                                [--mls-order 16] [--noise-dur 10]
   python livetest.py compare-methods --out-dev DC04U --in-dev UMIK --amp 0.03 --channel L \
                                --methods sweep,mls,noise --prefix run/methods_L --json m.json
@@ -719,7 +719,7 @@ def pre_eq_chains(paths, channel):
 
 
 def capture_report(out_dev, in_dev, amp, channel, takes, prefix, calibration=None,
-                   smoothing=6, out_channels=None, method="sweep", noise="pink", mls_order=16,
+                   smoothing=6, out_channels=None, method="mls", noise="pink", mls_order=16,
                    noise_dur=10.0, pre_eq=None, silence=None, min_snr=None):
     check_amp(amp)
     if min_snr is not None and float(min_snr) < 0:      # refused before anything plays
@@ -968,8 +968,8 @@ def build_parser():
                          "less than DB above the silence (default 10; 0 = none). Pass the same "
                          "--min-snr to eqapo / autoeq")
     sp.add_argument("--prefix", required=True, help="Writes <prefix>_take<k>.wav")
-    sp.add_argument("--method", choices=METHODS, default="sweep",
-                    help="Excitation: sweep (default), mls, or noise (H1)")
+    sp.add_argument("--method", choices=METHODS, default="mls",
+                    help="Excitation: mls (default), sweep, or noise (H1)")
     method_args(sp)
     common(sp)
     sp = sub.add_parser("compare-methods", help="One take per method, overlaid")
