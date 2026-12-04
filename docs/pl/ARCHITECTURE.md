@@ -634,6 +634,19 @@ platformy, wybierana w czasie kompilacji przez `BACKEND_PIPEWIRE` /
     PipeWire).
   - `eq-daemon --list-devices` wypisuje obie listy; nazwa pasuje najpierw
     dokładnie, potem jako jednoznaczny fragment (niejednoznaczny to błąd).
+  - **Start** (2026-12-04): `--preset PLIK` instaluje preset w wersji 1
+    lub 2 (`DSP::ParsePreset`, parser APO) przez te same
+    `IpcServer::InstallFilters` / `InstallPreamp` / `InstallFir`, których
+    używają polecenia `set_*`, zanim połączy się jakikolwiek klient;
+    częstotliwość projektowa FIR idzie razem z nim, więc backend go
+    odrzuca, jeśli strumień działa z inną. Plik, którego nie da się
+    odczytać ani sparsować, trafia do logu, a demon startuje płasko, a nie
+    wcale: gdy domyślne wyjście Windows jest skierowane do niego, demon,
+    który odmówiłby startu, oznaczałby ciszę. `--log PLIK` dopisuje stdout
+    i stderr do pliku, bez buforowania; `--detach` zwalnia konsolę
+    (Windows). **Start eq-daemon at sign-in** w GUI zapisuje ten wiersz
+    poleceń w kluczu Run użytkownika, z ostatnią krzywą, którą zastosowało
+    (`daemon_preset.json`, obok jego ustawień).
 - **CoreAudio (macOS) — w ogóle go nie ma**: nie istnieje ani
   `coreaudio_backend.cpp`, ani `.h`. Gałąź CMake, która się do nich odwoływała
   (i gałąź zapasowa odwołująca się do równie nieobecnego

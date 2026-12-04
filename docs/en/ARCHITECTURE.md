@@ -605,6 +605,18 @@ compile time via `BACKEND_PIPEWIRE` / `BACKEND_WASAPI` / `BACKEND_COREAUDIO`
     same bookkeeping as PipeWire's).
   - `eq-daemon --list-devices` prints both lists; a name matches exactly
     first, then as a unique substring (an ambiguous one is an error).
+  - **Startup** (2026-12-04): `--preset FILE` installs a version-1 or -2
+    preset (`DSP::ParsePreset`, the APO's parser) through the same
+    `IpcServer::InstallFilters` / `InstallPreamp` / `InstallFir` the
+    `set_*` commands use, before any client connects; a FIR's design rate
+    goes with it, so the backend drops it if the stream runs at another.
+    A file that cannot be read or parsed is logged and the daemon starts
+    flat, not at all: with the Windows default output routed into it, a
+    daemon that refused to start would be silence. `--log FILE` appends
+    stdout and stderr to a file, unbuffered; `--detach` frees the console
+    (Windows). The GUI's **Start eq-daemon at sign-in** writes that
+    command line to the user's Run key, with the last curve it applied
+    (`daemon_preset.json`, beside its settings).
 - **CoreAudio (macOS) — not present at all**: neither
   `coreaudio_backend.cpp` nor `.h` exists. The CMake branch that referenced
   them (and the fallback branch referencing an equally absent

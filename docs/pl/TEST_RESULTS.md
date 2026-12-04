@@ -1184,7 +1184,7 @@ na pomieszczeniu (niżej).
 
 ---
 
-## Przebieg 15 — 2026-12-04, na żywo: eq-daemon na Windows, L7.0-L7.3 (cyfrowo, laptop w salonie)
+## Przebieg 15 — 2026-12-04, na żywo: eq-daemon na Windows, L7.0-L7.4 (cyfrowo, laptop w salonie)
 
 **Konfiguracja:** własne wyjście Realtek laptopa (głośniki na gnieździe
 słuchawkowym, 48 kHz, 16-bitowy miks w trybie współdzielonym, ulepszenia
@@ -1211,12 +1211,14 @@ kroku, odtworzony sweep i nagranie każdego podejścia; w `work\` presety).
 | 5 | L7.2, włączony | ✅ ZALICZONE | L maks. \|błąd\| **0,083 dB**, R 0,097 dB, przesunięcia -0,007 / -0,008 dB (limit 0,25 / ±0,05) |
 | 6 | L7.3 FIR warstwy krzywej, 16384 współczynniki przy 48 kHz | ✅ ZALICZONE | L maks. \|błąd\| **0,031 dB**, R 0,052 dB, przesunięcie -0,005 dB |
 | 7 | L7.3 ten sam FIR zaprojektowany dla 44,1 kHz | ✅ odrzucony | `send`: "designed for 44100 Hz; the daemon runs at 48000 Hz ... Nothing was sent", kod 1; surowe `set_fir` z `sample_rate` 44100: `ok: false`, a `get_state` nadal pokazuje FIR dla 48 kHz |
+| 8 | L7.4 dryf: 10 minut szumu różowego (szczyt -40 dBFS) na CABLE Input, EQ włączony z FIR o 16384 współczynnikach, `get_state` co 30 s | ✅ ZALICZONE | **0** niedopełnień i **0** przepełnień w 600 s (liczniki zostały na 1 / 2 sprzed testu), `running` przez cały czas, 1920 ramek (40 ms) w buforze przy każdym odczycie |
 
 Pierwszy prawdziwy dźwięk demona: w bypassie jest przezroczysty, a krzywa
 parametryczna per kanał i FIR o 16384 współczynnikach docierają w granicach
 0,1 dB od modelu. Od startu demon naliczył 1 niedopełnienie i 2
-przepełnienia, żadnego w trakcie podejścia (`--daemon` powtórzyłby je); L7.4
-mierzy je w czasie.
+przepełnienia, żadnego w trakcie podejścia (`--daemon` powtórzyłby je) i
+żadnego w dziesięciu minutach L7.4: dwa zegary (VB-CABLE i Realteka)
+mieszczą się w 40-milisekundowym buforze.
 
 ### Ustalenia
 
@@ -1242,8 +1244,8 @@ mierzy je w czasie.
 
 ### Nie uruchomiono
 
-- L7.4 (10 minut materiału, liczniki dryfu), L7.5 (ujście odłączone i
-  podłączone), L7.6 (przebieg w GUI z wbudowanym mikrofonem).
+- L7.5 (ujście odłączone i podłączone), L7.6 (przebieg w GUI z
+  wbudowanym mikrofonem).
 - Nic akustycznego: w tym przebiegu mikrofon nie był używany.
 
 ---

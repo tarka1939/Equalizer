@@ -1128,7 +1128,7 @@ parametric solver on the room (below).
 
 ---
 
-## Run 15 — 2026-12-04, live: eq-daemon on Windows, L7.0-L7.3 (digital, living room laptop)
+## Run 15 — 2026-12-04, live: eq-daemon on Windows, L7.0-L7.4 (digital, living room laptop)
 
 **Setup:** the laptop's own Realtek output (speakers on its headphone jack,
 48 kHz, a 16-bit shared-mode mix, the user's sound enhancements turned off)
@@ -1156,12 +1156,14 @@ presets).
 | 5 | L7.2, enabled | ✅ PASS | L max \|error\| **0.083 dB**, R 0.097 dB, offsets -0.007 / -0.008 dB (limit 0.25 / ±0.05) |
 | 6 | L7.3 curve-layer FIR, 16384 taps at 48 kHz | ✅ PASS | L max \|error\| **0.031 dB**, R 0.052 dB, offset -0.005 dB |
 | 7 | L7.3 the same FIR designed at 44.1 kHz | ✅ refused | `send`: "designed for 44100 Hz; the daemon runs at 48000 Hz ... Nothing was sent", exit 1; a raw `set_fir` with `sample_rate` 44100: `ok: false`, and `get_state` still shows the 48 kHz FIR |
+| 8 | L7.4 drift: 10 minutes of pink noise (peak -40 dBFS) into CABLE Input, EQ on with the 16384-tap FIR, `get_state` every 30 s | ✅ PASS | **0** underruns and **0** overruns in 600 s (the counters stayed at the 1 / 2 counted before the test began), `running` throughout, 1920 frames (40 ms) buffered at every sample |
 
 The daemon's first real audio: bypassed it is transparent, and a
 per-channel parametric curve and a 16384-tap FIR arrive within 0.1 dB of the
 model. Since its start the daemon counted 1 underrun and 2 overruns, none
-during a take (`--daemon` would have retaken it); L7.4 measures them over
-time.
+during a take (`--daemon` would have retaken it) and none in L7.4's ten
+minutes: the two clocks (VB-CABLE's and the Realtek's) stay within the 40 ms
+buffer.
 
 ### Findings
 
@@ -1186,8 +1188,8 @@ time.
 
 ### Not run
 
-- L7.4 (10 minutes of programme, drift counters), L7.5 (the sink unplugged
-  and back), L7.6 (the GUI flow with the built-in microphone).
+- L7.5 (the sink unplugged and back), L7.6 (the GUI flow with the
+  built-in microphone).
 - Anything acoustic: the microphone was not used in this run.
 
 ---

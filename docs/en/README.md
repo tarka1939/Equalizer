@@ -119,6 +119,25 @@ cd GUI && dotnet run
 #    Or click "Room Correction" to run CurveGen from inside the GUI.
 ```
 
+## Quick Start (Windows, without Equalizer APO)
+
+eq-daemon equalises what plays to a virtual cable and renders it to your
+DAC ([`LIVE_TEST_PLAN.md`](LIVE_TEST_PLAN.md) L7: within 0.1 dB of the
+model, no glitch in 10 minutes).
+
+1. Install a virtual cable (VB-CABLE) and make **CABLE Input** the Windows
+   default output.
+2. `.\build.ps1`, then start `dist\GUI\EqualizerGUI.exe`.
+3. **Measure & Test**: output device **CABLE Input**, engine **eq-daemon**,
+   **eq-daemon renders to** your DAC. Measure, generate and apply a curve
+   (or build one on the **EQ** tab and **Apply to eq-daemon**).
+4. Tick **Start eq-daemon at sign-in**: from then on it starts with the
+   last curve you applied.
+
+By hand: `dist\bin\eq-daemon.exe --source "CABLE Input" --sink "<DAC>"
+[--preset curve.json]`, and `eq-curvegen send --preset curve.json` (then
+`set_enabled true`, as `send` leaves a bypassed daemon bypassed).
+
 ## Offline validation via Equalizer APO
 
 The in-repo Windows APO and daemon both have known gaps that make them

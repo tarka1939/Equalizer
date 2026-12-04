@@ -86,7 +86,9 @@ negative control and is **expected to fail**.
 ## Engine under test: Equalizer APO or eq-daemon
 
 **Measure & Test → 6. Engine under test** picks what the curve is applied
-with ([`LIVE_TEST_PLAN.md`](LIVE_TEST_PLAN.md) L7 for eq-daemon):
+with ([`LIVE_TEST_PLAN.md`](LIVE_TEST_PLAN.md) L7 for eq-daemon). eq-daemon
+is the default since 2026-12-04; a settings file saved earlier keeps the
+engine it names.
 
 | | Equalizer APO | eq-daemon |
 |---|---|---|
@@ -96,15 +98,31 @@ with ([`LIVE_TEST_PLAN.md`](LIVE_TEST_PLAN.md) L7 for eq-daemon):
 | Start session | backs up `config.txt`, bypass include | starts `eq-daemon` bypassed, waits until it reports `running` |
 | Bypass / Apply | rewrites `live_test.txt` | `set_enabled false` / the preset, then `set_enabled true` |
 | Loopback check | records the DAC's loopback | plays on the source, records the DAC's loopback, judges it against the preset; a take with an underrun or overrun is retaken |
-| Restore | puts `config.txt` back | stops `eq-daemon` |
+| Restore | puts `config.txt` back | stops `eq-daemon`; one it did not start keeps running, with the saved curve |
 
 - **Buffer (ms)** is the daemon's target latency between the two clocks
   (default 40). Raise it if `underruns` climb in the log.
 - The **eq-daemon log** expander shows what it printed: devices, rate,
   refusals.
 - The engine cannot be switched while a session is active; Restore first.
-- The EQ tab's **Apply to eq-daemon** sends to the same daemon, and in a
-  daemon session that becomes the curve **Measure AFTER** compares with.
+- The EQ tab's **Apply to eq-daemon** sends to the same daemon, switches
+  its EQ on, and in a daemon session that becomes the curve **Measure
+  AFTER** compares with.
+- Every curve applied to eq-daemon (here or from the EQ tab) is also saved
+  as `daemon_preset.json` beside the GUI's settings
+  (`%APPDATA%\SystemEqualizer\`): the curve the daemon starts with next
+  time.
+- **Start eq-daemon at sign-in**, after a confirmation, adds one value to
+  your user's Run key: at every sign-in the daemon equalises the output
+  device onto the DAC above, with the saved curve, logging to
+  `eq-daemon.log` beside it. Untick to remove it. For anything to be heard,
+  the output device (the virtual cable) must stay the Windows default
+  output.
+- If a daemon is already running when you press **Start test session**
+  (started at sign-in), the session asks to use it instead of starting a
+  second one: bypassed for the measurements, and given back with the saved
+  curve, still running, by **Restore**. Its routing cannot be read from it,
+  so make sure it is the one above.
 
 ## EQ tab
 
