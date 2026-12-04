@@ -1,0 +1,233 @@
+"""Wykresy do pracy dyplomowej, liczone kodem CurveGen (nie rysowane ręcznie).
+
+Uruchomienie (z katalogu głównego repozytorium):
+    .venv\\Scripts\\python thesis\\figures\\make_figures.py
+
+Każdy wykres trafia do thesis/figures/out/<nazwa>.png (300 dpi). Dane
+pomiarowe (przebiegi 1, 4-6, 14, 15) są przepisane z docs/pl/TEST_RESULTS.md;
+wszystko inne jest liczone tu, tymi samymi funkcjami, których używa program.
+"""
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+import matplotlib
+
+matplotlib.use("Agg")
+import matplotlib.pyplot as plt
+import numpy as np
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "CurveGen"))
+
+from curvegen import filters, flatten, parametric, response  # noqa: E402
+
+OUT = Path(__file__).resolve().parent / "out"
+OUT.mkdir(exist_ok=True)
+SR = 48000.0
+BANDS = [31, 62, 125, 250, 500, 1000, 2000, 4000, 8000, 16000]
+
+plt.rcParams.update({
+    "font.family": "Arial",
+    "font.size": 9,
+    "axes.grid": True,
+    "grid.alpha": 0.3,
+    "axes.spines.top": False,
+    "axes.spines.right": False,
+    "savefig.dpi": 300,
+    "savefig.bbox": "tight",
+})
+C = ["#1f4e79", "#c55a11", "#548235", "#7030a0", "#bf9000", "#2e75b6"]
+
+
+def log_axis(ax, lo=20, hi=20000):
+    ax.set_xscale("log")
+    ax.set_xlim(lo, hi)
+    ticks = [20, 50, 100, 200, 500, 1000, 2000, 5000, 10000, 20000]
+    ax.set_xticks([t for t in ticks if lo <= t <= hi])
+    ax.set_xticklabels([f"{t // 1000}k" if t >= 1000 else str(t)
+                        for t in ticks if lo <= t <= hi])
+    ax.set_xlabel("Częstotliwość [Hz]")
+
+
+def save(fig, name):
+    from matplotlib.ticker import FixedFormatter, FuncFormatter
+    for ax in fig.axes:  # polski przecinek dziesiętny na osi Y
+        if getattr(ax, "keep_y", False) or isinstance(ax.yaxis.get_major_formatter(), FixedFormatter):
+            continue
+        ax.yaxis.set_major_formatter(FuncFormatter(lambda v, p: f"{v:g}".replace(".", ",").replace("-", "−")))
+    fig.savefig(OUT / f"{name}.png")
+    plt.close(fig)
+    print("zapisano", name)
+
+
+def fig_biquads():
+    f = np.geomspace(20, 20000, 800)
+    fig, (a, b) = plt.subplots(1, 2, figsize=(6.3, 2.6))
+    for i, q in enumerate([0.5, 1.0, 2.0, 6.0]):
+        a.plot(f, filters.biquad_response_db(f, "PK", 1000, q, 6, SR), color=C[i], label=f"Q = {q:g}".replace(".", ","))
+    a.plot(f, filters.biquad_response_db(f, "PK", 1000, 2.0, -6, SR), color=C[2], ls="--", label="Q = 2, −6 dB")
+    log_axis(a)
+    a.set_ylabel("Wzmocnienie [dB]")
+    a.set_title("Filtr szczytowy PK, Fc = 1 kHz")
+    a.legend(fontsize=7)
+    for i, (t, fc, g, lab) in enumerate([("LSC", 100, 6, "LSC 100 Hz +6 dB"),
+                                          ("HSC", 8000, -6, "HSC 8 kHz −6 dB"),
+                                          ("HP", 40, 0, "HP 40 Hz (Q 0,707)"),
+                                          ("LP", 12000, 0, "LP 12 kHz (Q 0,707)")]):
+        q = 0.707
+        b.plot(f, filters.biquad_response_db(f, t, fc, q, g, SR), color=C[i], label=lab)
+    log_axis(b)
+    b.set_ylim(-24, 9)
+    b.set_title("Półki i filtry LP / HP")
+    b.legend(fontsize=7, loc="lower center")
+    fig.tight_layout()
+    save(fig, "rys_biquady")
+
+
+def synthetic_room(f):
+    """Pomieszczenie z kilku modów: znana, zamknięta postać odpowiedzi."""
+    room = [("PK", 55, 5, 8), ("PK", 90, 6, 10), ("PK", 160, 3, -7),
+            ("PK", 700, 2, -3), ("PK", 3000, 1.5, 4), ("HSC", 9000, 0.7, -4)]
+    return sum(filters.biquad_response_db(f, t, fc, q, g, SR) for t, fc, q, g in room)
+
+
+def fig_solvers():
+    f = np.geomspace(20, 20000, 600)
+    room = synthetic_room(f)
+    room = room - np.interp(1000, f, room)
+    pw, _ = flatten.compute_correction(f, room, solver="pointwise", rolloff_db=None, sample_rate=SR)
+    cs, _ = flatten.compute_correction(f, room, solver="cascade", rolloff_db=None, sample_rate=SR)
+    eq_pw = response.evaluate_eq_response_db(f, BANDS, pw, 1.0, SR)
+    eq_cs = response.evaluate_eq_response_db(f, BANDS, cs, 1.0, SR)
+    par = parametric.compute_parametric_correction(f, room, n_filters=10, rolloff_db=None, sample_rate=SR)
+    eq_par = parametric.filters_response_db(f, par.fc_hz, par.q, par.gains_db, par.type_list(), SR)
+
+    def rel(x):
+        return x - np.interp(1000, f, x)
+
+    fig, ax = plt.subplots(figsize=(6.3, 3.0))
+    ax.plot(f, room, color="0.55", lw=1.2, label="pomieszczenie (przed korekcją)")
+    for curve, col, lab in [(eq_pw, C[1], "graficzny, odwracanie punktowe"),
+                            (eq_cs, C[0], "graficzny, solver kaskadowy"),
+                            (eq_par, C[2], f"parametryczny ({len(par)} filtrów)")]:
+        res = rel(room + curve)
+        band = (f >= 40) & (f <= 16000)
+        rms = np.sqrt(np.mean(res[band] ** 2))
+        ax.plot(f, res, color=col, lw=1.2, label=f"{lab}: RMS {rms:.2f} dB".replace(".", ","))
+    log_axis(ax)
+    ax.set_ylabel("Poziom względem 1 kHz [dB]")
+    ax.legend(fontsize=7, loc="upper right")
+    save(fig, "rys_solvery")
+
+
+def fig_run1():
+    labels = ["31", "62", "125", "250", "500", "1k", "2k", "4k", "8k", "16k"]
+    before = [-2.39, 6.85, 1.40, 0.28, -0.31, 0, -3.94, -2.94, 8.70, -6.18]
+    p1 = [-3.73, -0.27, -3.16, -1.79, -1.18, 0, -0.38, -1.16, 1.27, -1.78]
+    p2 = [0.53, 1.43, 0.32, 0.77, -0.01, 0, -0.87, -1.78, -0.32, -1.32]
+    x = np.arange(len(labels))
+    w = 0.27
+    fig, ax = plt.subplots(figsize=(6.3, 2.7))
+    ax.bar(x - w, before, w, color="0.6", label="przed (RMS > 100 Hz: 4,19 dB)")
+    ax.bar(x, p1, w, color=C[1], label="po przejściu 1 (1,61 dB)")
+    ax.bar(x + w, p2, w, color=C[0], label="po przejściu 2 (0,90 dB)")
+    ax.axhline(0, color="k", lw=0.6)
+    ax.set_xticks(x)
+    ax.set_xticklabels(labels)
+    ax.set_xlabel("Pasmo [Hz]")
+    ax.set_ylabel("Poziom względem 1 kHz [dB]")
+    ax.grid(axis="x", visible=False)
+    ax.legend(fontsize=7)
+    save(fig, "rys_przebieg1")
+
+
+def fig_verification():
+    items = [("L2 Equalizer APO\n(VM i host)", 0.000),
+             ("L4 własne APO\nw audiodg", 0.014),
+             ("L4.5 APO, preset\nparametryczny", 0.006),
+             ("L5 demon\nPipeWire", 0.05),
+             ("L7.1 demon WASAPI\nbypass", 0.050),
+             ("L7.2 demon WASAPI\nkrzywa per kanał", 0.097),
+             ("L7.3 demon WASAPI\nFIR 16384", 0.052)]
+    fig, ax = plt.subplots(figsize=(6.3, 2.8))
+    y = np.arange(len(items))
+    vals = [v for _, v in items]
+    ax.barh(y, vals, color=C[0], height=0.55)
+    for yi, v in zip(y, vals):
+        ax.text(v + 0.004, yi, f"{v:.3f} dB".replace(".", ","), va="center", fontsize=7)
+    ax.axvline(0.25, color=C[1], ls="--", lw=1)
+    ax.text(0.245, len(items) - 1, "próg zaliczenia 0,25 dB", color=C[1], ha="right", fontsize=7)
+    ax.set_yticks(y)
+    ax.set_yticklabels([n for n, _ in items], fontsize=7)
+    ax.invert_yaxis()
+    ax.keep_y = True
+    ax.set_xlim(0, 0.27)
+    from matplotlib.ticker import FuncFormatter
+    ax.xaxis.set_major_formatter(FuncFormatter(lambda v, p: f"{v:.2f}".replace(".", ",")))
+    ax.set_xlabel("Maksymalny błąd względem modelu, 20 Hz – 20 kHz [dB]")
+    ax.grid(axis="y", visible=False)
+    save(fig, "rys_weryfikacja")
+
+
+def fig_excitation():
+    from curvegen import excitation
+
+    fs = 48000
+    t_sweep = np.arange(int(0.5 * fs)) / fs
+    f1, f2, T = 20.0, 400.0, 0.5
+    L = T / np.log(f2 / f1)
+    sweep = np.sin(2 * np.pi * f1 * L * (np.exp(t_sweep / L) - 1))
+    mls = excitation.make_mls(10)
+    noise = excitation.make_noise("pink", int(0.05 * fs), fs, seed=1)
+    fig, axs = plt.subplots(3, 1, figsize=(6.3, 3.6))
+    axs[0].plot(t_sweep * 1000, sweep, lw=0.4, color=C[0])
+    axs[0].set_title("Sweep wykładniczy (dla czytelności zakres zawężony do 20–400 Hz)", fontsize=8)
+    axs[1].step(np.arange(200), mls[:200], lw=0.6, color=C[1], where="post")
+    axs[1].set_title("MLS rzędu 10 (pierwsze 200 próbek z 1023)", fontsize=8)
+    axs[2].plot(np.arange(len(noise)) / fs * 1000, noise / np.max(np.abs(noise)), lw=0.4, color=C[2])
+    axs[2].set_title("Szum różowy (50 ms)", fontsize=8)
+    axs[0].set_xlabel("Czas [ms]", fontsize=7)
+    axs[1].set_xlabel("Numer próbki", fontsize=7)
+    axs[2].set_xlabel("Czas [ms]", fontsize=7)
+    for a in axs:
+        a.set_ylim(-1.2, 1.2)
+        a.tick_params(labelsize=7)
+    fig.tight_layout()
+    save(fig, "rys_pobudzenia")
+
+
+def fig_rolloff():
+    """Dlaczego korekcja nie może wypełniać naturalnego spadku głośnika (przebieg 14)."""
+    f = np.geomspace(20, 20000, 600)
+    spk = (filters.biquad_response_db(f, "HP", 50, 0.9, 0, SR)
+           + filters.biquad_response_db(f, "HP", 50, 0.6, 0, SR)
+           + filters.biquad_response_db(f, "LP", 17000, 0.8, 0, SR)
+           + filters.biquad_response_db(f, "LP", 17000, 0.6, 0, SR)
+           + filters.biquad_response_db(f, "PK", 120, 3, 5, SR)
+           + filters.biquad_response_db(f, "PK", 2500, 2, -4, SR))
+    spk = spk - np.interp(1000, f, spk)
+    lo, hi = flatten.passband(f, spk)
+    old = np.clip(-spk, -12, 12)
+    new = flatten._target_curve(f, f, spk, False, 0.0)
+    fig, ax = plt.subplots(figsize=(6.3, 2.7))
+    ax.plot(f, spk, color="0.5", label="głośnik (model)")
+    ax.plot(f, old, color=C[1], ls="--", label="cel bez ograniczenia pasma")
+    ax.plot(f, new, color=C[0], label="cel z wygaszeniem poza pasmem")
+    ax.axvspan(20, lo, color="0.9")
+    ax.axvspan(hi, 20000, color="0.9")
+    log_axis(ax)
+    ax.set_ylim(-35, 15)
+    ax.set_ylabel("Poziom [dB]")
+    ax.legend(fontsize=7, loc="lower center")
+    save(fig, "rys_pasmo")
+
+
+if __name__ == "__main__":
+    fig_biquads()
+    fig_solvers()
+    fig_run1()
+    fig_verification()
+    fig_excitation()
+    fig_rolloff()

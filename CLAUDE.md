@@ -102,6 +102,8 @@ Equalizer/
 ├── installer/                # Windows INF files
 ├── shared/
 │   └── preset_schema.json  # JSON Schema for preset files
+├── thesis/                 # The engineering thesis, Polish only: Pandoc markdown -> praca.docx + praca.pdf
+│                            # (build.ps1; Pandoc + Tectonic); title/ is gitignored (personal data); thesis/README.md
 ├── Tools/WavEqTest.cpp     # Standalone WAV processor
 └── vm/                      # Disposable VirtualBox test VMs (see docs/en/vm.md)
     ├── linux/              # eq-linux: build + ctest + pytest + daemon in a live PipeWire graph (L5)
@@ -239,7 +241,8 @@ This repo should be kept clean and current:
     names in both. **Change both in the same commit** — a Polish file that
     lags its English twin is worse than none. Only `CLAUDE.md` (Claude Code
     loads it from the root; English only) and a short landing `README.md`
-    (GitHub shows it; links both languages) stay at the root; `vm/` and
+    (GitHub shows it; links both languages) stay at the root, and `thesis/`
+    (the diploma thesis) is Polish only and has no English twin; `vm/` and
     `CurveGen/tools/` keep one-line READMEs pointing into `docs/`.
   - `docs/*/README.md` — quick start, build instructions, project structure overview
   - `docs/*/ARCHITECTURE.md` — data flow, RT-safety model, IPC protocol, known gaps

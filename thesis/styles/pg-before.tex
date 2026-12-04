@@ -1,0 +1,10 @@
+% Strona tytułowa z Moja PG (strona 1, bez numeru), pusta strona 2,
+% a streszczenie zaczyna się na stronie 3 z widocznym numerem.
+\IfFileExists{title/strona_tytulowa.pdf}{%
+  \includepdf[pages=1,pagecommand={\thispagestyle{empty}}]{title/strona_tytulowa.pdf}%
+}{%
+  \thispagestyle{empty}\vspace*{8cm}\begin{center}\Large [STRONA TYTUŁOWA Z MOJA PG]\end{center}\clearpage
+}
+\thispagestyle{empty}\mbox{}\clearpage
+\setcounter{page}{3}
+\renewcommand{\contentsname}{SPIS TREŚCI}

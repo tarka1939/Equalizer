@@ -99,3 +99,9 @@ packer_cache/
 
 # Results of the host live tests (Equalizer/tests/live/host_l4.ps1)
 Equalizer/tests/live/results/
+
+# Thesis (thesis/README.md): the title page holds personal data; praca.tex is generated;
+# the figure PNGs stay committed so the build needs no venv
+thesis/title/
+thesis/praca.tex
+!thesis/figures/out/

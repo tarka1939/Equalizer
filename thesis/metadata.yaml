@@ -1,0 +1,25 @@
+---
+title-meta: "Systemowy korektor charakterystyki amplitudowej z akustycznym sprzężeniem zwrotnym"
+author-meta: "Krzysztof Jakub Tarka"
+lang: pl-PL
+# LaTeX (Tectonic / XeLaTeX)
+documentclass: article
+classoption: [a4paper]
+fontsize: 10pt
+mainfont: Arial
+mathfont: Cambria Math
+linestretch: 1.5
+geometry: [top=2.5cm, bottom=2.5cm, left=3.5cm, right=2.5cm]
+numbersections: true
+secnumdepth: 3
+colorlinks: true
+linkcolor: black
+urlcolor: black
+citecolor: black
+# bibliografia
+bibliography: bibliografia.bib
+csl: styles/pg.csl
+link-citations: true
+reference-section-title: ""
+suppress-bibliography: false
+---
