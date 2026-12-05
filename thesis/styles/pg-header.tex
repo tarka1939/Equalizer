@@ -35,3 +35,7 @@
 % Bez dzielenia wyrazów: całe słowo przechodzi do następnej linii (także przy
 % łącznikach); \sloppy powyżej pozwala na szersze odstępy w justowaniu.
 \AtBeginDocument{\hyphenpenalty=10000\exhyphenpenalty=10000}
+% Bez dzielenia wyrazów justowane linie bywają luźne; \sloppy je dopuszcza, więc
+% komunikaty "Underfull \hbox" o takich liniach są oczekiwane i wyłączone.
+% "Overfull" (tekst wystający na margines) nadal są zgłaszane.
+\hbadness=10000
