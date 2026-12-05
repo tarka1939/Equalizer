@@ -238,7 +238,7 @@ difference from the sweep.
 
 ### 7.2 Correction
 
-The target is flat, optionally tilted toward the Harman 2018 curve, or your
+The target is flat, optionally tilted toward the Harman in-room curve (Olive et al. 2013), or your
 own target / house curve from a REW-style `Hz dB` file (`--target`;
 `curvegen/target.py`). Everything is referenced to 1 kHz because the microphone is not calibrated in
 absolute level. Two solvers exist:

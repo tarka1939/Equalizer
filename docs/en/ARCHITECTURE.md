@@ -939,6 +939,74 @@ smooth_octave               optional Harman)       joint refine of
   2026-11-30 results). That last number is judged at the resolution it was
   fitted to, so it is an upper bound on what a re-measurement will show.
 
+  **What the room-acoustics literature adds (2026-12-05).** Three gaps the
+  thesis's literature review found (Toole, *Sound Reproduction*, 3rd ed.
+  2018 and 4th ed. 2026; Garrett, *Understanding Acoustics*, 2020) were
+  checked on a synthetic multi-seat room (`tests/test_transition.py`: one
+  loudspeaker with a room curve's treble tilt and a broad directivity dip,
+  five room modes of Q 3-7 (Q = f·T60/2.2, Garrett 13.33) whose levels vary
+  ±25 % from seat to seat, and three reflections with different delays at
+  each seat; fitted at one seat, judged at it and at four others). All
+  three are **opt-in**; no default changed.
+
+  *(1) Above the transition frequency.* Toole (12.2.3, 13.2.3) holds that
+  above the room's transition frequency (200-400 Hz at home) a
+  one-microphone room curve mixes the loudspeaker with its directivity and
+  with reflections that are not minimum-phase, so a precise correction
+  fits one point and can make a good loudspeaker worse everywhere else.
+  `transition_hz` (`eqapo` / `autoeq --transition-hz HZ`, off by default;
+  `parametric.TRANSITION_HZ` = 300 is the suggested value) limits every
+  peaking filter centred above it to Q ≤ `--above-max-q` (2) and a boost
+  of `--above-max-boost` (3 dB), fading in over one octave
+  (`TRANSITION_FADE_OCT`) so there is no cliff; the high shelf's boost is
+  capped too, cuts are not. The fit optimises Q and gain as fractions of
+  those ceilings at each filter's own Fc (`parametric._Limits`), so the
+  box bounds `least_squares` needs still hold and every filter it tries is
+  allowed; off, the parameters are Q and gain as before and the fit is bit
+  for bit the old one. Measured: at `var` smoothing the other four seats
+  ended 0.17-0.34 dB RMS closer to flat above 300 Hz (1/6 octave) and the
+  loudspeaker's own response 0.25-0.45 dB closer, on four rooms; at the
+  default 1/3 octave the reflections are mostly smoothed away before the
+  fit sees them and the limit changes little (0.87 → 0.86 dB). The price
+  is time: filters pinned at a ceiling make the refinement run to its
+  evaluation cap, about 15 s instead of 4.
+
+  *(2) Narrow dips in the parametric mode.* `MIN_DIP_DB` keeps a filter
+  *because* it fills a dip, and only the inverse mode skipped notches.
+  Toole 13.1: a narrow interference dip is local, and boosting it adds a
+  resonance heard everywhere but at the microphone; 8.2.9 advises the same
+  for modal nulls. `notch_depth_db` (`autoeq --notch-depth` in parametric
+  mode too, `eqapo --notch-depth`; `layers.MODE_NOTCH_DEPTH`, off = 0 for
+  parametric, 6 dB for inverse) runs the same `find_notches` (now in
+  `flatten.py`, re-exported by `layers`) on the measurement first, so the
+  fit sees the broad level there; the notches go to `auto.notches` and the
+  report's spans as before. A -20 dB Q 25 notch at 2.8 kHz that took
+  about +13 dB of filters is left alone, and the rest of the room is still
+  corrected to 0.06 dB RMS. Off by default because at the default 1/3
+  octave a 1/3-octave notch is mostly smoothed away anyway; it matters at
+  fine smoothing.
+
+  *(3) Fit smoothing and mode Q.* Toole, Olive and Welti (4th ed. 14.5.9):
+  excessive smoothing keeps a filter from matching a mode's Q. Measured:
+  1/3 octave fits the 42 Hz Q 7 mode with Q 3.5 and leaves 0.76 dB RMS
+  (3.4 dB worst) between 30 and 250 Hz at 1/48 octave; `var` fits Q 7.6
+  and leaves 0.06 dB. But `var` also shows the fit each seat's reflections
+  above the transition, and the other seats got worse there (0.87 → 0.99
+  dB RMS, mean of six rooms); with `--transition-hz 300` they did not
+  (0.87), and the fitted seat kept most of its gain below 300 Hz (0.89 →
+  0.66). `--fit-smoothing var --transition-hz 300` is therefore the
+  candidate parametric default, and `layers.MODE_SMOOTHING` stays at 1/3
+  until a live room correction (L3) has measured it.
+
+  The **"Harman" target** (`flatten._HARMAN_DB`, `--harman`) was labelled
+  "Harman 2018" with no source. Its values are the "trained listeners"
+  preferred room curve of Olive, Welti and McMullin (AES 135th Convention,
+  2013, paper 8994) as reproduced in Toole 3rd ed. fig. 12.7: read off that
+  figure (no table is published) they agree within 0.8 dB from 40 Hz to
+  10 kHz; 20 Hz (+3 dB) and 20 kHz (-9 dB) are not from the figure. The
+  values are unchanged; the docstring cites the source and
+  `tests/test_target_sources.py` holds them to it.
+
   **Where a parametric curve can go.** Equalizer APO (`eqapo`, `layers
   --eqapo`), and since the engine was widened also this project's daemon:
   `layers --preset` / `autoeq --preset` write a version-2 preset (a filter
@@ -1660,6 +1728,7 @@ of the `WavEqTest` target.
 | WAV/PSD/FFT measurement | `CurveGen/tests/test_measurement.py` | PCM normalization (int16/int32/uint8/float32/float64), peak-frequency accuracy for both Welch-PSD and FFT-IR paths, mono/stereo channel selection incl. modulo-wraparound, fractional-octave smoothing (DC-bin safety, spike smoothing, fraction sensitivity) |
 | Channels and multichannel export | `CurveGen/tests/test_channels.py`, `CurveGen/tests/test_eqapo_multichannel.py`, `CurveGen/tests/test_cli_channels.py` | Layout table against Equalizer APO's documented acronyms (incl. `LFE` not `SUB`, mono at `C`, numeric fallback), channel-spec parsing (comma/space, `all`, 1-based numbers, order, duplicates, and every rejection path), `ChannelCurve`/`MultiChannelCurve` validation and shared-worst-case preamp, level-offset maths (cuts only, never boosts). Export tests pin the two ordering properties — global preamp before the first `Channel:`, trailing `Channel: all` — plus per-channel filter numbering and the in-block level trim. CLI tests drive two *different* synthetic rooms (a 70 Hz mode on the left, a 3 kHz dip on the right) through both input forms and both solver modes, asserting the right filter lands on the right speaker and that the two channels do not get the same curve. |
 | Parametric solver (free Fc/Q/gain) | `CurveGen/tests/test_parametric.py`, `CurveGen/tests/test_cli_parametric.py` | The issue #4 acceptance case (+10 dB at 90 Hz Q 6: neighbours disturbed <1 dB, and the fixed grid asserted to *fail* the same case), recovery of a four-defect room to <1 dB with a correctly-signed filter near each defect, beating the fixed grid on its own best case and on a broad tilt, gain/Q/frequency bound compliance, filter budget, ordering, non-positive preamp, zero-budget and flat-room degenerate paths, Harman tilting the delivered curve, and the coincident-filter merge. CLI tests drive real argparse end to end against a closed-form impulse response and assert the emitted Equalizer APO config's Fc/Q/gain per filter, plus that omitting `--mode` is byte-identical to `--mode parametric` (the default since 2026-11-28) and that `--mode graphic` is the old ten-band output unchanged. |
+| Room-acoustics limits (opt-in) | `CurveGen/tests/test_transition.py`, `CurveGen/tests/test_target_sources.py` | A synthetic multi-seat room (one loudspeaker, modes of Q 3-7, reflections different at each of five seats): with `transition_hz` no filter above the one-octave fade exceeds Q 2 or +3 dB, the ceilings fade smoothly and leave everything below the transition alone, the other seats end closer to flat above 300 Hz than without the limit while the fitted seat keeps its low-frequency correction, the high shelf's boost is capped; off, the optimiser's parameters are Q and gain themselves. Notch skipping in the parametric mode leaves a -20 dB notch alone and still corrects the rest (library, `autoeq` and `eqapo`). `var` smoothing matches a Q 7 mode that 1/3 octave fits with Q 3.5, and the default stays 1/3. The Harman target's values within 1 dB of Olive et al. 2013's trained-listener curve (Toole fig. 12.7) and its source cited. |
 | Filter types and Equalizer APO's Filter syntax | `CurveGen/tests/test_filters.py` | The new biquads' shapes at 44.1-192 kHz, Butterworth Qs and 12-48 dB/oct LP/HP against the analog Butterworth magnitude, corner shelves (gain each side, half gain at the moved centre, S/Q conversion both ways, past-Nyquist refusal), bad slopes, every `parse_eqapo_filter` rule (aliases, default Qs, `Q 0`, shelf spellings, BW Oct at the rate, thousands rule, refusals), the APO spellings written, a project with every type parsed back by `loopback.parse_eqapo` to 0.01 dB, `engine_filters` expanding to engine types only and summing to the project's response |
 | Config import | `CurveGen/tests/test_eqapo_import.py` | A rendered project with every layer and filter type read back (within 1e-6 dB of `loopback.parse_eqapo`'s model, 0.01 dB of the source), a REW export in cp1252 (header, `None`, `Modal`, `LS 6dB`, `OFF`, `BW Oct`, `8.000` = 8 kHz), `Channel:` refused without `--channel` and each channel's chain with it, `GraphicEQ` lines summed exactly, `Include:` followed and a cycle refused, every unsupported command and bad value refusing the whole file with its line and the project untouched, `BW Oct` at the project's rate, add vs `--replace`, and the CLI (report summary, outputs, exit codes) |
 | Layered EQ project | `CurveGen/tests/test_layers.py` | ISO band sets and their constant-Q values, PK identical to `response.py`, RBJ shelves (full gain one side, half at Fc), validation of filters and projects, round trip keeping unknown keys, layer sum and auto preamp, disabled layers/filters, band-set switch keeping the shape, Nyquist and 0 dB band skipping, the APO text (no three-decimal Fc, `LSC` form, Preamp first, `OFF`), `loopback.parse_eqapo` reading it back with shelves modelled to 0.01 dB, `autoeq` fitting a known room (predicted RMS < 0.3x measured), re-fit keeping the user's layers, `layers --bands`, and a flat room writing a flat config with exit 0 |

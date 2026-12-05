@@ -6,7 +6,8 @@ Algorithm
 ---------
 1. Build the *target* correction curve: invert the measured response,
    reference it to 0 dB at 1 kHz, and optionally blend toward a
-   psychoacoustic target (Harman 2018).
+   psychoacoustic target (the "Harman" in-room curve: Olive et al. 2013,
+   see `_HARMAN_DB`).
 2. Solve for the band gains that make the **cascade** of peaking filters
    match that target as closely as possible, subject to |gain| <= max_gain_db
    (`solve_cascade_gains`).
@@ -39,6 +40,7 @@ The auto-preamp calculation was already cascade-aware
 """
 from __future__ import annotations
 
+import math
 import warnings
 
 import numpy as np
@@ -67,8 +69,26 @@ REFINE_ITERATIONS: int = 4
 # solve can return a pair of huge opposing gains that happen to cancel.
 SOLVER_DAMPING: float = 1e-3
 
-# Harman 2018 in-room target (deviation from flat in dB, referenced to 1 kHz).
-# Values at: 20, 40, 80, 160, 315, 630, 1250, 2500, 5000, 10000, 20000 Hz
+# The "Harman" in-room target (deviation from flat in dB, referenced to 1 kHz),
+# at 20, 40, 80, 160, 315, 630, 1250, 2500, 5000, 10000, 20000 Hz.
+#
+# Source. These eleven numbers came into the code labelled "Harman 2018" with
+# no reference, and no 2018 Harman publication with them was found. What
+# they do match is the "trained listeners" curve of Olive, Welti and
+# McMullin, "Listener Preference for In-Room Loudspeaker and Headphone
+# Target Responses", AES 135th Convention, 2013, paper 8994: the steady-state
+# room curve trained listeners chose with bass and treble controls, as
+# reproduced in Toole, Sound Reproduction, 3rd ed., 2018, fig. 12.7 (and
+# 12.4f). Neither publishes a table; read off fig. 12.7 at 300 dpi and
+# referenced to 1 kHz, that curve is about +4.2, +3.3, +1.8, +0.8, +0.6,
+# -0.2, -1.6, -3.0, -4.2 dB from 40 Hz to 10 kHz, within 0.8 dB of the values
+# below (`tests/test_target_sources.py` holds them to it). Two points are not
+# the figure's: 20 Hz (+3 here; the figure falls to about +1 there, where its
+# loudspeaker rolls off) and 20 kHz (-9 here; the figure ends at about -7).
+# The "all listeners" curve has more bass (about +6.5 dB at 40 Hz) and less
+# treble cut (about -2 dB at 10 kHz); Toole's idealised room curve (fig.
+# 12.4d) is a gentle tilt, about -0.5 dB per octave to 10 kHz and steeper
+# above. The values are kept as they were; the label is what changed.
 _HARMAN_HZ  = np.array([20,  40,  80, 160, 315, 630, 1250, 2500, 5000, 10000, 20000], dtype=float)
 _HARMAN_DB  = np.array([3.0, 4.0, 3.5, 2.0, 1.0, 0.5,  0.0, -1.0, -3.0, -5.0,  -9.0])
 
@@ -241,6 +261,62 @@ def passband_weight(at_hz: np.ndarray, freqs: np.ndarray, magnitude_db: np.ndarr
     return 0.5 * (1.0 - np.cos(np.pi * x))
 
 
+# ── Narrow notches ────────────────────────────────────────────────────────────
+
+#: A narrow notch (find_notches; inverse mode always, parametric mode on
+#: request) is left alone: a dip at least NOTCH_DEPTH_DB
+#: below the response's NOTCH_BROAD_OCT-octave average and no wider than
+#: NOTCH_MAX_WIDTH_OCT is usually a cancellation (a reflection arriving out
+#: of phase, a crossover null). Boost does not fill it -- the cancelling path
+#: is boosted too -- it only spends headroom, so inside it the fit sees the
+#: broad level instead. 0 dB depth = off. Toole (Sound Reproduction, 3rd ed.,
+#: 2018, 13.1) adds why it matters beyond headroom: the dip is local to the
+#: microphone, so the boost is a resonance heard everywhere else; and he
+#: advises against filling modal nulls below the transition frequency too
+#: (8.2.9, on equalising a measured room's modes).
+NOTCH_DEPTH_DB = 6.0
+NOTCH_MAX_WIDTH_OCT = 1.0 / 3.0
+NOTCH_BROAD_OCT = 1.0
+#: Where a dip is considered to start and end: this far below the broad level.
+NOTCH_EDGE_DB = 1.0
+
+
+def find_notches(freqs: np.ndarray, magnitude_db: np.ndarray, depth_db: float = NOTCH_DEPTH_DB,
+                 max_width_oct: float = NOTCH_MAX_WIDTH_OCT, band=None):
+    """Narrow deep dips of a response: [(lo_hz, hi_hz, depth_db)], and the
+    response with each of them replaced by the broad level.
+
+    The broad level is the response averaged over NOTCH_BROAD_OCT octave. A
+    dip is a run of bins more than NOTCH_EDGE_DB below it; it is a notch if
+    its deepest point is at least `depth_db` below and it spans at most
+    `max_width_oct`. Wider dips are the speaker's or the room's shape and are
+    corrected as usual. `depth_db` 0 (or None) finds nothing. Only dips
+    wholly inside `band` (lo_hz, hi_hz; default: the whole data, minus its
+    ends) count: a roll-off or a dead zone is not a notch.
+    """
+    f = np.asarray(freqs, dtype=float)
+    m = np.asarray(magnitude_db, dtype=float)
+    if not depth_db or depth_db <= 0 or f.size < 3:
+        return [], m.copy()
+    from .measurement import smooth_octave
+    _, broad = smooth_octave(f, m, fraction=NOTCH_BROAD_OCT)
+    lo_b, hi_b = band if band is not None else (0.0, np.inf)
+    below = (m < broad - NOTCH_EDGE_DB) & (f > 0)
+    out, filled = [], m.copy()
+    edges = np.flatnonzero(np.diff(np.concatenate([[0], below.astype(np.int8), [0]])))
+    for a, b in zip(edges[::2], edges[1::2]):           # bins a .. b-1
+        if a == 0 or b == f.size:
+            continue                                    # runs off the data: an edge, not a dip
+        lo, hi = f[a], f[b - 1]
+        if lo < lo_b or hi > hi_b:
+            continue
+        deepest = float(np.max(broad[a:b] - m[a:b]))
+        if deepest >= depth_db and math.log2(hi / lo) <= max_width_oct:
+            filled[a:b] = broad[a:b]
+            out.append((float(lo), float(hi), round(deepest, 2)))
+    return out, filled
+
+
 def solve_cascade_gains(
     target_hz: np.ndarray,
     target_db: np.ndarray,
@@ -361,7 +437,7 @@ def compute_correction(
                            transfer functions.
     band_hz              : centre frequencies of the EQ bands (default 10-band)
     max_gain_db          : maximum allowed gain magnitude per band
-    use_harman_target    : blend toward Harman 2018 target instead of flat
+    use_harman_target    : blend toward the Harman target (`_HARMAN_DB`) instead of flat
     harman_blend         : 0 = pure flat target, 1 = pure Harman target
     target               : a target.TargetCurve to aim for instead of flat
                            (not together with use_harman_target)

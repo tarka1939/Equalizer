@@ -991,6 +991,80 @@ smooth_octave               optional Harman)       joint refine of
   ostatnia liczba jest oceniana w tej samej rozdzielczości, w jakiej
   dopasowano, więc to górna granica tego, co pokaże ponowny pomiar.
 
+  **Co dodaje literatura akustyki pomieszczeń (2026-12-05).** Trzy luki
+  wskazane w przeglądzie literatury do pracy dyplomowej (Toole, *Sound
+  Reproduction*, wyd. 3 2018 i wyd. 4 2026; Garrett, *Understanding
+  Acoustics*, 2020) sprawdzono na syntetycznym pomieszczeniu z wieloma
+  miejscami odsłuchu (`tests/test_transition.py`: jeden głośnik z
+  nachyleniem wysokich tonów typowym dla krzywej w pomieszczeniu i szerokim
+  dołkiem kierunkowości, pięć modów pomieszczenia o Q 3-7 (Q = f·T60/2,2,
+  Garrett 13.33), których poziomy różnią się o ±25 % między miejscami, oraz
+  trzy odbicia o innych opóźnieniach w każdym miejscu; dopasowanie w jednym
+  miejscu, ocena w nim i w czterech innych). Wszystkie trzy są **opcjonalne**;
+  żadna wartość domyślna się nie zmieniła.
+
+  *(1) Powyżej częstotliwości przejściowej.* Toole (12.2.3, 13.2.3) twierdzi,
+  że powyżej częstotliwości przejściowej pomieszczenia (200-400 Hz w domu)
+  krzywa z jednego mikrofonu miesza głośnik z jego kierunkowością i z
+  odbiciami, które nie są minimalnofazowe, więc precyzyjna korekcja pasuje
+  do jednego punktu i może pogorszyć dobry głośnik wszędzie indziej.
+  `transition_hz` (`eqapo` / `autoeq --transition-hz HZ`, domyślnie
+  wyłączone; `parametric.TRANSITION_HZ` = 300 to sugerowana wartość)
+  ogranicza każdy filtr szczytowy o środku powyżej niej do Q ≤
+  `--above-max-q` (2) i podbicia `--above-max-boost` (3 dB), wprowadzanych
+  stopniowo w ciągu jednej oktawy (`TRANSITION_FADE_OCT`), żeby nie było
+  urwiska; podbicie półki wysokotonowej też jest ograniczone, cięcia nie.
+  Dopasowanie optymalizuje Q i wzmocnienie jako ułamki tych pułapów przy Fc
+  danego filtra (`parametric._Limits`), więc ograniczenia prostokątne,
+  których wymaga `least_squares`, nadal obowiązują, a każdy próbowany filtr
+  jest dozwolony; po wyłączeniu parametry to Q i wzmocnienie jak dawniej, a
+  dopasowanie jest bit w bit dawnym. Zmierzono: przy wygładzaniu `var`
+  pozostałe cztery miejsca skończyły 0,17-0,34 dB RMS bliżej płaskiej
+  powyżej 300 Hz (1/6 oktawy), a własna odpowiedź głośnika 0,25-0,45 dB
+  bliżej, na czterech pomieszczeniach; przy domyślnej 1/3 oktawy odbicia są
+  w większości wygładzone, zanim dopasowanie je zobaczy, i ograniczenie
+  zmienia niewiele (0,87 → 0,86 dB). Ceną jest czas: filtry przyparte do
+  pułapu sprawiają, że udoskonalanie dochodzi do limitu wywołań, około 15 s
+  zamiast 4.
+
+  *(2) Wąskie dołki w trybie parametrycznym.* `MIN_DIP_DB` zatrzymuje filtr
+  *dlatego*, że wypełnia dołek, a wycięcia pomijał tylko tryb inverse.
+  Toole 13.1: wąski dołek interferencyjny jest lokalny, a jego podbicie
+  dodaje rezonans słyszalny wszędzie poza mikrofonem; 8.2.9 radzi to samo
+  dla zer modowych. `notch_depth_db` (`autoeq --notch-depth` także w trybie
+  parametrycznym, `eqapo --notch-depth`; `layers.MODE_NOTCH_DEPTH`,
+  wyłączone = 0 dla parametrycznego, 6 dB dla inverse) uruchamia najpierw na
+  pomiarze to samo `find_notches` (teraz w `flatten.py`, reeksportowane
+  przez `layers`), więc dopasowanie widzi tam poziom szerokopasmowy;
+  wycięcia trafiają do `auto.notches` i zakresów raportu jak dotąd. Wycięcie
+  -20 dB o Q 25 przy 2,8 kHz, które pochłaniało około +13 dB filtrów, zostaje
+  w spokoju, a reszta pomieszczenia jest nadal korygowana do 0,06 dB RMS.
+  Domyślnie wyłączone, bo przy domyślnej 1/3 oktawy wycięcie szerokie na
+  1/3 oktawy i tak jest w większości wygładzone; ma znaczenie przy drobnym
+  wygładzaniu.
+
+  *(3) Wygładzanie dopasowania a Q modu.* Toole, Olive i Welti (wyd. 4,
+  14.5.9): nadmierne wygładzanie nie pozwala filtrowi dopasować Q modu.
+  Zmierzono: 1/3 oktawy dopasowuje mod 42 Hz o Q 7 filtrem o Q 3,5 i
+  zostawia 0,76 dB RMS (3,4 dB najgorzej) między 30 a 250 Hz w 1/48 oktawy;
+  `var` dopasowuje Q 7,6 i zostawia 0,06 dB. Ale `var` pokazuje też
+  dopasowaniu odbicia danego miejsca powyżej częstotliwości przejściowej i
+  pozostałe miejsca pogorszyły się tam (0,87 → 0,99 dB RMS, średnia z sześciu
+  pomieszczeń); z `--transition-hz 300` nie (0,87), a dopasowane miejsce
+  zachowało większość zysku poniżej 300 Hz (0,89 → 0,66). `--fit-smoothing
+  var --transition-hz 300` jest więc kandydatem na domyślne ustawienie
+  parametryczne, a `layers.MODE_SMOOTHING` zostaje przy 1/3, dopóki nie
+  zmierzy tego korekcja na żywo w pomieszczeniu (L3).
+
+  **Cel „Harman”** (`flatten._HARMAN_DB`, `--harman`) był opisany jako
+  „Harman 2018” bez źródła. Jego wartości to krzywa w pomieszczeniu
+  preferowana przez „wytrenowanych słuchaczy” u Olive'a, Weltiego i
+  McMullina (AES 135th Convention, 2013, referat 8994), w postaci z rys.
+  12.7 w wyd. 3 Toole'a: odczytane z rysunku (tabela nie została
+  opublikowana) zgadzają się co do 0,8 dB od 40 Hz do 10 kHz; 20 Hz (+3 dB)
+  i 20 kHz (-9 dB) nie pochodzą z rysunku. Wartości się nie zmieniły;
+  docstring podaje źródło, a `tests/test_target_sources.py` pilnuje, żeby się go trzymały.
+
   **Gdzie krzywa parametryczna może trafić.** Do Equalizer APO (`eqapo`,
   `layers --eqapo`), a od poszerzenia silnika także do demona tego projektu:
   `layers --preset` / `autoeq --preset` zapisują preset w wersji 2 (listę
@@ -1755,6 +1829,7 @@ częścią celu `WavEqTest`.
 | Pomiar WAV/PSD/FFT | `CurveGen/tests/test_measurement.py` | Normalizacja PCM (int16/int32/uint8/float32/float64), dokładność częstotliwości szczytu dla ścieżek Welch-PSD i FFT-IR, wybór kanału mono/stereo łącznie z zawijaniem modulo, wygładzanie ułamkowooktawowe (bezpieczeństwo prążka DC, wygładzanie pików, wrażliwość na ułamek) |
 | Kanały i eksport wielokanałowy | `CurveGen/tests/test_channels.py`, `CurveGen/tests/test_eqapo_multichannel.py`, `CurveGen/tests/test_cli_channels.py` | Tabela układów względem udokumentowanych skrótów Equalizer APO (łącznie z `LFE` zamiast `SUB`, mono na `C`, numeryczny fallback), parsowanie specyfikacji kanałów (przecinek/spacja, `all`, numery od 1, kolejność, duplikaty i każda ścieżka odrzucenia), walidacja `ChannelCurve`/`MultiChannelCurve` i wspólny preamp najgorszego przypadku, matematyka przesunięć poziomu (tylko cięcia, nigdy podbicia). Testy eksportu utrwalają dwie własności kolejności — globalny preamp przed pierwszym `Channel:`, końcowe `Channel: all` — plus numerację filtrów w kanałach i przycięcie poziomu wewnątrz bloku. Testy CLI przepuszczają dwa *różne* syntetyczne pomieszczenia (mod 70 Hz po lewej, dołek 3 kHz po prawej) przez obie formy wejścia i oba tryby solvera, sprawdzając, że właściwy filtr ląduje na właściwym głośniku i że oba kanały nie dostają tej samej krzywej. |
 | Solver parametryczny (dowolne Fc/Q/gain) | `CurveGen/tests/test_parametric.py`, `CurveGen/tests/test_cli_parametric.py` | Przypadek akceptacyjny z issue #4 (+10 dB przy 90 Hz Q 6: sąsiedzi zaburzeni <1 dB, a stała siatka ma ten sam przypadek *oblać*), odzyskanie pomieszczenia z czterema defektami do <1 dB z filtrem o poprawnym znaku przy każdym defekcie, pokonanie stałej siatki w jej najlepszym przypadku i przy szerokim nachyleniu, zgodność z ograniczeniami wzmocnienia/Q/częstotliwości, budżet filtrów, kolejność, niedodatni preamp, zdegenerowane ścieżki zerowego budżetu i płaskiego pomieszczenia, Harman przechylający dostarczoną krzywą oraz scalanie pokrywających się filtrów. Testy CLI przechodzą przez prawdziwy argparse od początku do końca na odpowiedzi impulsowej w postaci zamkniętej i sprawdzają Fc/Q/gain każdego filtra w wyemitowanej konfiguracji Equalizer APO, plus to, że pominięcie `--mode` daje bajt w bajt to samo co `--mode parametric` (domyślne od 2026-11-28), a `--mode graphic` to dawne wyjście dziesięciopasmowe bez zmian. |
+| Ograniczenia z akustyki pomieszczeń (opcjonalne) | `CurveGen/tests/test_transition.py`, `CurveGen/tests/test_target_sources.py` | Syntetyczne pomieszczenie z wieloma miejscami (jeden głośnik, mody o Q 3-7, odbicia inne w każdym z pięciu miejsc): z `transition_hz` żaden filtr powyżej jednooktawowego przejścia nie przekracza Q 2 ani +3 dB, pułapy zmieniają się płynnie i nie ruszają niczego poniżej częstotliwości przejściowej, pozostałe miejsca kończą bliżej płaskiej powyżej 300 Hz niż bez ograniczenia, a dopasowane miejsce zachowuje korekcję niskich częstotliwości, podbicie półki wysokotonowej jest ograniczone; po wyłączeniu parametrami optymalizatora są samo Q i wzmocnienie. Pomijanie wycięć w trybie parametrycznym zostawia wycięcie -20 dB w spokoju i nadal koryguje resztę (biblioteka, `autoeq` i `eqapo`). Wygładzanie `var` dopasowuje mod o Q 7, który 1/3 oktawy dopasowuje filtrem o Q 3,5, a domyślne zostaje 1/3. Wartości celu Harman w granicach 1 dB od krzywej wytrenowanych słuchaczy Olive'a i in. 2013 (Toole rys. 12.7) i podane źródło. |
 | Typy filtrów i składnia Filter Equalizer APO | `CurveGen/tests/test_filters.py` | Kształty nowych biquadów przy 44,1–192 kHz, Q Butterwortha i LP/HP 12–48 dB/okt. względem analogowej charakterystyki Butterwortha, półki narożne (wzmocnienie po obu stronach, połowa wzmocnienia w przesuniętym środku, zamiana S/Q w obie strony, odrzucenie za Nyquistem), złe nachylenia, każda reguła `parse_eqapo_filter` (aliasy, domyślne Q, `Q 0`, pisownie półek, BW Oct przy danej częstotliwości, reguła tysięcy, odrzucenia), zapisywane pisownie APO, projekt ze wszystkimi typami odczytany z powrotem przez `loopback.parse_eqapo` do 0,01 dB, `engine_filters` rozwijające się tylko do typów silnika i sumujące się do odpowiedzi projektu |
 | Import konfiguracji | `CurveGen/tests/test_eqapo_import.py` | Wyrenderowany projekt ze wszystkimi warstwami i typami filtrów wczytany z powrotem (do 1e-6 dB względem modelu `loopback.parse_eqapo`, 0,01 dB względem źródła), eksport z REW w cp1252 (nagłówek, `None`, `Modal`, `LS 6dB`, `OFF`, `BW Oct`, `8.000` = 8 kHz), `Channel:` odrzucane bez `--channel` i łańcuch każdego kanału z nim, linie `GraphicEQ` sumowane dokładnie, `Include:` śledzone i cykl odrzucany, każde nieobsługiwane polecenie i zła wartość odrzucające cały plik z numerem linii i nietkniętym projektem, `BW Oct` przy częstotliwości projektu, dodawanie a `--replace` oraz CLI (podsumowanie raportu, wyjścia, kody wyjścia) |
 | Warstwowy projekt EQ | `CurveGen/tests/test_layers.py` | Zestawy pasm ISO i ich wartości stałego Q, PK identyczny z `response.py`, półki RBJ (pełne wzmocnienie z jednej strony, połowa przy Fc), walidacja filtrów i projektów, przejście tam i z powrotem z zachowaniem nieznanych kluczy, suma warstw i automatyczny preamp, wyłączone warstwy/filtry, przełączenie zestawu pasm z zachowaniem kształtu, pomijanie pasm przy Nyquiście i 0 dB, tekst dla APO (bez Fc z trzema miejscami po przecinku, postać `LSC`, Preamp na początku, `OFF`), odczytanie go z powrotem przez `loopback.parse_eqapo` z półkami zgodnymi z modelem do 0,01 dB, `autoeq` dopasowujący znane pomieszczenie (przewidywane RMS < 0,3× zmierzonego), ponowne dopasowanie zachowujące warstwy użytkownika, `layers --bands` oraz płaskie pomieszczenie zapisujące płaską konfigurację z kodem wyjścia 0 |
