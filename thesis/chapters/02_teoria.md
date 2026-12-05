@@ -17,7 +17,7 @@ Transformata Fouriera odpowiedzi impulsowej daje charakterystykę
 częstotliwościową $H(f)$, której moduł wyrażony w decybelach,
 $20\log_{10}|H(f)|$, jest **charakterystyką amplitudową** - wielkością, którą
 korektor ma wyrównać. Dla kaskady układów (np. kilku filtrów połączonych
-szeregowo) transmitancje się mnożą, a więc ich charakterystyki amplitudowe w
+szeregowo) funkcje przejścia się mnożą, a więc ich charakterystyki amplitudowe w
 decybelach **sumują się**. Ta prosta własność jest podstawą całego modelu
 przewidywania w projekcie: charakterystyka po korekcji to zmierzona
 charakterystyka plus suma charakterystyk filtrów.
@@ -164,7 +164,7 @@ $$
 y[n] = b_0 x[n] + b_1 x[n-1] + b_2 x[n-2] - a_1 y[n-1] - a_2 y[n-2]
 $$
 
-i transmitancją
+i funkcją przejścia
 
 $$
 H(z) = \frac{b_0 + b_1 z^{-1} + b_2 z^{-2}}{1 + a_1 z^{-1} + a_2 z^{-2}}.
