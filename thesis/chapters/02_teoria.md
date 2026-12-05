@@ -7,7 +7,7 @@ Tor od próbki cyfrowej do ciśnienia akustycznego w miejscu odsłuchu
 pomiarowy) przy umiarkowanych poziomach można z dobrym przybliżeniem traktować
 jako układ liniowy i niezmienny w czasie. Taki układ jest w pełni opisany przez
 odpowiedź impulsową $h[n]$, a jego wyjście jest splotem wejścia z tą
-odpowiedzią [@oppenheim2010]:
+odpowiedzią [@oppenheim1975]:
 
 $$
 y[n] = \sum_{k=0}^{\infty} h[k]\, x[n-k].
@@ -27,7 +27,7 @@ charakterystyka plus suma charakterystyk filtrów.
 ### Mody własne
 
 W zamkniętym pomieszczeniu prostopadłościennym o wymiarach $L_x, L_y, L_z$
-fale stojące powstają przy częstotliwościach modów własnych [@kuttruff2016]:
+fale stojące powstają przy częstotliwościach modów własnych [@garrett2020]:
 
 $$
 f_{n_x n_y n_z} = \frac{c}{2}\sqrt{\left(\frac{n_x}{L_x}\right)^2 + \left(\frac{n_y}{L_y}\right)^2 + \left(\frac{n_z}{L_z}\right)^2},
@@ -51,7 +51,7 @@ $\Delta f \approx 2{,}2/T_{60}$, mieściły się co najmniej trzy mody
 [@garrett2020]. Zakłada on jednak pole dyfuzyjne, którego mały, wytłumiony
 pokój mieszkalny nie ma, dlatego $f_S$ należy traktować jako środek obszaru
 przejściowego, a nie ostrą granicę. Dla typowego pokoju mieszkalnego obszar
-ten leży w okolicy 200-400 Hz [@toole2018; @toole2013].
+ten leży w okolicy 200-400 Hz [@toole2018].
 
 Z tej samej szerokości pasma wynika dobroć pojedynczego modu [@garrett2020]:
 
@@ -76,10 +76,10 @@ Z rozróżnienia tego wynikają trzy reguły, które projekt stosuje:
   po korekcji [@toole2018; @toole2026].
 - **Głębokie, wąskie dołki** wynikają zwykle z interferencji (znoszenia się
   fali bezpośredniej i odbitej). Takiego dołka nie da się „wypełnić”
-  podbiciem: podbicie zwiększa obie składowe jednakowo, zużywając jedynie zapas
-  wysterowania [@neely1979]. Co więcej, dołek istnieje tylko w punkcie
-  pomiaru, a podbicie wprowadza rezonans słyszalny w całym pomieszczeniu
-  [@toole2018]. Korekcja powinna je omijać.
+  podbiciem: podbicie zwiększa obie składowe jednakowo, nie usuwając
+  znoszenia się, a zużywa zapas wysterowania. Co więcej, dołek istnieje
+  tylko w punkcie pomiaru, a podbicie wprowadza rezonans słyszalny w całym
+  pomieszczeniu [@toole2018]. Korekcja powinna je omijać.
 - **Powyżej $f_S$** charakterystyka zmienia się istotnie przy przesunięciu
   mikrofonu o kilkanaście centymetrów, dlatego precyzyjna korekcja w jednym
   punkcie przestaje mieć sens; właściwe jest ograniczenie się do szerokich
@@ -90,8 +90,11 @@ obszaru przejściowego charakterystyka zmierzona jednym mikrofonem w miejscu
 odsłuchu jest sumą dźwięku bezpośredniego i wielu odbić, a jej kształt zależy
 w równym stopniu od charakterystyki głośnika, jak od jego kierunkowości i
 właściwości pochłaniających pomieszczenia. Słuchacz natomiast oddziela dźwięk
-bezpośredni od odbić i ocenia przede wszystkim ten pierwszy. Odbicia nie są
-minimalnofazowe, więc filtr nie może ich odwrócić; „wyrównanie” takiej
+bezpośredni od odbić i ocenia przede wszystkim ten pierwszy. Odpowiedź
+pomieszczenia z odbiciami na ogół nie jest minimalnofazowa: w symulacji
+Neely'ego i Allena była taka tylko przy współczynniku odbicia ścian poniżej
+ok. 37%, podczas gdy typowe ściany odbijają 70-90% [@neely1979]. Filtr nie
+może więc takiej odpowiedzi odwrócić; „wyrównanie” jej
 charakterystyki zmienia dźwięk bezpośredni i może pogorszyć brzmienie dobrego
 głośnika [@toole2018; @toole2013]. Projekt łagodzi ten problem na kilka
 sposobów: koryguje tylko w paśmie głośnika i w zakresie wiarygodnego pomiaru,
@@ -118,13 +121,12 @@ stałą rozdzielczość względną. Dlatego charakterystyki akustyczne ogląda s
 koryguje po **wygładzeniu ułamkowooktawowym** (CPB, *constant percentage
 bandwidth*): wartość w punkcie $f$ jest średnią z pasma od
 $f\cdot 2^{-1/(2N)}$ do $f\cdot 2^{1/(2N)}$, gdzie $1/N$ to szerokość
-pasma w oktawach [@hatziantoniou2000; @iec61260]. Typowe wartości to 1/3
+pasma w oktawach [@hatziantoniou2000]. Typowe wartości to 1/3
 oktawy do oceny ogólnego kształtu i 1/12-1/24 oktawy do korekcji szczegółowej.
 Stosuje się też **wygładzanie zmienne**, wąskie w basie i szerokie w górze
 pasma, odpowiadające opisanemu wyżej podziałowi na zakres modalny i
 statystyczny; projekt implementuje wariant znany z programu REW: 1/48 oktawy do
-100 Hz, 1/3 oktawy od 10 kHz i przejście liniowe w skali logarytmicznej
-częstotliwości pomiędzy nimi.
+100 Hz, 1/3 oktawy od 10 kHz i przejście pomiędzy nimi [@rew_smoothing].
 
 Stopień wygładzenia nie jest obojętny dla korekcji. Charakterystyka
 wygładzona do 1/3 oktawy dobrze pokazuje ogólny balans tonalny, lecz do
@@ -155,7 +157,7 @@ $$
 
 Każda sekcja wymaga pięciu mnożeń na próbkę i czterech zmiennych stanu na
 kanał, więc nawet kaskada 128 sekcji jest dla współczesnego procesora
-pomijalnym obciążeniem [@zolzer2011; @zielinski2005].
+pomijalnym obciążeniem.
 
 ### Filtr szczytowy i półki
 
@@ -186,8 +188,9 @@ projektu.
 
 Dobroć określa szerokość pasma: przy $Q = 1{,}414$ filtr ma szerokość
 ok. jednej oktawy, przy $Q = 4{,}318$ - jednej trzeciej oktawy (te wartości
-odpowiadają korektorom graficznym 10- i 31-pasmowym według normy ISO 266
-[@iso266]). Wąskie mody pomieszczenia wymagają dobroci rzędu 5-10.
+odpowiadają korektorom graficznym 10- i 31-pasmowym, których częstotliwości
+środkowe podaje norma ISO 266 [@iso266]; zależność dobroci od szerokości
+pasma w oktawach podaje [@rbj]). Wąskie mody pomieszczenia wymagają dobroci rzędu 5-10.
 
 ### Precyzja numeryczna
 
@@ -204,7 +207,7 @@ filtrów liczone są w podwójnej precyzji (double).
 Filtr ze wzmocnieniem (PK, LSC, HSC) ma zera i bieguny wewnątrz okręgu
 jednostkowego, jest więc **minimalnofazowy**; minimalnofazowa jest też każda
 ich kaskada. Dla układu minimalnofazowego faza jest jednoznacznie wyznaczona
-przez moduł (przez transformatę Hilberta logarytmu modułu [@oppenheim2010]).
+przez moduł (przez transformatę Hilberta logarytmu modułu [@oppenheim1975]).
 Wynika z tego wniosek ważny dla projektu: kaskada nawet kilkudziesięciu
 biquadów ma dokładnie tę samą fazę co minimalnofazowy filtr FIR o tej samej
 charakterystyce amplitudowej, a więc „zbyt wiele biquadów” nie jest samo w
@@ -223,7 +226,7 @@ częstotliwościowa jest w przybliżeniu odwrotnością długości: 16 384
 współczynniki przy 48 kHz to ok. 341 ms, czyli rozdzielczość ok. 2,9 Hz,
 a 65 536 współczynników - ok. 0,73 Hz. To właśnie potrzebne jest do korekcji
 wąskich modów basowych. Filtr FIR projektuje się w projekcie jako
-**minimalnofazowy** metodą cepstrum rzeczywistego [@oppenheim2010], dzięki
+**minimalnofazowy** metodą cepstrum rzeczywistego [@oppenheim1975], dzięki
 czemu nie wprowadza on opóźnienia równego połowie swojej długości, jakie
 miałby filtr liniowofazowy (dla 65 536 współczynników byłoby to 0,68 s).
 
@@ -234,13 +237,15 @@ Splot bezpośredni kosztuje $M$ mnożeń na próbkę - dla $M = 65\,536$ i
 na sekundę. Szybki splot wykorzystuje FFT: sygnał dzieli się na bloki po $B$
 próbek, transformuje, mnoży przez widmo filtru i transformuje odwrotnie, a
 nakładające się „ogony” bloków sumuje (metoda *overlap-add*) lub odrzuca
-(*overlap-save*) [@oppenheim2010]. Przy jednym bloku FFT o rozmiarze
+(*overlap-save*) [@oppenheim1975]. Przy jednym bloku FFT o rozmiarze
 co najmniej $B + M - 1$ koszt rośnie jednak z długością filtru niezależnie od
-rozmiaru bloku audio. **Splot partycjonowany** dzieli filtr na
-$P = \lceil M/B \rceil$ fragmentów po $B$ współczynników; widma ostatnich $P$
-bloków wejścia przechowuje się w linii opóźniającej w dziedzinie
-częstotliwości i na każdy blok wykonuje się jedną FFT w przód, $P$ mnożeń
-zespolonych z akumulacją oraz jedną FFT odwrotną [@gardner1995; @wefers2015].
+rozmiaru bloku audio, a blok tej długości wprowadza duże opóźnienie
+[@gardner1995]. Rozwiązaniem jest **splot partycjonowany**, w którym filtr
+dzieli się na fragmenty [@gardner1995; @wefers2015]. W wariancie jednorodnym,
+użytym w projekcie, filtr dzieli się na $P = \lceil M/B \rceil$ fragmentów po
+$B$ współczynników; widma ostatnich $P$ bloków wejścia przechowuje się w linii
+opóźniającej w dziedzinie częstotliwości i na każdy blok wykonuje się jedną FFT
+w przód, $P$ mnożeń zespolonych z akumulacją oraz jedną FFT odwrotną.
 Opóźnienie wynosi wtedy $B - 1$ próbek niezależnie od długości filtru, a koszt
 jest proporcjonalny do rzeczywistej długości wczytanego filtru.
 
@@ -265,9 +270,11 @@ $$
 x(t) = \sin\!\left[\frac{2\pi f_1 T}{\ln(f_2/f_1)}\left(e^{\frac{t}{T}\ln(f_2/f_1)} - 1\right)\right].
 $$
 
-Odpowiedź impulsową otrzymuje się przez splot nagrania z filtrem odwrotnym -
-odwróconym w czasie sweepem z obwiednią kompensującą spadek energii o 3 dB na
-oktawę [@farina2000; @muller2001]. Zaletą metody jest to, że produkty
+Metodę spopularyzował Farina [@farina2000]. Odpowiedź impulsową otrzymuje się
+przez splot nagrania z filtrem odwrotnym - odwróconym w czasie sweepem. Widmo
+sweepu wykładniczego jest różowe (opada o 3 dB na oktawę), więc amplituda
+filtru odwrotnego jest modulowana tak, by jego widmo o tyle samo rosło
+[@farina2007; @muller2008]. Zaletą metody jest to, że produkty
 zniekształceń nieliniowych pojawiają się w wyniku *przed* właściwą
 odpowiedzią impulsową i można je odciąć oknem czasowym [@farina2007]. Dzięki
 temu sweep można odtwarzać o 15-20 dB głośniej niż szum pseudolosowy przy tym
@@ -280,7 +287,8 @@ MLS to binarny ciąg pseudolosowy $\pm 1$ o długości $L = 2^m - 1$,
 generowany rejestrem przesuwnym ze sprzężeniem zwrotnym. Jego kołowa funkcja
 autokorelacji jest niemal idealną deltą, więc odpowiedź impulsową otrzymuje się
 przez kołową korelację wzajemną nagrania (uśrednionego po okresach) z ciągiem,
-co można wykonać szybką transformatą Hadamarda lub FFT [@rife1989]. Zaletą jest
+dla której istnieje wydajny algorytm w dziedzinie czasu [@rife1989; @muller2008].
+Zaletą jest
 współczynnik szczytu równy 1 (największa energia przy danym poziomie
 szczytowym), wadą - rozmycie zniekształceń i dryfu zegara przetworników po
 całej odpowiedzi zamiast ich oddzielenia. Pomiar wymaga dwóch warunków
@@ -301,7 +309,7 @@ bezechowej trzy metody zgodziły się w granicach 0,2 dB od 50 Hz do 20 kHz
 
 Trzecia metoda wykorzystuje szum (biały lub różowy) i porównuje nagranie z
 dokładnie znanym sygnałem odtworzonym. Charakterystykę wyznacza estymator
-$H_1$ [@bendat2010]:
+$H_1$, właściwy, gdy szum występuje głównie na wyjściu toru [@muller2008]:
 
 $$
 H_1(f) = \frac{G_{xy}(f)}{G_{xx}(f)},\qquad
@@ -337,7 +345,9 @@ ITU i EBU odbiegają od charakterystyki, którą dobry głośnik daje w pomieszc
 większej ilości basu tłumaczą też krzywe jednakowej głośności: w domu słucha
 się zwykle ciszej, niż nagranie było miksowane [@toole2018]. Projekt
 umożliwia więc korekcję do charakterystyki płaskiej, częściowo nachylonej w
-stronę krzywej preferencji Harman albo do dowolnej krzywej docelowej
+stronę krzywej preferencji Harman (w projekcie przybliżonej jedenastoma
+punktami, których wartości nie pochodzą wprost z publikacji) albo do dowolnej
+krzywej docelowej
 użytkownika (*house curve*) wczytanej z pliku tekstowego. Ponieważ mikrofon
 nie jest skalibrowany co do poziomu bezwzględnego, wszystkie charakterystyki
 odnosi się do poziomu przy 1 kHz.

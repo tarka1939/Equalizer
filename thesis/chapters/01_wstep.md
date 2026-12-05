@@ -7,12 +7,10 @@ Pomiędzy przetwornikiem a uchem znajduje się pomieszczenie odsłuchowe, które
 w zakresie niskich częstotliwości zachowuje się jak układ rezonansowy:
 mody własne pomieszczenia powodują podbicia i dołki charakterystyki sięgające
 kilkunastu decybeli, przy czym ich położenie zależy od wymiarów pokoju,
-ustawienia głośników i miejsca odsłuchu [@kuttruff2016; @toole2018]. W zakresie
+ustawienia głośników i miejsca odsłuchu [@garrett2020; @toole2018]. W zakresie
 średnich i wysokich częstotliwości dochodzą do tego odbicia od ścian i
 mebli oraz własne nierównomierności charakterystyki głośnika. W efekcie ten sam
-zestaw głośników brzmi wyraźnie inaczej w różnych pomieszczeniach, a
-nierównomierność charakterystyki amplitudowej w miejscu odsłuchu rzędu
-±5-10 dB jest w typowym mieszkaniu zjawiskiem powszechnym.
+zestaw głośników brzmi wyraźnie inaczej w różnych pomieszczeniach.
 
 Klasycznym środkiem zaradczym jest adaptacja akustyczna (ustroje
 pochłaniające, pułapki basowe), która jest jednak kosztowna, zajmuje miejsce i
@@ -21,7 +19,7 @@ w mieszkaniu często jest niemożliwa. Uzupełnieniem lub alternatywą jest
 cyfrowo-analogowym, którego charakterystyka jest w przybliżeniu odwrotnością
 zmierzonej nierównomierności. Korekcja cyfrowa nie usuwa przyczyn zjawisk
 akustycznych i nie poprawi wszystkiego (na przykład głębokich dołków
-interferencyjnych [@neely1979]), ale tanio i skutecznie ogranicza
+interferencyjnych [@toole2018]), ale tanio i skutecznie ogranicza
 najbardziej słyszalne podbicia, szczególnie w zakresie basu.
 
 Dostępne narzędzia dzielą się na dwie grupy. Programy pomiarowe, takie jak
