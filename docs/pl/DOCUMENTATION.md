@@ -243,7 +243,7 @@ każdej od sweepu.
 
 ### 7.2 Korekcja
 
-Cel jest płaski, opcjonalnie przechylony w stronę krzywej Harman 2018, albo
+Cel jest płaski, opcjonalnie przechylony w stronę krzywej Harmana (Olive i in. 2013), albo
 jest to własna krzywa docelowa (house curve) z pliku `Hz dB` w stylu REW
 (`--target`; `curvegen/target.py`). Wszystko jest odniesione do 1 kHz, bo mikrofon nie jest skalibrowany co do
 bezwzględnego poziomu. Istnieją dwa solvery:

@@ -78,7 +78,7 @@ Equalizer/
 │   │   ├── export.py       # JSON preset write/read (v1 bands, v2 filters / channel gains / FIR)
 │   │   ├── visualize.py    # 4-stage validation report (visualize / plot)
 │   │   └── cli.py          # measure / eqapo / autoeq / layers / import / visualize / plot / send
-│   ├── tests/              # pytest, one file per module or defect (505 tests collected on 2026-12-01)
+│   ├── tests/              # pytest, one file per module or defect (547 tests collected on 2026-12-05)
 │   └── tools/              # Scripts, not part of the package (tests put tools/ on sys.path):
 │                            # capture.py + sweep.py: sweep capture + Farina deconvolution (needs sounddevice);
 │                            # (MLS / noise H1 deconvolution: curvegen/excitation.py);
@@ -462,10 +462,27 @@ English paths below; every file has a Polish twin under `docs/pl/`.
   `layers.MODE_SMOOTHING`), and the parametric solver keeps a filter that
   fills a dip of `MIN_DIP_DB` or more even below `MIN_IMPROVEMENT_DB` — so
   `--filters` is still a ceiling, not a count. Inverse mode leaves narrow
-  notches alone (`layers.find_notches`, `--notch-depth`, 6 dB, <= 1/3 oct,
-  passband only, listed in `auto.notches`); the layers report shades them
+  notches alone (`flatten.find_notches`, re-exported by `layers`;
+  `--notch-depth`, 6 dB, <= 1/3 oct, passband only, listed in
+  `auto.notches`), and parametric mode does when asked (`--notch-depth`,
+  default 0 = off, `layers.MODE_NOTCH_DEPTH`); the layers report shades them
   and the dead zones as plot `"spans"`, which `PlotView` draws. The plan, in order, is in
   `ARCHITECTURE.md` §6.4 — keep it current when any step lands.
+- **The room-acoustics limits on the auto-EQ are opt-in, and their numbers
+  are synthetic.** `--transition-hz HZ` (suggested 300) holds peaking
+  filters above the room's transition frequency to Q <= 2 and +3 dB of
+  boost (Toole 3rd ed. 12.2.3 / 13.2.3); `--notch-depth` in parametric mode
+  skips narrow dips (13.1). With the limit on, `solve_parametric_filters`
+  optimises Q and gain as *fractions of the ceilings at that Fc*
+  (`parametric._Limits.encode/decode`), not clamped values: clamping left
+  flat gradients and tripled the solve time. Off, the parameters are Q and
+  gain themselves and the fit is bit-identical to the old one -- keep it so.
+  `--fit-smoothing var --transition-hz 300` beat the default on the
+  multi-seat synthetic room of `tests/test_transition.py` (better modes,
+  other seats no worse), but the default stays 1/3 octave, no limit, until
+  L3 measures it in a real room. `flatten._HARMAN_DB` is Olive et al. 2013
+  (AES paper 8994), trained listeners, as in Toole fig. 12.7 -- not "Harman
+  2018"; `tests/test_target_sources.py` keeps it within 1 dB of the figure.
 - **`set_bands` and `set_filters` replace each other — last wins.** They are
   two ways of setting the one IIR curve, not two stacked stages;
   `get_state`'s `"curve"` says which is live. A filter list's channel gains

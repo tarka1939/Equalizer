@@ -82,6 +82,34 @@ gains, added to discourage redundant filters, does the opposite. Splitting one
 -4.9 dB filter into three -1.6 dB ones *lowers* the sum of squares
 (3 x 1.64^2 = 8.1 versus 4.9^2 = 24), so the penalty actively rewards
 duplication. Filter count is controlled by the early stop in step 2 instead.
+
+Above the room's transition frequency (opt-in)
+----------------------------------------------
+By default every filter has the same freedom everywhere: any Q in `q_range`,
+any gain within `max_gain_db`. Below the room's transition (Schroeder)
+frequency that is what the physics allows -- a room mode is a minimum-phase
+resonance of Q ~ f*T60/2.2 (Garrett, Understanding Acoustics, 2nd ed., 2020,
+eq. 13.33: Q ~ 7 for 40 Hz at T60 = 0.4 s), and a matched filter removes the
+peak and its ringing. Above it, Toole (Sound Reproduction, 3rd ed., 2018,
+12.2.3 and 13.2.3) argues the opposite: a single-microphone steady-state
+curve there mixes the loudspeaker's own response with its directivity and
+with reflections, which are not minimum-phase and change with every step of
+the listener, so narrow corrections fit one point in space and can make a
+good loudspeaker worse everywhere else. `transition_hz` (None = off; about
+300 Hz in a domestic room, Toole gives 200-400 Hz) limits every peaking
+filter centred above it to Q <= `above_max_q` and a boost of at most
+`above_max_boost_db`, fading in over TRANSITION_FADE_OCT so there is no
+cliff for the optimiser to park filters on. Broad shapes stay correctable.
+The fit works in fractions of those ceilings (`_Limits`), so every filter
+it tries is one the limit allows. On `tests/test_transition.py`'s synthetic
+room -- the same loudspeaker and modes heard at five positions, reflections
+different at each, fitted at one -- the limit brought the four other
+positions 0.17-0.34 dB RMS closer to flat above 300 Hz (1/6 octave) and the
+loudspeaker's own response 0.25-0.45 dB closer, on four rooms, fitted at
+`var` smoothing; at the default 1/3 octave most of the reflections are
+smoothed away before the fit sees them and the limit changes little. The
+cost is time: filters pinned at a ceiling make the refinement run to its
+evaluation cap (MAX_NFEV_PER_PARAM), about 15 s instead of 4 on that room.
 """
 from __future__ import annotations
 
@@ -92,7 +120,8 @@ from typing import Optional, Sequence, Tuple
 import numpy as np
 from scipy.optimize import least_squares
 
-from .flatten import MAX_GAIN_DB, MIN_FREQ_HZ, ROLLOFF_DB, _target_curve, passband_fit
+from .flatten import (MAX_GAIN_DB, MIN_FREQ_HZ, ROLLOFF_DB, _target_curve, find_notches,
+                      passband, passband_fit)
 from .response import DEFAULT_SAMPLE_RATE, cascade_peak_db, evaluate_eq_response_db
 
 # ── Defaults ──────────────────────────────────────────────────────────────────
@@ -158,6 +187,78 @@ def _nfev_cap(n_params: int) -> int:
     return max(50, MAX_NFEV_PER_PARAM * n_params)
 
 
+# Above the transition frequency (module docstring): the suggested value when
+# the limit is on, and what is allowed above it. The limit itself is off by
+# default (`transition_hz=None`).
+TRANSITION_HZ: float = 300.0
+ABOVE_TRANSITION_MAX_Q: float = 2.0
+ABOVE_TRANSITION_MAX_BOOST_DB: float = 3.0
+# The limits move from the full ones at transition_hz to the ones above it
+# over this many octaves (Q in log, boost linearly, both in log-f). Toole
+# calls it a transition *region* (3rd ed. 6.1), and a step would be a cliff
+# the optimiser parks filters just below.
+TRANSITION_FADE_OCT: float = 1.0
+
+
+class _Limits:
+    """Per-filter Q and boost ceilings that depend on the filter's own
+    centre frequency. `least_squares` takes box bounds only, so with the
+    limit on the fit does not optimise Q and gain themselves but where they
+    sit between their bounds at that Fc: s in [0, 1] for Q, log-spaced from
+    q_lo to the ceiling, and u in [-1, 1] for the gain, -1 the deepest cut
+    and +1 the largest boost allowed there (`decode`; `encode` is the
+    inverse). Clamping Q and gain instead left flat gradients behind and
+    tripled the solve time. Off (transition_hz None) the parameters are Q
+    and gain themselves, so the default fit is exactly what it was."""
+
+    def __init__(self, transition_hz, q_lo, q_hi, max_gain_db, above_q, above_boost):
+        self.on = bool(transition_hz) and transition_hz > 0
+        self.ft = float(transition_hz) if self.on else 0.0
+        self.q_lo, self.q_hi = float(q_lo), float(q_hi)
+        self.g_hi = float(max_gain_db)
+        self.q_above = max(self.q_lo, min(self.q_hi, float(above_q))) if above_q else self.q_hi
+        self.g_above = (min(self.g_hi, float(abs(above_boost)))
+                        if above_boost is not None else self.g_hi)
+        self.lo = (0.0, -1.0) if self.on else (self.q_lo, -self.g_hi)
+        self.hi = (1.0, 1.0) if self.on else (self.q_hi, self.g_hi)
+
+    def _t(self, fc):
+        return np.clip(np.log2(np.maximum(np.asarray(fc, dtype=float), 1e-9) / self.ft)
+                       / TRANSITION_FADE_OCT, 0.0, 1.0)
+
+    def max_q(self, fc):
+        if not self.on:
+            return np.full(np.shape(fc), self.q_hi)
+        return self.q_hi * (self.q_above / self.q_hi) ** self._t(fc)
+
+    def max_boost(self, fc):
+        if not self.on:
+            return np.full(np.shape(fc), self.g_hi)
+        return self.g_hi + (self.g_above - self.g_hi) * self._t(fc)
+
+    def decode(self, fc, a, b):
+        """Optimiser parameters -> (Q, gain dB)."""
+        if not self.on:
+            return np.asarray(a, dtype=float), np.asarray(b, dtype=float)
+        a, b = np.asarray(a, dtype=float), np.asarray(b, dtype=float)
+        q = self.q_lo * (self.max_q(fc) / self.q_lo) ** a
+        g = np.where(b < 0, b * self.g_hi, b * self.max_boost(fc))
+        return q, g
+
+    def encode(self, fc, q, g):
+        """(Q, gain dB) -> optimiser parameters, clamped into the box."""
+        q, g = np.asarray(q, dtype=float), np.asarray(g, dtype=float)
+        if not self.on:
+            return (np.clip(q, self.q_lo, self.q_hi), np.clip(g, -self.g_hi, self.g_hi))
+        span = np.log(self.max_q(fc) / self.q_lo)
+        with np.errstate(divide="ignore", invalid="ignore"):
+            a = np.where(span > 1e-12, np.log(np.maximum(q, self.q_lo) / self.q_lo)
+                         / np.where(span > 1e-12, span, 1.0), 0.0)
+            top = np.maximum(self.max_boost(fc), 1e-12)
+            b = np.where(g < 0, g / self.g_hi, g / top)
+        return np.clip(a, 0.0, 1.0), np.clip(b, -1.0, 1.0)
+
+
 @dataclass
 class ParametricCurve:
     """A solved parametric correction curve.
@@ -179,6 +280,8 @@ class ParametricCurve:
     #: Engine filter type per filter: "PK", or "LSC" / "HSC" for the shelves
     #: (see `fit_shelves`). None means every filter is a peaking filter.
     types: Optional[list] = None
+    #: Narrow dips left alone (`notch_depth_db`): [(lo_hz, hi_hz, depth_db)].
+    notches: Optional[list] = None
 
     def __len__(self) -> int:
         return len(self.fc_hz)
@@ -296,10 +399,11 @@ def filters_response_db(grid: np.ndarray, fc, q, gains, types, sr: float) -> np.
 
 
 def fit_shelves(grid: np.ndarray, target: np.ndarray, max_gain_db: float, sr: float,
-                weight: Optional[np.ndarray] = None):
+                weight: Optional[np.ndarray] = None, high_max_boost_db: Optional[float] = None):
     """One low and one high shelf fitted to the broad shape of `target`
     (constant removed). Returns [(type, fc, q, gain)], dropping a shelf whose
-    gain is under MIN_SHELF_DB."""
+    gain is under MIN_SHELF_DB. `high_max_boost_db` caps the high shelf's
+    boost (the transition limit: all of it is above the transition)."""
     lo_f = (max(LOW_SHELF_HZ[0], grid[0]), min(LOW_SHELF_HZ[1], grid[-1] / 8))
     hi_f = (max(HIGH_SHELF_HZ[0], grid[0] * 8), min(HIGH_SHELF_HZ[1], grid[-1]))
     shelves = []
@@ -324,7 +428,11 @@ def fit_shelves(grid: np.ndarray, target: np.ndarray, max_gain_db: float, sr: fl
     for t, (a, b) in shelves:
         x0 += [np.log10(np.sqrt(a * b)), 0.0]
         lo += [np.log10(a), -max_gain_db]
-        hi += [np.log10(b), max_gain_db]
+        top = max_gain_db
+        if t == "HSC" and high_max_boost_db is not None:
+            top = max(min(max_gain_db, float(high_max_boost_db)), 1e-6)
+        hi += [np.log10(b), top]
+        x0[-1] = min(x0[-1], top)
     sol = least_squares(resid, x0, bounds=(lo, hi), max_nfev=_nfev_cap(len(x0)))
     out = []
     for k, (t, _) in enumerate(shelves):
@@ -349,6 +457,9 @@ def solve_parametric_filters(
     prune_below_db: float = PRUNE_BELOW_DB,
     weight: Optional[np.ndarray] = None,
     min_dip_db: Optional[float] = MIN_DIP_DB,
+    transition_hz: Optional[float] = None,
+    above_max_q: float = ABOVE_TRANSITION_MAX_Q,
+    above_max_boost_db: Optional[float] = ABOVE_TRANSITION_MAX_BOOST_DB,
 ) -> Tuple[np.ndarray, np.ndarray, np.ndarray, float]:
     """
     Fit up to `n_filters` peaking filters to `target_db`, choosing each
@@ -365,6 +476,10 @@ def solve_parametric_filters(
 
     `weight` (at `target_hz`, >= 0) scales each point's error: 0 is "don't
     care". Used for the speaker's passband edges (`passband_fit`).
+
+    `transition_hz` (None = off) limits filters centred above it to
+    Q <= `above_max_q` and a boost of at most `above_max_boost_db` (None =
+    `max_gain_db`): see the module docstring.
     """
     n_filters = max(int(n_filters), 0)
     if n_filters == 0:
@@ -400,8 +515,23 @@ def solve_parametric_filters(
         return (x - np.average(x, weights=w + 1e-12)) * w
 
     log_lo, log_hi = np.log10(f_lo), np.log10(f_hi)
-    lower = [log_lo, q_lo, -max_gain_db]
-    upper = [log_hi, q_hi, max_gain_db]
+    # The optimiser's (Q, gain) parameters: Q and gain themselves, or with
+    # the transition limit on where they sit within the ceilings at that Fc.
+    lim = _Limits(transition_hz, q_lo, q_hi, max_gain_db, above_max_q, above_max_boost_db)
+    lower = [log_lo, lim.lo[0], lim.lo[1]]
+    upper = [log_hi, lim.hi[0], lim.hi[1]]
+
+    def one(fc, a, b):
+        q, gain = lim.decode(fc, a, b)
+        return _one(grid, fc, float(q), float(gain), sr)
+
+    def cascade(fc, a, b):
+        q, gains = lim.decode(fc, a, b)
+        return _cascade(grid, fc, q, gains, sr)
+
+    def box(n):
+        return (np.concatenate([[log_lo] * n, [lim.lo[0]] * n, [lim.lo[1]] * n]),
+                np.concatenate([[log_hi] * n, [lim.hi[0]] * n, [lim.hi[1]] * n]))
 
     # ── 1-2. greedy seeding with an early stop ───────────────────────────────
     found: list[np.ndarray] = []
@@ -420,17 +550,15 @@ def solve_parametric_filters(
         i = int(np.argmax(cand))
         if cand[i] < 1e-3:
             break
-        seed = [
-            float(np.clip(np.log10(grid[i]), log_lo, log_hi)),
-            _seed_q(grid, resid, i, q_lo, q_hi),
-            float(np.clip(resid[i], -max_gain_db, max_gain_db)),
-        ]
+        f_i = grid[i]
+        a_i, b_i = lim.encode(f_i, _seed_q(grid, resid, i, q_lo, q_hi), resid[i])
+        seed = [float(np.clip(np.log10(f_i), log_lo, log_hi)), float(a_i), float(b_i)]
         sol = least_squares(
-            lambda p, r=resid: _centred(r - _one(grid, 10.0 ** p[0], p[1], p[2], sr)),
+            lambda p, r=resid: _centred(r - one(10.0 ** p[0], p[1], p[2])),
             seed, bounds=(lower, upper), method="trf", xtol=1e-10, ftol=1e-10,
             max_nfev=_nfev_cap(3),
         )
-        stepped = _centred(resid - _one(grid, 10.0 ** sol.x[0], sol.x[1], sol.x[2], sr))
+        stepped = _centred(resid - one(10.0 ** sol.x[0], sol.x[1], sol.x[2]))
         gain = prev_rms - _rms(stepped)
         # A narrow dip barely moves the RMS over ten octaves, so a filter is
         # also kept when it fills one: at least `min_dip_db` deep, its worst
@@ -442,7 +570,8 @@ def solve_parametric_filters(
         if found and gain < min_improvement_db and not fills:
             # Only a point the bounds keep from being fixed is set aside;
             # anything else is the ordinary end of the search.
-            pinned = sol.x[1] >= q_hi * 0.999 or abs(sol.x[2]) >= max_gain_db * 0.999
+            pinned = (sol.x[1] >= lim.hi[0] - 1e-3 * abs(lim.hi[0])
+                      or abs(sol.x[2]) >= lim.hi[1] * 0.999)
             if not pinned or abs(resid[i]) < SKIP_MIN_DB:
                 break
             skip |= np.abs(np.log2(grid / grid[i])) <= SKIP_OCT
@@ -462,17 +591,15 @@ def solve_parametric_filters(
     seeds = np.asarray(found)
     n = len(seeds)
     p0 = np.concatenate([seeds[:, 0], seeds[:, 1], seeds[:, 2]])
-    lo = np.concatenate([[log_lo] * n, [q_lo] * n, [-max_gain_db] * n])
-    hi = np.concatenate([[log_hi] * n, [q_hi] * n, [max_gain_db] * n])
+    lo, hi = box(n)
 
     sol = least_squares(
-        lambda p: _centred(target - _cascade(grid, 10.0 ** p[:n], p[n:2 * n], p[2 * n:], sr)),
+        lambda p: _centred(target - cascade(10.0 ** p[:n], p[n:2 * n], p[2 * n:])),
         p0, bounds=(lo, hi), method="trf", xtol=1e-10, ftol=1e-10,
         max_nfev=_nfev_cap(3 * n),
     )
     fc = 10.0 ** sol.x[:n]
-    q = sol.x[n:2 * n]
-    gains = sol.x[2 * n:]
+    q, gains = lim.decode(fc, sol.x[n:2 * n], sol.x[2 * n:])
 
     # ── 4. merge co-located filters and re-refine, repeatedly ────────────────
     #
@@ -486,15 +613,12 @@ def solve_parametric_filters(
         if m == 0 or m >= len(fc):
             break
 
-        p0 = np.concatenate([
-            np.clip(np.log10(merged_fc), log_lo, log_hi),
-            np.clip(merged_q, q_lo, q_hi),
-            np.clip(merged_gains, -max_gain_db, max_gain_db),
-        ])
-        lo = np.concatenate([[log_lo] * m, [q_lo] * m, [-max_gain_db] * m])
-        hi = np.concatenate([[log_hi] * m, [q_hi] * m, [max_gain_db] * m])
+        merged_logfc = np.clip(np.log10(merged_fc), log_lo, log_hi)
+        p0 = np.concatenate([merged_logfc,
+                             *lim.encode(10.0 ** merged_logfc, merged_q, merged_gains)])
+        lo, hi = box(m)
         sol2 = least_squares(
-            lambda p: _centred(target - _cascade(grid, 10.0 ** p[:m], p[m:2 * m], p[2 * m:], sr)),
+            lambda p: _centred(target - cascade(10.0 ** p[:m], p[m:2 * m], p[2 * m:])),
             p0, bounds=(lo, hi), method="trf", xtol=1e-10, ftol=1e-10,
             max_nfev=_nfev_cap(3 * m),
         )
@@ -511,8 +635,7 @@ def solve_parametric_filters(
         dropped = len(fc) - m
         before = _rms(_centred(target - _cascade(grid, fc, q, gains, sr)))
         cand_fc = 10.0 ** sol2.x[:m]
-        cand_q = sol2.x[m:2 * m]
-        cand_gains = sol2.x[2 * m:]
+        cand_q, cand_gains = lim.decode(cand_fc, sol2.x[m:2 * m], sol2.x[2 * m:])
         after = _rms(_centred(target - _cascade(grid, cand_fc, cand_q, cand_gains, sr)))
         if after > before + min_improvement_db * dropped:
             break
@@ -547,6 +670,10 @@ def compute_parametric_correction(
     shelves: bool = True,
     min_dip_db: Optional[float] = MIN_DIP_DB,
     valid_hz: Optional[Tuple[float, float]] = None,
+    transition_hz: Optional[float] = None,
+    above_max_q: float = ABOVE_TRANSITION_MAX_Q,
+    above_max_boost_db: Optional[float] = ABOVE_TRANSITION_MAX_BOOST_DB,
+    notch_depth_db: Optional[float] = None,
 ) -> ParametricCurve:
     """
     Parametric counterpart to `flatten.compute_correction`.
@@ -562,6 +689,13 @@ def compute_parametric_correction(
     shelf for the broad shape (`fit_shelves`), peaking filters on the rest,
     within the same `n_filters`. The flatter of the two is returned, so the
     shelves can only help; `types` says which filters are shelves.
+
+    `transition_hz` (None = off) limits what is done above the room's
+    transition frequency (`solve_parametric_filters`; the high shelf's boost
+    is capped too). `notch_depth_db` (None or 0 = off) leaves narrow dips
+    alone as the inverse mode does (`flatten.find_notches`, within the
+    speaker's passband): the fit sees the broad level there instead, and
+    they are listed in the result's `notches`.
     """
     sr = float(sample_rate) if sample_rate else DEFAULT_SAMPLE_RATE
 
@@ -569,6 +703,13 @@ def compute_parametric_correction(
     target_hz = np.asarray(freqs, dtype=float)[usable] if np.any(usable) else np.asarray(freqs, dtype=float)
     if target_hz.size == 0:
         raise ValueError("no usable measurement points above MIN_FREQ_HZ")
+
+    notches = []
+    if notch_depth_db and notch_depth_db > 0:
+        notches, magnitude_db = find_notches(
+            freqs, magnitude_db, float(notch_depth_db),
+            band=passband(np.asarray(freqs, dtype=float), np.asarray(magnitude_db, dtype=float),
+                          rolloff_db, valid_hz))
 
     # The speaker's passband is handled with weights here, not by fading the
     # target (see flatten.passband_fit).
@@ -579,10 +720,13 @@ def compute_parametric_correction(
         target_db, weight = passband_fit(target_hz, freqs, magnitude_db, target_db, rolloff_db,
                                          valid_hz)
 
+    limit = dict(transition_hz=transition_hz, above_max_q=above_max_q,
+                 above_max_boost_db=above_max_boost_db)
     fc, q, gains, offset = solve_parametric_filters(
         target_hz, target_db,
         n_filters=n_filters, q_range=q_range, freq_range=freq_range,
         max_gain_db=max_gain_db, sample_rate=sr, weight=weight, min_dip_db=min_dip_db,
+        **limit,
     )
     types = ["PK"] * len(fc)
 
@@ -602,7 +746,8 @@ def compute_parametric_correction(
                 e = (e - np.average(e, weights=wg + 1e-12)) * wg
                 return _rms(e)
 
-            sh = fit_shelves(grid, want, max_gain_db, sr, wg)
+            sh = fit_shelves(grid, want, max_gain_db, sr, wg,
+                             high_max_boost_db=(above_max_boost_db if transition_hz else None))
             if sh:
                 s_t, s_fc, s_q, s_g = (list(v) for v in zip(*sh))
                 rest_db = target_db - np.interp(np.log10(target_hz), np.log10(grid),
@@ -611,7 +756,7 @@ def compute_parametric_correction(
                     target_hz, rest_db,
                     n_filters=n_filters - len(sh), q_range=q_range, freq_range=freq_range,
                     max_gain_db=max_gain_db, sample_rate=sr, weight=weight,
-                    min_dip_db=min_dip_db,
+                    min_dip_db=min_dip_db, **limit,
                 )
                 n_fc = np.concatenate([s_fc, p_fc])
                 n_q = np.concatenate([s_q, p_q])
@@ -645,4 +790,5 @@ def compute_parametric_correction(
     return ParametricCurve(
         fc_hz=fc, q=q, gains_db=gains, preamp_db=preamp_db, offset_db=offset,
         types=None if all(t == "PK" for t in types) else list(types),
+        notches=notches,
     )
