@@ -262,20 +262,50 @@ czemu nie wprowadza on opóźnienia równego połowie swojej długości, jakie
 miałby filtr liniowofazowy (dla 65 536 współczynników byłoby to 0,68 s).
 
 Długość filtru jest stała (domyślnie 16 384 współczynniki), a jedynym oknem
-jest łagodne wygaszenie typu podniesiony kosinus na ostatniej 1/16 długości,
+jest łagodne wygaszenie typu podniesiony cosinus na ostatniej 1/16 długości,
 które zapobiega skokowi na końcu odpowiedzi. Stała długość daje
 rozdzielczość stałą na skali liniowej (ok. 2,9 Hz), więc względnie
-najdokładniejszą w zakresie wysokich częstotliwości; nie szkodzi to
-sopranom, ponieważ filtr odwzorowuje tylko tę krzywą, którą mu zadano.
-Zależność rozdzielczości od częstotliwości realizuje się w projekcie na etapie
-pomiaru: krzywa
-korekcji jest wyznaczana z charakterystyki wygładzonej (np. wygładzaniem
-zmiennym, podrozdział 2.3), wąsko w basie i szeroko w górze pasma. Łączenie
-filtrów obu rodzajów jest dostępne jako tryb FIR solvera (rozdział 6):
-szerokie kształty realizują co najwyżej cztery filtry IIR o dobroci do 1,4,
-a szczegóły - filtr FIR. Kilka filtrów FIR o różnych długościach dla różnych
-zakresów częstotliwości nie jest stosowane; przy fazie minimalnej długość
-ogranicza tylko rozdzielczość w basie, więc jeden filtr wystarcza.
+najdokładniejszą w zakresie wysokich częstotliwości.
+
+Ta duża dokładność może sopranom zaszkodzić, choć nie bezpośrednio.
+Odpowiedź impulsowa zmierzona w długim oknie czasowym zawiera w górze pasma
+wiele odbić, które w charakterystyce tworzą gęste, wąskie podbicia i dołki
+(filtrację grzebieniową) zależne od położenia mikrofonu (podrozdział 2.2.2).
+Filtr o rozdzielczości kilku herców potrafi je wiernie odwzorować, więc jeśli
+krzywa korekcji zawiera ich odwrotność, filtr wprowadzi w górze pasma wiele
+wąskich podbić i wycięć: poprawi charakterystykę w punkcie pomiaru, a
+pogorszy ją w każdym innym. Ponadto wąski szczegół charakterystyki o
+szerokości $\Delta f$ odpowiada w czasie wybrzmiewaniu trwającemu rzędu
+$1/\Delta f$ (por. zależność $\Delta f \approx 2{,}2/T_{60}$ dla modów,
+podrozdział 2.2.1), więc takie podbicia dzwonią. Szkodzi zatem nie sama
+długość filtru, lecz szczegółowość krzywej, którą ma odwzorować. Dlatego
+w projekcie rozdzielczość zależną od częstotliwości uzyskuje się na etapie
+wyznaczania krzywej: jest ona liczona z charakterystyki wygładzonej
+ułamkowooktawowo (domyślnie 1/12 oktawy w trybie FIR i 1/24 oktawy w trybie
+odwrotnym, opcjonalnie wygładzaniem zmiennym, podrozdział 2.3). Pasmo o stałej
+szerokości względnej jest w górze pasma szerokie w hercach (1/24 oktawy przy
+10 kHz to ok. 290 Hz), więc gęsta filtracja grzebieniowa zostaje uśredniona,
+a w basie wąskie (ok. 3 Hz przy 100 Hz), więc mody pozostają widoczne.
+Dodatkowo tryb odwrotny pomija wąskie, głębokie dołki i ogranicza podbicia
+(rozdział 6).
+
+Łączenie filtrów obu rodzajów jest dostępne jako tryb FIR solvera
+(rozdział 6): szerokie kształty realizują co najwyżej cztery filtry IIR o
+dobroci do 1,4, a szczegóły - filtr FIR. Rozważyć można też kilka filtrów FIR
+o różnych długościach dla różnych zakresów częstotliwości (długi dla basu,
+krótkie dla wyższych pasm) albo jeden filtr projektowany z rozdzielczością
+zależną od częstotliwości. Takie rozwiązanie ogranicza szczegółowość korekcji
+w górze pasma po stronie samego filtru: krótki filtr z natury nie odwzoruje
+wąskich szczegółów i nie wprowadzi długiego wybrzmiewania, nawet gdy krzywa
+je zawiera, a długi filtr zachowuje rozdzielczość w basie. Projekt tego nie
+stosuje z trzech powodów. Po pierwsze, ten sam efekt daje opisane wyżej
+wygładzanie krzywej przed projektem filtru. Po drugie, podział na pasma
+wymagałby rozdzielenia sygnału zwrotnicą i ponownego zsumowania pasm, co jest
+dodatkowym źródłem błędów amplitudy i fazy w okolicy częstotliwości podziału.
+Po trzecie, dzięki splotowi partycjonowanemu jeden długi filtr jest tani
+(rozdział 6), więc podział nie przyniósłby istotnej oszczędności obliczeń.
+Nie zostało to jednak sprawdzone pomiarem i pozostaje możliwym kierunkiem
+rozwoju.
 
 ### Splot blokowy i partycjonowany
 
@@ -386,9 +416,13 @@ uzasadnienie fizyczne: głośnik o płaskiej charakterystyce na osi wypromieniow
 w górze pasma mniej energii w bok (rośnie jego kierunkowość), więc w
 pomieszczeniu, gdzie mikrofon zbiera także odbicia, daje charakterystykę
 opadającą ku wysokim częstotliwościom [@toole2018]. Płaska krzywa docelowa w
-pomieszczeniu oznacza więc za mało basu i za dużo sopranów. Płaskie krzywe
-docelowe zaleceń ITU-R BS.1116 i EBU Tech 3276 odbiegają od charakterystyki,
-którą dobry głośnik daje w pomieszczeniu, o ok. 0,4 dB na oktawę, podczas gdy
+pomieszczeniu oznacza więc za mało basu i za dużo sopranów. Tymczasem
+zalecenia dotyczące pomieszczeń odsłuchowych, ITU-R BS.1116-3 [@itu1116] i
+EBU Tech 3276 [@ebu3276], wyznaczają dla charakterystyki zmierzonej szumem
+różowym w miejscu odsłuchu (tzw. operacyjnej charakterystyki pomieszczenia)
+pole tolerancji wokół stałego poziomu $L_m$, czyli w praktyce płaską krzywą
+docelową. Według Toole'a charakterystyka, którą dobry głośnik daje w
+pomieszczeniu, odbiega od takiej krzywej o ok. 0,4 dB na oktawę, podczas gdy
 próg słyszalności nachylenia wynosi ok. 0,1-0,2 dB na oktawę [@toole2018].
 Preferencję
 większej ilości basu tłumaczą też krzywe jednakowej głośności: w domu słucha
@@ -400,7 +434,11 @@ nie jest skalibrowany co do poziomu bezwzględnego, wszystkie charakterystyki
 odnosi się do poziomu przy 1 kHz.
 
 Krzywa Harman jest w projekcie zapisana jedenastoma punktami w odstępach
-oktawowych, od 20 Hz do 20 kHz, a między nimi interpolowana (rysunek 2.3).
+oktawowych, od 20 Hz do 20 kHz, a między nimi interpolowana liniowo
+względem częstotliwości w hercach (funkcja `numpy.interp` w
+`flatten._target_curve`). Na osi logarytmicznej odcinki między punktami są
+więc lekko zakrzywione, co widać na rysunku 2.3; przy punktach co oktawę
+różnica względem interpolacji w skali logarytmicznej jest niewielka.
 Liczba punktów jest wyborem projektowym: krzywa jest gładka, więc punkty co
 oktawę wystarczają, a publikacje nie podają jej w postaci tabeli. Domyślnie
 (opcja `--harman`) korekcja dąży do krzywej pośredniej między płaską a krzywą
