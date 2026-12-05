@@ -26,8 +26,15 @@ charakterystyka plus suma charakterystyk filtrów.
 
 ### Mody własne
 
-W zamkniętym pomieszczeniu prostopadłościennym o wymiarach $L_x, L_y, L_z$
-fale stojące powstają przy częstotliwościach modów własnych [@garrett2020]:
+Powietrze w zamkniętym pomieszczeniu jest układem drgającym, podobnie jak
+struna lub piszczałka organowa. Fala odbita od ścian nakłada się na falę
+padającą, a przy pewnych częstotliwościach suma tworzy **falę stojącą**:
+rozkład ciśnienia, którego miejsca największej amplitudy (strzałki) i miejsca
+zerowe (węzły) pozostają w ustalonych punktach pomieszczenia. Każdy taki
+rozkład, wraz z jego częstotliwością, nazywa się **modem własnym**
+(rezonansem) pomieszczenia. W pomieszczeniu prostopadłościennym o sztywnych
+ścianach i wymiarach $L_x, L_y, L_z$ mody występują przy częstotliwościach
+[@garrett2020]:
 
 $$
 f_{n_x n_y n_z} = \frac{c}{2}\sqrt{\left(\frac{n_x}{L_x}\right)^2 + \left(\frac{n_y}{L_y}\right)^2 + \left(\frac{n_z}{L_z}\right)^2},
@@ -37,15 +44,22 @@ gdzie $c \approx 343$ m/s jest prędkością dźwięku, a $n_x, n_y, n_z$ są
 nieujemnymi liczbami całkowitymi. Dla pokoju o długości 5 m pierwszy mod osiowy
 leży przy ok. 34 Hz. W zakresie niskich częstotliwości mody są rzadkie i
 dobrze rozdzielone, więc każdy z nich wytwarza w charakterystyce wąskie
-podbicie lub - w węźle fali stojącej - dołek. Powyżej częstotliwości
-przejściowej (Schroedera)
+podbicie lub - w węźle fali stojącej - dołek. Granicę tego zakresu wyznacza
+częstotliwość przejściowa (Schroedera)
 
 $$
 f_S \approx 2000\sqrt{\frac{T_{60}}{V}},
 $$
 
-gdzie $T_{60}$ to czas pogłosu w sekundach, a $V$ objętość w m³, mody
-nakładają się gęsto i pole akustyczne ma charakter statystyczny. Wzór wynika
+gdzie $V$ jest objętością w m³, a $T_{60}$ - **czasem pogłosu** w sekundach,
+czyli czasem, w którym po wyłączeniu źródła energia dźwięku w pomieszczeniu
+maleje o 60 dB (milion razy). Czas pogłosu wynika z objętości pomieszczenia i
+z tego, ile energii pochłaniają jego powierzchnie przy każdym odbiciu; opisuje
+to wzór Sabine'a $T_{60} \approx 0{,}16\,V/A$, gdzie $A$ jest równoważną
+powierzchnią pochłaniania w m² [@garrett2020]. Duże, puste pomieszczenie o
+twardych ścianach ma długi pogłos, a mały pokój z meblami, zasłonami i
+dywanem - krótki. Powyżej $f_S$ mody nakładają się gęsto i pole akustyczne
+ma charakter statystyczny. Wzór na $f_S$ wynika
 z warunku, by w paśmie połówkowej mocy jednego modu, o szerokości
 $\Delta f \approx 2{,}2/T_{60}$, mieściły się co najmniej trzy mody
 [@garrett2020]. Zakłada on jednak pole dyfuzyjne, którego mały, wytłumiony
@@ -156,9 +170,13 @@ $$
 H(z) = \frac{b_0 + b_1 z^{-1} + b_2 z^{-2}}{1 + a_1 z^{-1} + a_2 z^{-2}}.
 $$
 
-Każda sekcja wymaga pięciu mnożeń na próbkę i czterech zmiennych stanu na
-kanał, więc nawet kaskada 128 sekcji jest dla współczesnego procesora
-pomijalnym obciążeniem.
+Każda sekcja wymaga pięciu mnożeń i czterech dodawań na próbkę oraz czterech
+zmiennych stanu na kanał. Kaskada 128 sekcji (górna granica w projekcie) przy
+48 000 próbek na sekundę w dwóch kanałach to $128 \cdot 5 \cdot 48\,000
+\cdot 2 \approx 6{,}1\cdot 10^7$ mnożeń na sekundę - około stu razy mniej niż
+bezpośredni splot z filtrem FIR o 65 536 współczynnikach (podrozdział 2.5.2),
+a typowa korekcja z 10-15 filtrami potrzebuje jeszcze dziesięciokrotnie
+mniej.
 
 ### Filtr szczytowy i półki
 
@@ -183,7 +201,10 @@ własność, na której opierają się testy (rozdział 7). Analogiczne wzory
 opisują półki (LSC, HSC), filtry dolno- i górnoprzepustowe (LP, HP),
 pasmowoprzepustowy (BP), zaporowy (*notch*, NO) i wszechprzepustowy (AP).
 Rysunek 2.1 przedstawia charakterystyki wybranych typów, policzone kodem
-projektu.
+projektu: funkcją `filters.biquad_response_db` z modułu
+`CurveGen/curvegen/filters.py`, wywołaną przez skrypt
+`thesis/figures/make_figures.py` (funkcja `fig_biquads`). Te same wzory
+realizuje silnik C++ (`DSP/FilterBank.cpp`).
 
 ![Rys. 2.1. Charakterystyki amplitudowe sekcji dwukwadratowych: filtr szczytowy przy różnych dobrociach (z lewej), półki oraz filtry LP / HP (z prawej); fs = 48 kHz](figures/out/rys_biquady.png){width=100%}
 
@@ -200,7 +221,7 @@ bieguny filtru leżą bardzo blisko okręgu jednostkowego, a $\cos\omega_0$
 różni się od jedności dopiero na dalekich miejscach po przecinku. Pojedyncza
 precyzja (float) okazuje się wtedy niewystarczająca: w projekcie zmierzono, że
 filtr górnoprzepustowy 20 Hz ze współczynnikami float odbiega od wzorca o
-0,15 dB przy 96 kHz i o 0,7 dB przy 192 kHz. Dlatego współczynniki i stan
+0,15 dB przy częstotliwości próbkowania 96 kHz i o 0,7 dB przy 192 kHz. Dlatego współczynniki i stan
 filtrów liczone są w podwójnej precyzji (double).
 
 ### Faza minimalna
@@ -212,9 +233,18 @@ przez moduł (przez transformatę Hilberta logarytmu modułu [@oppenheim1975]).
 Wynika z tego wniosek ważny dla projektu: kaskada nawet kilkudziesięciu
 biquadów ma dokładnie tę samą fazę co minimalnofazowy filtr FIR o tej samej
 charakterystyce amplitudowej, a więc „zbyt wiele biquadów” nie jest samo w
-sobie źródłem błędu fazy. Projekt weryfikuje to testem: łańcuch pięćdziesięciu
-losowych filtrów PK różni się od minimalnofazowej odpowiedzi własnego modułu o
-mniej niż $10^{-8}$ stopnia.
+sobie źródłem błędu fazy. Projekt weryfikuje to testem
+(`test_a_long_biquad_chain_has_exactly_the_minimum_phase_of_its_curve` w
+`CurveGen/tests/test_filters.py`): łańcuch pięćdziesięciu losowych filtrów
+PK, LSC i HSC o wzmocnieniach do ±12 dB jest porównywany z odpowiedzią
+minimalnofazową wyznaczoną z samego modułu tego łańcucha. Fazy różnią się o
+mniej niż $10^{-6}$ stopnia w paśmie 20 Hz-20 kHz, czyli tylko o błąd
+zaokrągleń. Wniosek jest praktyczny: zastąpienie filtrów IIR minimalnofazowym
+filtrem FIR o tej samej charakterystyce amplitudowej nie zmieniłoby fazy ani
+odpowiedzi impulsowej toru. Przewaga filtru FIR leży gdzie indziej -
+w rozdzielczości w zakresie basu, w możliwości odwzorowania dowolnej krzywej
+oraz w możliwości projektowania filtrów o fazie liniowej lub mieszanej
+(podrozdział 2.5.1).
 
 ## Filtry FIR i szybki splot
 
@@ -230,6 +260,22 @@ wąskich modów basowych. Filtr FIR projektuje się w projekcie jako
 **minimalnofazowy** metodą cepstrum rzeczywistego [@oppenheim1975], dzięki
 czemu nie wprowadza on opóźnienia równego połowie swojej długości, jakie
 miałby filtr liniowofazowy (dla 65 536 współczynników byłoby to 0,68 s).
+
+Długość filtru jest stała (domyślnie 16 384 współczynniki), a jedynym oknem
+jest łagodne wygaszenie typu podniesiony kosinus na ostatniej 1/16 długości,
+które zapobiega skokowi na końcu odpowiedzi. Stała długość daje
+rozdzielczość stałą na skali liniowej (ok. 2,9 Hz), więc względnie
+najdokładniejszą w zakresie wysokich częstotliwości; nie szkodzi to
+sopranom, ponieważ filtr odwzorowuje tylko tę krzywą, którą mu zadano.
+Zależność rozdzielczości od częstotliwości realizuje się w projekcie na etapie
+pomiaru: krzywa
+korekcji jest wyznaczana z charakterystyki wygładzonej (np. wygładzaniem
+zmiennym, podrozdział 2.3), wąsko w basie i szeroko w górze pasma. Łączenie
+filtrów obu rodzajów jest dostępne jako tryb FIR solvera (rozdział 6):
+szerokie kształty realizują co najwyżej cztery filtry IIR o dobroci do 1,4,
+a szczegóły - filtr FIR. Kilka filtrów FIR o różnych długościach dla różnych
+zakresów częstotliwości nie jest stosowane; przy fazie minimalnej długość
+ogranicza tylko rozdzielczość w basie, więc jeden filtr wystarcza.
 
 ### Splot blokowy i partycjonowany
 
@@ -300,8 +346,7 @@ Projekt spełnia oba: domyślny rząd $m = 16$ daje okres 65 535 próbek, czyli
 1,49 s przy 44,1 kHz, wobec czasu pogłosu pokoju mieszkalnego rzędu 0,3-0,5 s,
 a funkcja `excitation.mls_ir` odrzuca pierwszy okres i uśrednia pozostałe;
 każde podwojenie liczby uśrednionych okresów poprawia stosunek sygnału do szumu o
-3 dB. Metoda MLS jest w projekcie domyślna, zgodnie z preferencją opiekuna
-pracy; wada związana ze zniekształceniami ma tu małe znaczenie, ponieważ
+3 dB. Wada związana ze zniekształceniami ma tu małe znaczenie, ponieważ
 pomiary odbywają się na niskim poziomie (od -30 dBFS), a w komorze
 bezechowej trzy metody zgodziły się w granicach 0,2 dB od 50 Hz do 20 kHz
 (rozdział 7).
@@ -340,19 +385,31 @@ podbicia basu i spadku w górze pasma [@olive2013; @toole2018]. Ma to
 uzasadnienie fizyczne: głośnik o płaskiej charakterystyce na osi wypromieniowuje
 w górze pasma mniej energii w bok (rośnie jego kierunkowość), więc w
 pomieszczeniu, gdzie mikrofon zbiera także odbicia, daje charakterystykę
-opadającą ku wysokim częstotliwościom. Płaska krzywa docelowa w pomieszczeniu
-oznacza więc za mało basu i za dużo sopranów; płaskie krzywe docelowe zaleceń
-ITU i EBU odbiegają od charakterystyki, którą dobry głośnik daje w pomieszczeniu, o ok. 0,4 dB na oktawę, wyraźnie ponad próg słyszalności nachylenia. Preferencję
+opadającą ku wysokim częstotliwościom [@toole2018]. Płaska krzywa docelowa w
+pomieszczeniu oznacza więc za mało basu i za dużo sopranów. Płaskie krzywe
+docelowe zaleceń ITU-R BS.1116 i EBU Tech 3276 odbiegają od charakterystyki,
+którą dobry głośnik daje w pomieszczeniu, o ok. 0,4 dB na oktawę, podczas gdy
+próg słyszalności nachylenia wynosi ok. 0,1-0,2 dB na oktawę [@toole2018].
+Preferencję
 większej ilości basu tłumaczą też krzywe jednakowej głośności: w domu słucha
 się zwykle ciszej, niż nagranie było miksowane [@toole2018]. Projekt
 umożliwia więc korekcję do charakterystyki płaskiej, częściowo nachylonej w
-stronę krzywej preferencji Harman albo do dowolnej krzywej docelowej
+stronę krzywej preferencji Harman [@olive2013] albo do dowolnej krzywej docelowej
 użytkownika (*house curve*) wczytanej z pliku tekstowego. Ponieważ mikrofon
 nie jest skalibrowany co do poziomu bezwzględnego, wszystkie charakterystyki
-odnosi się do poziomu przy 1 kHz. Krzywa Harman jest w projekcie zapisana
-jedenastoma punktami od 20 Hz do 20 kHz. W zakresie 40 Hz-10 kHz odpowiada
-ona, z dokładnością odczytu z wykresu (ok. 1 dB), krzywej wybranej przez
+odnosi się do poziomu przy 1 kHz.
+
+Krzywa Harman jest w projekcie zapisana jedenastoma punktami w odstępach
+oktawowych, od 20 Hz do 20 kHz, a między nimi interpolowana (rysunek 2.3).
+Liczba punktów jest wyborem projektowym: krzywa jest gładka, więc punkty co
+oktawę wystarczają, a publikacje nie podają jej w postaci tabeli. Domyślnie
+(opcja `--harman`) korekcja dąży do krzywej pośredniej między płaską a krzywą
+Harman (`harman_blend = 0,5`). W zakresie 40 Hz-10 kHz punkty odpowiadają, z
+dokładnością odczytu z wykresu (ok. 1 dB), krzywej wybranej przez
 wytrenowanych słuchaczy w badaniu Olive'a i in. [@olive2013], przedstawionej
-przez Toole'a (rys. 12.7 w [@toole2018]): ok. +4 dB w basie i spadek o 4-5 dB przy
-10 kHz względem 1 kHz. Wartości przy 20 Hz i 20 kHz leżą poza zakresem tego
-wykresu.
+przez Toole'a (rys. 12.7 w [@toole2018]): ok. +4 dB w basie i spadek o 4-5 dB
+przy 10 kHz względem 1 kHz. Na krańcach pasma wartości w projekcie odbiegają
+od tego wykresu: poniżej ok. 25 Hz krzywa na wykresie gwałtownie opada, a
+przy 20 kHz kończy się ok. 1,5 dB wyżej niż przyjęte w projekcie -9 dB.
+
+![Rys. 2.3. Krzywa docelowa Harman w projekcie: 11 zapisanych punktów, krzywa interpolowana i krzywa pośrednia (harman_blend = 0,5)](figures/out/rys_harman.png){width=95%}

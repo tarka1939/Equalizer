@@ -225,6 +225,24 @@ def fig_rolloff():
     save(fig, "rys_pasmo")
 
 
+def fig_harman():
+    """Krzywa docelowa Harman tak, jak liczy ją flatten._target_curve:
+    np.interp po częstotliwości między 11 punktami, mnożona przez harman_blend."""
+    f = np.geomspace(20, 20000, 800)
+    full = np.interp(f, flatten._HARMAN_HZ, flatten._HARMAN_DB)
+    fig, ax = plt.subplots(figsize=(6.3, 2.6))
+    ax.plot(f, full, color=C[0], label="krzywa Harman (harman_blend = 1)")
+    ax.plot(f, 0.5 * full, color=C[1], ls="--", label="częściowe nachylenie (harman_blend = 0,5, domyślne przy --harman)")
+    ax.plot(f, 0 * f, color="0.5", lw=0.8, label="płaska")
+    ax.plot(flatten._HARMAN_HZ, flatten._HARMAN_DB, "o", color=C[0], ms=3.5, label="11 punktów zapisanych w programie")
+    log_axis(ax)
+    ax.set_ylim(-10, 6)
+    ax.set_ylabel("Poziom względem 1 kHz [dB]")
+    ax.legend(fontsize=7, loc="lower left")
+    fig.tight_layout()
+    save(fig, "rys_harman")
+
+
 if __name__ == "__main__":
     fig_biquads()
     fig_solvers()
@@ -232,3 +250,4 @@ if __name__ == "__main__":
     fig_verification()
     fig_excitation()
     fig_rolloff()
+    fig_harman()

@@ -9,6 +9,7 @@
 |---|---|
 | 2.1 | Charakterystyki amplitudowe sekcji dwukwadratowych |
 | 2.2 | Sygnały pobudzenia stosowane w projekcie |
+| 2.3 | Krzywa docelowa Harman w projekcie |
 | 5.1 | Moduły systemu i przepływ danych między nimi |
 | 5.2 | Pętla korekcji z akustycznym sprzężeniem zwrotnym |
 | 5.3 | Przekazywanie konfiguracji między wątkami i tor sygnału |
