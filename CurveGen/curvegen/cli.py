@@ -154,6 +154,11 @@ def _solve_parametric(args: argparse.Namespace, freqs, mag_db, sr):
         shelves=not getattr(args, "no_shelves", False),
         min_dip_db=_min_dip(args),
         valid_hz=getattr(args, "_valid_hz", None),
+        transition_hz=getattr(args, "transition_hz", None) or None,
+        above_max_q=getattr(args, "above_max_q", parametric.ABOVE_TRANSITION_MAX_Q),
+        above_max_boost_db=getattr(args, "above_max_boost",
+                                   parametric.ABOVE_TRANSITION_MAX_BOOST_DB),
+        notch_depth_db=getattr(args, "notch_depth", None) or None,
     )
 
 
@@ -173,6 +178,25 @@ def _smoothing_arg(v: str) -> str:
 SMOOTHING_HELP = ("Smoothing the measurement is fitted to: N for 1/N octave (3, 6, 12, 24, 48) "
                   "or var (1/48 octave below 100 Hz to 1/3 above 10 kHz). Finer follows "
                   "narrower dips and peaks; ")
+TRANSITION_HELP = ("Above this frequency (the room's transition frequency, about "
+                   f"{parametric.TRANSITION_HZ:g} Hz in a living room) allow only broad filters "
+                   "(--above-max-q) and small boosts (--above-max-boost): there a single "
+                   "microphone hears reflections that change with every step, which EQ cannot "
+                   "fix. Default off (0)")
+
+
+def _add_transition_args(p: argparse.ArgumentParser) -> None:
+    p.add_argument("--transition-hz", type=float, default=None, metavar="HZ", help=TRANSITION_HELP)
+    p.add_argument("--above-max-q", type=float, default=parametric.ABOVE_TRANSITION_MAX_Q,
+                   metavar="Q", help="With --transition-hz: highest Q above it (default "
+                                     f"{parametric.ABOVE_TRANSITION_MAX_Q:g})")
+    p.add_argument("--above-max-boost", type=float,
+                   default=parametric.ABOVE_TRANSITION_MAX_BOOST_DB, metavar="DB",
+                   help="With --transition-hz: most boost above it, from any filter (default "
+                        f"{parametric.ABOVE_TRANSITION_MAX_BOOST_DB:g} dB; cuts stay within "
+                        "--max-gain)")
+
+
 MIN_DIP_HELP = ("Keep adding filters while each fills a dip (or flattens a peak) at least this "
                 "deep, even when it barely moves the RMS over the whole range "
                 f"(default {parametric.MIN_DIP_DB:g} dB; 0 = off)")
@@ -641,6 +665,8 @@ def cmd_autoeq(args: argparse.Namespace) -> int:
     layers.fit_auto(project, freqs, sm, mode=args.mode, filters=args.filters,
                     max_gain=args.max_gain, smoothing=smoothing,
                     min_dip=args.min_dip, max_cut=args.max_cut, notch_depth=args.notch_depth,
+                    transition_hz=args.transition_hz, above_max_q=args.above_max_q,
+                    above_max_boost=args.above_max_boost,
                     harman=args.harman, harman_blend=args.harman_blend,
                     target=_target(args),
                     q_range=list(args.q_range) if args.q_range else None,
@@ -659,8 +685,11 @@ def cmd_autoeq(args: argparse.Namespace) -> int:
                   f"{residual[-1][0]:.0f} Hz, {min(db):+.2f} to {max(db):+.2f} dB")
         else:
             print(" Precise part (FIR): none (the range is too narrow)")
-        for lo, hi, depth in project["auto"].get("notches", []):
-            print(f" Notch left alone: {lo:.0f}-{hi:.0f} Hz, {depth:.1f} dB deep")
+    notches = project["auto"].get("notches", [])
+    if notches:
+        print()
+    for lo, hi, depth in notches:
+        print(f" Notch left alone: {lo:.0f}-{hi:.0f} Hz, {depth:.1f} dB deep")
     print()
     print(f" Preamp:    {layers.preamp_db(project):+.2f} dB (all layers)")
     print()
@@ -769,7 +798,7 @@ def main(argv: "list[str] | None" = None) -> None:
     p_meas.add_argument("--input",    required=True,  help="Input WAV file")
     p_meas.add_argument("--output",   required=True,  help="Output preset JSON file")
     p_meas.add_argument("--ir",       action="store_true", help="Treat input as impulse response")
-    p_meas.add_argument("--harman",   action="store_true", help="Blend toward Harman 2018 target")
+    p_meas.add_argument("--harman",   action="store_true", help="Blend toward the Harman in-room target (Olive et al. 2013, trained listeners)")
     p_meas.add_argument("--harman-blend", type=float, default=0.5,
                         help="Harman blend amount, 0 = flat target, 1 = full Harman (default: 0.5). "
                              "Only meaningful with --harman.")
@@ -803,7 +832,7 @@ def main(argv: "list[str] | None" = None) -> None:
                           help="Input WAV file. Required unless --channel-input is used.")
     p_eqapo.add_argument("--output",   required=True,  help="Output Equalizer APO config (.txt) file")
     p_eqapo.add_argument("--ir",       action="store_true", help="Treat input as impulse response")
-    p_eqapo.add_argument("--harman",   action="store_true", help="Blend toward Harman 2018 target")
+    p_eqapo.add_argument("--harman",   action="store_true", help="Blend toward the Harman in-room target (Olive et al. 2013, trained listeners)")
     p_eqapo.add_argument("--harman-blend", type=float, default=0.5,
                           help="Harman blend amount, 0 = flat target, 1 = full Harman (default: 0.5). "
                                "Only meaningful with --harman.")
@@ -823,6 +852,14 @@ def main(argv: "list[str] | None" = None) -> None:
                          help=SMOOTHING_HELP + f"default {measurement.DEFAULT_FIT_SMOOTHING}")
     p_eqapo.add_argument("--min-dip", type=float, default=parametric.MIN_DIP_DB, metavar="DB",
                          help=MIN_DIP_HELP)
+    _add_transition_args(p_eqapo)
+    p_eqapo.add_argument("--notch-depth", type=float, default=0.0, metavar="DB",
+                         help="Parametric mode: leave alone a dip at least DB below its "
+                              "surroundings and at most "
+                              f"1/{round(1 / flatten.NOTCH_MAX_WIDTH_OCT)} octave wide (a "
+                              "cancellation: boost only adds a resonance heard everywhere but "
+                              f"at the mic). Default 0 = off; {flatten.NOTCH_DEPTH_DB:g} is "
+                              "the inverse mode's")
     p_eqapo.add_argument("--min-snr", type=float, default=measurement.DEFAULT_MIN_SNR_DB,
                          metavar="DB", help=MIN_SNR_HELP)
     p_eqapo.add_argument("--no-preamp", action="store_true", help="Disable auto preamp headroom")
@@ -895,7 +932,7 @@ def main(argv: "list[str] | None" = None) -> None:
                         help="Treat --input/--recorded-output as impulse responses rather than raw recordings")
     p_vis.add_argument("--channel",         type=int, default=0, help="Channel to use for --input (default: 0)")
     p_vis.add_argument("--output-channel",  type=int, default=0, help="Channel to use for --recorded-output (default: 0)")
-    p_vis.add_argument("--harman",          action="store_true", help="Blend toward Harman 2018 target")
+    p_vis.add_argument("--harman",          action="store_true", help="Blend toward the Harman in-room target (Olive et al. 2013, trained listeners)")
     p_vis.add_argument("--target",          default=None, metavar="FILE",
                        help="Target / house curve file ('Hz dB' lines). Not with --harman.")
     p_vis.add_argument("--max-gain",        type=float, default=flatten.MAX_GAIN_DB, help="Max gain per band in dB")
@@ -947,15 +984,17 @@ def main(argv: "list[str] | None" = None) -> None:
                         help=f"inverse mode: deepest cut (default {layers.INVERSE_MAX_CUT_DB:g} dB; "
                              "boosts stay within --max-gain)")
     p_auto.add_argument("--notch-depth", type=float, default=None, metavar="DB",
-                        help=f"inverse mode: leave alone a dip at least DB below its surroundings "
-                             f"and at most 1/{round(1 / layers.NOTCH_MAX_WIDTH_OCT)} octave wide (a "
-                             f"cancellation boost cannot fill); default {layers.NOTCH_DEPTH_DB:g}, "
-                             "0 = fill every dip")
+                        help=f"inverse and parametric modes: leave alone a dip at least DB below "
+                             f"its surroundings and at most 1/{round(1 / layers.NOTCH_MAX_WIDTH_OCT)} "
+                             "octave wide (a cancellation boost cannot fill); default "
+                             + ", ".join(f"{k} {v:g}" for k, v in layers.MODE_NOTCH_DEPTH.items())
+                             + "; 0 = fill every dip")
     p_auto.add_argument("--fit-smoothing", type=_smoothing_arg, default=None, metavar="N|var",
                         help=SMOOTHING_HELP + "default " + ", ".join(
                             f"{k} {v}" for k, v in layers.MODE_SMOOTHING.items()))
     p_auto.add_argument("--min-dip", type=float, default=parametric.MIN_DIP_DB, metavar="DB",
                         help=MIN_DIP_HELP)
+    _add_transition_args(p_auto)
     p_auto.add_argument("--min-snr", type=float, default=measurement.DEFAULT_MIN_SNR_DB,
                         metavar="DB", help=MIN_SNR_HELP)
     p_auto.add_argument("--harman", action="store_true")

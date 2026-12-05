@@ -85,7 +85,9 @@ from typing import Dict, List, Optional, Sequence
 import numpy as np
 
 from . import filters, fir, measurement, parametric
-from .flatten import _target_curve
+from .flatten import (  # noqa: F401 -- the NOTCH_* names are re-exported
+                      NOTCH_BROAD_OCT, NOTCH_DEPTH_DB, NOTCH_EDGE_DB, NOTCH_MAX_WIDTH_OCT,
+                      _target_curve, find_notches)
 from .target import TargetCurve, deviation_db
 from .eqapo_export import _comment_lines, _format_hz
 
@@ -114,21 +116,25 @@ AUTO_MODES = ("parametric", "fir", "inverse")
 #: "inverse" fits at 1/24: on the 2026-11-30 anechoic runs it came within
 #: 0.10 dB RMS of flat at 1/24 octave, where "var" (1/3 octave by 10 kHz)
 #: left the treble ripple and 0.95 dB.
+#: Parametric stays at 1/3 octave although "var" fits room modes far better:
+#: on tests/test_transition.py's room (a 42 Hz mode of Q 7 and four more)
+#: 1/3 octave fitted the 42 Hz mode with Q 3.5 and left 0.76 dB RMS (3.4 dB
+#: worst) between 30 and 250 Hz at 1/48 octave, "var" Q 7.6 and 0.06 dB --
+#: the excessive smoothing Toole, Olive and Welti (4th ed., 14.5.9) warn of.
+#: But above the transition "var" also shows the fit one seat's reflections
+#: and made the other seats worse there (0.87 -> 0.99 dB RMS above 300 Hz,
+#: mean of six rooms of that test's model, fitted at one seat, judged at four
+#: others); with --transition-hz 300 it did not (0.87), and the seat itself
+#: kept most of the gain below 300 Hz (0.89 -> 0.66). That pairing is the
+#: candidate default, once a live room correction (L3) has measured it.
 MODE_SMOOTHING = {"parametric": "3", "fir": "12", "inverse": "24"}
 #: "inverse" mode cuts peaks down to this (boosts stay within max_gain): a
 #: peak can be cut in full without costing headroom.
 INVERSE_MAX_CUT_DB = 24.0
-#: "inverse" mode leaves narrow notches alone: a dip at least NOTCH_DEPTH_DB
-#: below the response's NOTCH_BROAD_OCT-octave average and no wider than
-#: NOTCH_MAX_WIDTH_OCT is usually a cancellation (a reflection arriving out
-#: of phase, a crossover null). Boost does not fill it -- the cancelling path
-#: is boosted too -- it only spends headroom, so inside it the fit sees the
-#: broad level instead. 0 dB depth = off.
-NOTCH_DEPTH_DB = 6.0
-NOTCH_MAX_WIDTH_OCT = 1.0 / 3.0
-NOTCH_BROAD_OCT = 1.0
-#: Where a dip is considered to start and end: this far below the broad level.
-NOTCH_EDGE_DB = 1.0
+#: "inverse" mode leaves narrow notches alone (flatten.find_notches), and
+#: "parametric" mode does too when asked (`notch_depth`): the depth each
+#: mode uses by default, 0 = fill every dip.
+MODE_NOTCH_DEPTH = {"parametric": 0.0, "inverse": NOTCH_DEPTH_DB}
 #: "fir" mode's IIR part: a few wide bells. Q 1.4 is about an octave wide.
 FIR_MODE_FILTERS = 4
 FIR_MODE_Q_RANGE = (0.4, 1.4)
@@ -465,6 +471,12 @@ def fit_auto(project: Dict, freqs: np.ndarray, magnitude_db: np.ndarray, **setti
     noise; by default the project's measurement's (attach_measurement reads
     it from the IR's noise sidecar), None = no limit. Outside it every mode
     treats the response as a dead zone, like the speaker's roll-off.
+
+    `transition_hz` (None or 0 = off) limits the filters above the room's
+    transition frequency to Q <= `above_max_q` and `above_max_boost` dB of
+    boost (parametric.solve_parametric_filters). `notch_depth` (parametric
+    mode; MODE_NOTCH_DEPTH, off by default) leaves narrow dips alone as the
+    inverse mode does; they are listed in ``auto.notches``.
     """
     target = settings.pop("target", None)
     mode = settings.pop("mode", None) or "parametric"
@@ -478,6 +490,8 @@ def fit_auto(project: Dict, freqs: np.ndarray, magnitude_db: np.ndarray, **setti
         return _fit_inverse(project, freqs, magnitude_db, target, settings, valid)
     project["auto"].pop("notches", None)
     fir_mode = mode == "fir"
+    if fir_mode:
+        settings.pop("notch_depth", None)     # the residual is fitted as it is
     s = {"mode": mode,
          "filters": FIR_MODE_FILTERS if fir_mode else parametric.DEFAULT_FILTERS,
          "max_gain": parametric.MAX_GAIN_DB,
@@ -485,7 +499,11 @@ def fit_auto(project: Dict, freqs: np.ndarray, magnitude_db: np.ndarray, **setti
          "q_range": list(FIR_MODE_Q_RANGE if fir_mode else parametric.DEFAULT_Q_RANGE),
          "freq_range": list(parametric.DEFAULT_FREQ_RANGE),
          "fir_max_hz": None, "smoothing": MODE_SMOOTHING[mode],
-         "min_dip": parametric.MIN_DIP_DB}
+         "min_dip": parametric.MIN_DIP_DB,
+         "transition_hz": None, "above_max_q": parametric.ABOVE_TRANSITION_MAX_Q,
+         "above_max_boost": parametric.ABOVE_TRANSITION_MAX_BOOST_DB}
+    if not fir_mode:
+        s["notch_depth"] = MODE_NOTCH_DEPTH[mode]
     s.update({k: v for k, v in settings.items() if v is not None})
     s["target"] = target.to_dict() if target is not None else None
     s["valid_hz"] = valid
@@ -501,8 +519,13 @@ def fit_auto(project: Dict, freqs: np.ndarray, magnitude_db: np.ndarray, **setti
         harman_blend=float(s["harman_blend"]), auto_preamp=False,
         sample_rate=float(project["sample_rate"]), target=target,
         min_dip_db=None if s["min_dip"] in (None, 0) else float(s["min_dip"]),
-        valid_hz=valid)
+        valid_hz=valid,
+        transition_hz=float(s["transition_hz"]) if s["transition_hz"] else None,
+        above_max_q=float(s["above_max_q"]), above_max_boost_db=float(s["above_max_boost"]),
+        notch_depth_db=float(s.get("notch_depth") or 0))
     project["auto"]["settings"] = s
+    if curve.notches:
+        project["auto"]["notches"] = [list(n) for n in curve.notches]
     project["auto"]["filters"] = [
         make_filter(t, fc, q, g)
         for fc, q, g, t in zip(curve.fc_hz, curve.q, curve.gains_db, curve.type_list())]
@@ -513,41 +536,6 @@ def fit_auto(project: Dict, freqs: np.ndarray, magnitude_db: np.ndarray, **setti
     else:
         project["auto"].pop("residual", None)
     return project
-
-
-def find_notches(freqs: np.ndarray, magnitude_db: np.ndarray, depth_db: float = NOTCH_DEPTH_DB,
-                 max_width_oct: float = NOTCH_MAX_WIDTH_OCT, band=None):
-    """Narrow deep dips of a response: [(lo_hz, hi_hz, depth_db)], and the
-    response with each of them replaced by the broad level.
-
-    The broad level is the response averaged over NOTCH_BROAD_OCT octave. A
-    dip is a run of bins more than NOTCH_EDGE_DB below it; it is a notch if
-    its deepest point is at least `depth_db` below and it spans at most
-    `max_width_oct`. Wider dips are the speaker's or the room's shape and are
-    corrected as usual. `depth_db` 0 (or None) finds nothing. Only dips
-    wholly inside `band` (lo_hz, hi_hz; default: the whole data, minus its
-    ends) count: a roll-off or a dead zone is not a notch.
-    """
-    f = np.asarray(freqs, dtype=float)
-    m = np.asarray(magnitude_db, dtype=float)
-    if not depth_db or depth_db <= 0 or f.size < 3:
-        return [], m.copy()
-    _, broad = measurement.smooth_octave(f, m, fraction=NOTCH_BROAD_OCT)
-    lo_b, hi_b = band if band is not None else (0.0, np.inf)
-    below = (m < broad - NOTCH_EDGE_DB) & (f > 0)
-    out, filled = [], m.copy()
-    edges = np.flatnonzero(np.diff(np.concatenate([[0], below.astype(np.int8), [0]])))
-    for a, b in zip(edges[::2], edges[1::2]):           # bins a .. b-1
-        if a == 0 or b == f.size:
-            continue                                    # runs off the data: an edge, not a dip
-        lo, hi = f[a], f[b - 1]
-        if lo < lo_b or hi > hi_b:
-            continue
-        deepest = float(np.max(broad[a:b] - m[a:b]))
-        if deepest >= depth_db and math.log2(hi / lo) <= max_width_oct:
-            filled[a:b] = broad[a:b]
-            out.append((float(lo), float(hi), round(deepest, 2)))
-    return out, filled
 
 
 def _fit_inverse(project: Dict, freqs: np.ndarray, magnitude_db: np.ndarray,

@@ -105,3 +105,6 @@ Equalizer/tests/live/results/
 thesis/title/
 thesis/praca.tex
 !thesis/figures/out/
+
+# Literature for the thesis (biblio/): copyrighted books and papers, never committed
+biblio/

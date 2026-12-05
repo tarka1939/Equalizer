@@ -67,7 +67,27 @@
             </group>
           </group>
         </if>
-        <else-if type="paper-conference chapter" match="any">
+        <else-if type="chapter">
+          <group prefix=", " delimiter=", ">
+            <group delimiter=": ">
+              <names variable="editor" prefix="w: ">
+                <name name-as-sort-order="all" sort-separator=" " initialize-with="." delimiter=", " and="text" delimiter-precedes-last="never"/>
+                <label form="short" prefix=" (" suffix=")"/>
+              </names>
+              <text variable="container-title"/>
+            </group>
+            <text variable="publisher"/>
+            <group delimiter=" ">
+              <text variable="publisher-place"/>
+              <text macro="year"/>
+            </group>
+            <group delimiter=" ">
+              <label variable="page" form="short"/>
+              <text variable="page"/>
+            </group>
+          </group>
+        </else-if>
+        <else-if type="paper-conference">
           <group prefix=", " delimiter=", ">
             <text variable="container-title"/>
             <text variable="publisher-place"/>
