@@ -226,10 +226,11 @@ def fig_rolloff():
 
 
 def fig_harman():
-    """Krzywa docelowa Harman tak, jak liczy ją flatten._target_curve:
-    np.interp po częstotliwości między 11 punktami, mnożona przez harman_blend."""
+    """Krzywa docelowa Harman tak, jak liczy ją flatten._target_curve
+    (flatten.harman_target_db: interpolacja liniowa w skali log-f między
+    11 punktami), mnożona przez harman_blend."""
     f = np.geomspace(20, 20000, 800)
-    full = np.interp(f, flatten._HARMAN_HZ, flatten._HARMAN_DB)
+    full = flatten.harman_target_db(f)
     fig, ax = plt.subplots(figsize=(6.3, 2.6))
     ax.plot(f, full, color=C[0], label="krzywa Harman (harman_blend = 1)")
     ax.plot(f, 0.5 * full, color=C[1], ls="--", label="częściowe nachylenie (harman_blend = 0,5, domyślne przy --harman)")

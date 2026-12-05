@@ -425,8 +425,10 @@ docelową. Według Toole'a charakterystyka, którą dobry głośnik daje w
 pomieszczeniu, odbiega od takiej krzywej o ok. 0,4 dB na oktawę, podczas gdy
 próg słyszalności nachylenia wynosi ok. 0,1-0,2 dB na oktawę [@toole2018].
 Preferencję
-większej ilości basu tłumaczą też krzywe jednakowej głośności: w domu słucha
-się zwykle ciszej, niż nagranie było miksowane [@toole2018]. Projekt
+większej ilości basu tłumaczą też krzywe jednakowej głośności
+[@garrett2020]: przy niższym poziomie słuch traci czułość na niskie
+częstotliwości szybciej niż na średnie, a w domu słucha się zwykle ciszej,
+niż nagranie było miksowane [@toole2018]. Projekt
 umożliwia więc korekcję do charakterystyki płaskiej, częściowo nachylonej w
 stronę krzywej preferencji Harman [@olive2013] albo do dowolnej krzywej docelowej
 użytkownika (*house curve*) wczytanej z pliku tekstowego. Ponieważ mikrofon
@@ -435,10 +437,10 @@ odnosi się do poziomu przy 1 kHz.
 
 Krzywa Harman jest w projekcie zapisana jedenastoma punktami w odstępach
 oktawowych, od 20 Hz do 20 kHz, a między nimi interpolowana liniowo
-względem częstotliwości w hercach (funkcja `numpy.interp` w
-`flatten._target_curve`). Na osi logarytmicznej odcinki między punktami są
-więc lekko zakrzywione, co widać na rysunku 2.3; przy punktach co oktawę
-różnica względem interpolacji w skali logarytmicznej jest niewielka.
+względem logarytmu częstotliwości (funkcja `flatten.harman_target_db`), tak
+jak krzywa docelowa użytkownika i warstwa krzywej (polecenie `GraphicEQ`
+programu Equalizer APO); poza skrajnymi punktami wartość jest stała. Na osi
+logarytmicznej odcinki między punktami są więc prostymi (rysunek 2.3).
 Liczba punktów jest wyborem projektowym: krzywa jest gładka, więc punkty co
 oktawę wystarczają, a publikacje nie podają jej w postaci tabeli. Domyślnie
 (opcja `--harman`) korekcja dąży do krzywej pośredniej między płaską a krzywą
