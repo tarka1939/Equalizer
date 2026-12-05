@@ -42,10 +42,10 @@ GUI - xUnit. Stan na dzień oddania pracy przedstawia tabela 7.2.
 
 | Zestaw | Liczba testów | Zakres |
 |----|----|----------|
-| C++ (CTest) | 16 programów, 178 przypadków | DSP, parser presetu, matematyka bloku APO, stan demona, bufor dryfu, IPC (gniazdo Unix lub potok nazwany), dopasowanie urządzeń WASAPI |
+| C++ (CTest) | 17 programów, 179 przypadków | DSP (w tym oba warianty splotu partycjonowanego), parser presetu, matematyka bloku APO, stan demona, bufor dryfu, IPC (gniazdo Unix lub potok nazwany), dopasowanie urządzeń WASAPI |
 | C++, tylko Windows (Visual Studio) | 2 projekty: 236 i 42 kontrole | punkty wejścia COM, agregacja, `APOProcess()` z prawdziwymi strukturami silnika, obserwator presetu; funkcje rejestru na kluczu roboczym |
 | Python (pytest) | 536 | pomiar, metody pobudzenia, solvery, filtry i składnia Equalizer APO, eksport i import, warstwy, FIR, regresje defektów |
-| C# (xUnit) | 91 | modele widoku i usługi GUI z atrapami procesu, demona i okien; bezpieczeństwo poziomów; sesja `config.txt` |
+| C# (xUnit) | 94 | modele widoku i usługi GUI z atrapami procesu, demona i okien; bezpieczeństwo poziomów; sesja `config.txt` |
 
 : Tabela 7.2. Testy automatyczne
 
