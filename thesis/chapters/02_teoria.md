@@ -99,10 +99,11 @@ charakterystyki zmienia dźwięk bezpośredni i może pogorszyć brzmienie dobre
 głośnika [@toole2018; @toole2013]. Projekt łagodzi ten problem na kilka
 sposobów: koryguje tylko w paśmie głośnika i w zakresie wiarygodnego pomiaru,
 domyślnie wygładza pomiar przed dopasowaniem, ogranicza liczbę filtrów i w
-trybie odwrotnym pomija wąskie dołki (rozdział 6). Nie stosuje natomiast
-ograniczenia zależnego od częstotliwości (np. pełnej korekcji poniżej
-obszaru przejściowego i jedynie łagodnych, szerokich zmian powyżej), co jest
-wskazane jako kierunek dalszego rozwoju (rozdział 8).
+trybie odwrotnym pomija wąskie dołki (rozdział 6). Opcjonalnie stosuje też
+ograniczenie zależne od częstotliwości: powyżej podanej częstotliwości
+przejściowej dopuszcza tylko szerokie filtry o małym podbiciu, a w trybie
+parametrycznym może pomijać wąskie dołki tak jak w trybie odwrotnym. Oba
+ograniczenia są domyślnie wyłączone (rozdział 6).
 
 Osobną kwestią jest **naturalny spadek charakterystyki głośnika** na krańcach
 pasma (np. poniżej 45 Hz dla małego głośnika). Korekcja, która próbowałaby go
@@ -345,9 +346,13 @@ ITU i EBU odbiegają od charakterystyki, którą dobry głośnik daje w pomieszc
 większej ilości basu tłumaczą też krzywe jednakowej głośności: w domu słucha
 się zwykle ciszej, niż nagranie było miksowane [@toole2018]. Projekt
 umożliwia więc korekcję do charakterystyki płaskiej, częściowo nachylonej w
-stronę krzywej preferencji Harman (w projekcie przybliżonej jedenastoma
-punktami, których wartości nie pochodzą wprost z publikacji) albo do dowolnej
-krzywej docelowej
+stronę krzywej preferencji Harman albo do dowolnej krzywej docelowej
 użytkownika (*house curve*) wczytanej z pliku tekstowego. Ponieważ mikrofon
 nie jest skalibrowany co do poziomu bezwzględnego, wszystkie charakterystyki
-odnosi się do poziomu przy 1 kHz.
+odnosi się do poziomu przy 1 kHz. Krzywa Harman jest w projekcie zapisana
+jedenastoma punktami od 20 Hz do 20 kHz. W zakresie 40 Hz-10 kHz odpowiada
+ona, z dokładnością odczytu z wykresu (ok. 1 dB), krzywej wybranej przez
+wytrenowanych słuchaczy w badaniu Olive'a i in. [@olive2013], przedstawionej
+przez Toole'a (rys. 12.7 w [@toole2018]): ok. +4 dB w basie i spadek o 4-5 dB przy
+10 kHz względem 1 kHz. Wartości przy 20 Hz i 20 kHz leżą poza zakresem tego
+wykresu.

@@ -311,8 +311,12 @@ dołek - dołek szeroki na 1/6 oktawy ledwie wpływa na RMS całego pasma, lecz
 jest słyszalny. Reguła ta pozostaje w napięciu z zasadą omijania dołków
 interferencyjnych (rozdział 2) [@toole2018]: solver parametryczny wypełnia
 dołek o głębokości od 1 dB, o ile mieszczą go ograniczenia wzmocnienia i
-dobroci, i nie odróżnia dołka interferencyjnego od modalnego; wąskie
-wycięcia pomija dopiero tryb odwrotny. Solver próbuje też wariantu z półką dolną i górną (LSC, HSC)
+dobroci, i nie odróżnia dołka interferencyjnego od modalnego. Dlatego
+wykrywanie wąskich wycięć, stałe w trybie odwrotnym, można włączyć także w
+trybie parametrycznym (`--notch-depth`, np. 6 dB): dołek co najmniej tak
+głęboki względem średniej z oktawy i nie szerszy niż 1/3 oktawy jest wtedy
+dla dopasowania zastąpiony tą średnią. Domyślnie opcja jest wyłączona.
+Solver próbuje też wariantu z półką dolną i górną (LSC, HSC)
 dla szerokiego kształtu i wybiera lepszy wynik. Rysunek 6.3 porównuje trzy
 podejścia na syntetycznym pomieszczeniu z dwoma modami basowymi i kilkoma
 szerszymi nierównomiernościami; wykres policzono kodem projektu.
@@ -327,6 +331,22 @@ defekty leżały w sąsiednich pasmach, decydowała o poprawności wyniku
 (rozdział 7). Dla pomieszczeń syntetycznych o znanej odpowiedzi solver
 parametryczny osiąga największy błąd 0,56 dB dla modu +10 dB przy 90 Hz
 ($Q = 6$) wobec 6,70 dB dla stałej siatki.
+
+Zgodnie z rozdziałem 2 solver może też opcjonalnie ograniczać korekcję
+powyżej częstotliwości przejściowej pomieszczenia (`--transition-hz`,
+proponowana wartość 300 Hz). Powyżej niej filtry szczytowe mają dobroć co
+najwyżej 2 (`--above-max-q`), a podbicie każdego filtru, także półki górnej,
+wynosi co najwyżej +3 dB (`--above-max-boost`); ograniczenia narastają w
+ciągu jednej oktawy, by nie tworzyć progu. Solver dopasowuje wtedy dobroć i
+wzmocnienie jako ułamki wartości dopuszczalnych przy danej częstotliwości, a
+przy wyłączonej opcji wynik jest identyczny jak bez niej. Opcję sprawdzono
+testem na syntetycznym pomieszczeniu z kilkoma punktami odsłuchu: korekcja
+dopasowana w jednym punkcie, oceniana w pozostałych, była z ograniczeniem
+bliższa płaskiej powyżej 300 Hz, a w punkcie pomiaru poniżej 300 Hz prawie
+nie traciła. Efekt był wyraźny przy wygładzaniu zmiennym, które ukazuje
+odbicia w danym punkcie, a niewielki przy domyślnym wygładzaniu 1/3 oktawy.
+Pomiaru w rzeczywistym pomieszczeniu jeszcze nie wykonano, dlatego
+ograniczenie jest domyślnie wyłączone.
 
 ### Warstwowy projekt korekcji
 

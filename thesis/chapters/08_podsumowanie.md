@@ -55,10 +55,9 @@ oraz pomijania dołków interferencyjnych.
   charakterystykę głośnika, jego kierunkowość i odbicia, więc korekcja ma
   tam ograniczoną wartość i może pogorszyć brzmienie dobrego głośnika
   [@toole2018; @toole2013]. Projekt ogranicza to wygładzaniem i limitami
-  korekcji, lecz nie stosuje ograniczenia zależnego od częstotliwości.
-- Solver parametryczny wypełnia płytkie dołki (od 1 dB) niezależnie od ich
-  przyczyny; dołki interferencyjne, których podbicie nie usuwa, pomija
-  tylko tryb odwrotny.
+  korekcji; ograniczenie zależne od częstotliwości i pomijanie wąskich
+  dołków w trybie parametrycznym są dostępne, lecz domyślnie wyłączone, bo
+  sprawdzono je dotąd tylko na pomieszczeniu syntetycznym.
 - Bez skalibrowanego mikrofonu korekcja obejmuje także charakterystykę
   mikrofonu.
 - Wszystkie warstwy korekcji są minimalnofazowe; faza nadmiarowa (np.
@@ -79,8 +78,9 @@ oraz pomijania dołków interferencyjnych.
   szerokich kształtów.
 - Opcjonalna korekcja mieszanofazowa z jawnym budżetem opóźnienia,
   projektowana ze zmierzonej odpowiedzi impulsowej.
-- Ograniczenie korekcji zależne od częstotliwości: pełna korekcja poniżej
-  obszaru przejściowego, powyżej niego tylko szerokie, łagodne zmiany.
+- Zmierzenie ograniczenia powyżej częstotliwości przejściowej i pomijania
+  wąskich dołków w rzeczywistym pomieszczeniu (test L3) i, jeśli wyniki to
+  potwierdzą, włączenie ich domyślnie.
 - Uśrednianie przestrzenne pomiarów z kilku pozycji mikrofonu, które
   zmniejsza wpływ lokalnych dołków interferencyjnych, choć uśrednia też
   różnice, które słuchacz w danym miejscu słyszy [@toole2018].
