@@ -45,8 +45,23 @@ f_S \approx 2000\sqrt{\frac{T_{60}}{V}},
 $$
 
 gdzie $T_{60}$ to czas pogłosu w sekundach, a $V$ objętość w m³, mody
-nakładają się gęsto i pole akustyczne ma charakter statystyczny. Dla typowego
-pokoju mieszkalnego $f_S$ wynosi ok. 150-300 Hz [@toole2018].
+nakładają się gęsto i pole akustyczne ma charakter statystyczny. Wzór wynika
+z warunku, by w paśmie połówkowej mocy jednego modu, o szerokości
+$\Delta f \approx 2{,}2/T_{60}$, mieściły się co najmniej trzy mody
+[@garrett2020]. Zakłada on jednak pole dyfuzyjne, którego mały, wytłumiony
+pokój mieszkalny nie ma, dlatego $f_S$ należy traktować jako środek obszaru
+przejściowego, a nie ostrą granicę. Dla typowego pokoju mieszkalnego obszar
+ten leży w okolicy 200-400 Hz [@toole2018; @toole2013].
+
+Z tej samej szerokości pasma wynika dobroć pojedynczego modu [@garrett2020]:
+
+$$
+Q = \frac{f}{\Delta f} \approx \frac{f\,T_{60}}{2{,}2}
+$$
+
+Mod przy 40 Hz w pokoju o czasie pogłosu 0,4 s ma więc
+$Q \approx 7$ - znacznie więcej niż filtry korektora graficznego ($Q$ rzędu
+1-4), co uzasadnia zakres dobroci solvera parametrycznego (0,5-12, rozdział 6).
 
 ### Konsekwencje dla korekcji
 
@@ -55,15 +70,36 @@ Z rozróżnienia tego wynikają trzy reguły, które projekt stosuje:
 - **Poniżej $f_S$** odpowiedź jest zdominowana przez mody, które są w dobrym
   przybliżeniu układami minimalnofazowymi. Podbicie modu można więc skutecznie
   stłumić filtrem o odwrotnej charakterystyce, umieszczonym dokładnie na jego
-  częstotliwości i o podobnej dobroci.
+  częstotliwości i o podobnej dobroci. Ponieważ układ jest minimalnofazowy,
+  filtr usuwa nie tylko podbicie amplitudy, lecz także przedłużone
+  wybrzmiewanie modu, co widać na wykresach kaskadowych (*waterfall*) przed i
+  po korekcji [@toole2018; @toole2026].
 - **Głębokie, wąskie dołki** wynikają zwykle z interferencji (znoszenia się
   fali bezpośredniej i odbitej). Takiego dołka nie da się „wypełnić”
   podbiciem: podbicie zwiększa obie składowe jednakowo, zużywając jedynie zapas
-  wysterowania [@neely1979]. Korekcja powinna je omijać.
+  wysterowania [@neely1979]. Co więcej, dołek istnieje tylko w punkcie
+  pomiaru, a podbicie wprowadza rezonans słyszalny w całym pomieszczeniu
+  [@toole2018]. Korekcja powinna je omijać.
 - **Powyżej $f_S$** charakterystyka zmienia się istotnie przy przesunięciu
   mikrofonu o kilkanaście centymetrów, dlatego precyzyjna korekcja w jednym
   punkcie przestaje mieć sens; właściwe jest ograniczenie się do szerokich
   trendów oraz wygładzanie pomiaru.
+
+Ostatnia reguła wymaga rozwinięcia, bo wyznacza granice całej metody. Powyżej
+obszaru przejściowego charakterystyka zmierzona jednym mikrofonem w miejscu
+odsłuchu jest sumą dźwięku bezpośredniego i wielu odbić, a jej kształt zależy
+w równym stopniu od charakterystyki głośnika, jak od jego kierunkowości i
+właściwości pochłaniających pomieszczenia. Słuchacz natomiast oddziela dźwięk
+bezpośredni od odbić i ocenia przede wszystkim ten pierwszy. Odbicia nie są
+minimalnofazowe, więc filtr nie może ich odwrócić; „wyrównanie” takiej
+charakterystyki zmienia dźwięk bezpośredni i może pogorszyć brzmienie dobrego
+głośnika [@toole2018; @toole2013]. Projekt łagodzi ten problem na kilka
+sposobów: koryguje tylko w paśmie głośnika i w zakresie wiarygodnego pomiaru,
+domyślnie wygładza pomiar przed dopasowaniem, ogranicza liczbę filtrów i w
+trybie odwrotnym pomija wąskie dołki (rozdział 6). Nie stosuje natomiast
+ograniczenia zależnego od częstotliwości (np. pełnej korekcji poniżej
+obszaru przejściowego i jedynie łagodnych, szerokich zmian powyżej), co jest
+wskazane jako kierunek dalszego rozwoju (rozdział 8).
 
 Osobną kwestią jest **naturalny spadek charakterystyki głośnika** na krańcach
 pasma (np. poniżej 45 Hz dla małego głośnika). Korekcja, która próbowałaby go
@@ -89,6 +125,16 @@ pasma, odpowiadające opisanemu wyżej podziałowi na zakres modalny i
 statystyczny; projekt implementuje wariant znany z programu REW: 1/48 oktawy do
 100 Hz, 1/3 oktawy od 10 kHz i przejście liniowe w skali logarytmicznej
 częstotliwości pomiędzy nimi.
+
+Stopień wygładzenia nie jest obojętny dla korekcji. Charakterystyka
+wygładzona do 1/3 oktawy dobrze pokazuje ogólny balans tonalny, lecz do
+analizy szczegółowej pasma 1/3 oktawy nie są optymalne [@toole2018]. W
+zakresie modalnym dopiero pomiar o wysokiej rozdzielczości (np. 1/20 oktawy)
+ujawnia rzeczywisty kształt rezonansu, a dopasowanie dobroci filtru
+parametrycznego do dobroci modu skraca jego wybrzmiewanie; nadmierne
+wygładzenie ukrywa rezonans, a korektor graficzny o stałych pasmach nie jest
+w stanie go skutecznie stłumić [@toole2026]. Stąd w projekcie przejście od
+10-pasmowego korektora graficznego do solvera parametrycznego (rozdział 6).
 
 ## Filtry cyfrowe IIR: sekcja dwukwadratowa
 
@@ -203,8 +249,10 @@ jest proporcjonalny do rzeczywistej długości wczytanego filtru.
 Wszystkie trzy metody zaimplementowane w projekcie polegają na odtworzeniu
 znanego sygnału pobudzenia, nagraniu odpowiedzi toru i wyznaczeniu z obu
 sygnałów odpowiedzi impulsowej. Różnią się odpornością na szum,
-nieliniowość i dryf zegarów. Rysunek 2.2 pokazuje przebiegi czasowe trzech
-sygnałów.
+nieliniowość i dryf zegarów; przegląd metod i ich porównanie podają
+[@muller2008] oraz, dla pomiarów w warunkach wysokiego tła, [@tomczyk2010],
+który pokazuje też, że MLS i sweep dają w praktyce zbliżone wyniki. Rysunek
+2.2 pokazuje przebiegi czasowe trzech sygnałów.
 
 ![Rys. 2.2. Sygnały pobudzenia stosowane w projekcie: sweep wykładniczy, ciąg MLS i szum różowy](figures/out/rys_pobudzenia.png){width=95%}
 
@@ -221,7 +269,10 @@ Odpowiedź impulsową otrzymuje się przez splot nagrania z filtrem odwrotnym -
 odwróconym w czasie sweepem z obwiednią kompensującą spadek energii o 3 dB na
 oktawę [@farina2000; @muller2001]. Zaletą metody jest to, że produkty
 zniekształceń nieliniowych pojawiają się w wyniku *przed* właściwą
-odpowiedzią impulsową i można je odciąć oknem czasowym [@farina2007].
+odpowiedzią impulsową i można je odciąć oknem czasowym [@farina2007]. Dzięki
+temu sweep można odtwarzać o 15-20 dB głośniej niż szum pseudolosowy przy tym
+samym poziomie zniekształceń, co czyni go metodą odpowiednią dla głośnych
+pomieszczeń [@muller2008].
 
 ### Ciąg o maksymalnej długości (MLS)
 
@@ -232,8 +283,19 @@ przez kołową korelację wzajemną nagrania (uśrednionego po okresach) z ciąg
 co można wykonać szybką transformatą Hadamarda lub FFT [@rife1989]. Zaletą jest
 współczynnik szczytu równy 1 (największa energia przy danym poziomie
 szczytowym), wadą - rozmycie zniekształceń i dryfu zegara przetworników po
-całej odpowiedzi zamiast ich oddzielenia. Metoda MLS jest w projekcie
-domyślna, zgodnie z preferencją opiekuna pracy.
+całej odpowiedzi zamiast ich oddzielenia. Pomiar wymaga dwóch warunków
+[@muller2008]: okres ciągu musi być dłuższy od czasu zaniku odpowiedzi
+pomieszczenia (inaczej ogon odpowiedzi nakłada się kołowo na jej początek), a
+pierwszy okres trzeba odrzucić, bo układ nie jest jeszcze w stanie ustalonym.
+Projekt spełnia oba: domyślny rząd $m = 16$ daje okres 65 535 próbek, czyli
+1,49 s przy 44,1 kHz, wobec czasu pogłosu pokoju mieszkalnego rzędu 0,3-0,5 s,
+a funkcja `excitation.mls_ir` odrzuca pierwszy okres i uśrednia pozostałe;
+każde podwojenie liczby uśrednionych okresów poprawia stosunek sygnału do szumu o
+3 dB. Metoda MLS jest w projekcie domyślna, zgodnie z preferencją opiekuna
+pracy; wada związana ze zniekształceniami ma tu małe znaczenie, ponieważ
+pomiary odbywają się na niskim poziomie (od -30 dBFS), a w komorze
+bezechowej trzy metody zgodziły się w granicach 0,2 dB od 50 Hz do 20 kHz
+(rozdział 7).
 
 ### Dwukanałowy szum i estymator H1
 
@@ -251,6 +313,8 @@ $G_{xy}$ - wzajemną gęstością widmową, estymowanymi metodą Welcha
 [@welch1967]. Barwa szumu znosi się w ilorazie, a funkcja koherencji
 $\gamma^2(f) \in [0, 1]$ mówi, jaką część mocy nagrania w danym paśmie
 wyjaśnia sygnał odtworzony - jest więc wbudowaną miarą jakości pomiaru.
+Wynika z niej wprost stosunek sygnału do szumu w danym paśmie,
+$\gamma^2/(1-\gamma^2)$ [@muller2008].
 
 ### Stosunek sygnału do szumu tła
 
@@ -263,7 +327,15 @@ pomiar nie jest co najmniej 10 dB ponad tłem, jest wyłączany z korekcji.
 
 Płaska charakterystyka w miejscu odsłuchu nie jest tym, co słuchacze oceniają
 najwyżej. Badania słuchaczy wskazują na preferencję łagodnego nachylenia:
-podbicia basu i spadku w górze pasma [@olive2013; @toole2018]. Projekt
+podbicia basu i spadku w górze pasma [@olive2013; @toole2018]. Ma to
+uzasadnienie fizyczne: głośnik o płaskiej charakterystyce na osi wypromieniowuje
+w górze pasma mniej energii w bok (rośnie jego kierunkowość), więc w
+pomieszczeniu, gdzie mikrofon zbiera także odbicia, daje charakterystykę
+opadającą ku wysokim częstotliwościom. Płaska krzywa docelowa w pomieszczeniu
+oznacza więc za mało basu i za dużo sopranów; płaskie krzywe docelowe zaleceń
+ITU i EBU odbiegają od charakterystyki, którą dobry głośnik daje w pomieszczeniu, o ok. 0,4 dB na oktawę, wyraźnie ponad próg słyszalności nachylenia. Preferencję
+większej ilości basu tłumaczą też krzywe jednakowej głośności: w domu słucha
+się zwykle ciszej, niż nagranie było miksowane [@toole2018]. Projekt
 umożliwia więc korekcję do charakterystyki płaskiej, częściowo nachylonej w
 stronę krzywej preferencji Harman albo do dowolnej krzywej docelowej
 użytkownika (*house curve*) wczytanej z pliku tekstowego. Ponieważ mikrofon

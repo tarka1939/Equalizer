@@ -51,7 +51,14 @@ oraz pomijania dołków interferencyjnych.
 ## Ograniczenia
 
 - Pomiar odbywa się w jednym punkcie; powyżej częstotliwości przejściowej
-  pomieszczenia korekcja w jednym punkcie ma ograniczoną wartość.
+  pomieszczenia (ok. 200-400 Hz) charakterystyka w jednym punkcie miesza
+  charakterystykę głośnika, jego kierunkowość i odbicia, więc korekcja ma
+  tam ograniczoną wartość i może pogorszyć brzmienie dobrego głośnika
+  [@toole2018; @toole2013]. Projekt ogranicza to wygładzaniem i limitami
+  korekcji, lecz nie stosuje ograniczenia zależnego od częstotliwości.
+- Solver parametryczny wypełnia płytkie dołki (od 1 dB) niezależnie od ich
+  przyczyny; dołki interferencyjne, których podbicie nie usuwa, pomija
+  tylko tryb odwrotny.
 - Bez skalibrowanego mikrofonu korekcja obejmuje także charakterystykę
   mikrofonu.
 - Wszystkie warstwy korekcji są minimalnofazowe; faza nadmiarowa (np.
@@ -72,6 +79,10 @@ oraz pomijania dołków interferencyjnych.
   szerokich kształtów.
 - Opcjonalna korekcja mieszanofazowa z jawnym budżetem opóźnienia,
   projektowana ze zmierzonej odpowiedzi impulsowej.
-- Uśrednianie przestrzenne pomiarów z kilku pozycji mikrofonu.
+- Ograniczenie korekcji zależne od częstotliwości: pełna korekcja poniżej
+  obszaru przejściowego, powyżej niego tylko szerokie, łagodne zmiany.
+- Uśrednianie przestrzenne pomiarów z kilku pozycji mikrofonu, które
+  zmniejsza wpływ lokalnych dołków interferencyjnych, choć uśrednia też
+  różnice, które słuchacz w danym miejscu słyszy [@toole2018].
 - Podpisany sterownik APO instalowany standardową drogą oraz backend CoreAudio
   dla macOS.

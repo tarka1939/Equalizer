@@ -308,7 +308,11 @@ wzmocnienie. Działa zachłannie z łącznym dopracowaniem:
 Reszta jest centrowana, ponieważ stałe przesunięcie w decybelach to głośność,
 a nie kształt. Wyjątkiem od kryterium zatrzymania są filtry wypełniające wąski
 dołek - dołek szeroki na 1/6 oktawy ledwie wpływa na RMS całego pasma, lecz
-jest słyszalny. Solver próbuje też wariantu z półką dolną i górną (LSC, HSC)
+jest słyszalny. Reguła ta pozostaje w napięciu z zasadą omijania dołków
+interferencyjnych (rozdział 2) [@toole2018]: solver parametryczny wypełnia
+dołek o głębokości od 1 dB, o ile mieszczą go ograniczenia wzmocnienia i
+dobroci, i nie odróżnia dołka interferencyjnego od modalnego; wąskie
+wycięcia pomija dopiero tryb odwrotny. Solver próbuje też wariantu z półką dolną i górną (LSC, HSC)
 dla szerokiego kształtu i wybiera lepszy wynik. Rysunek 6.3 porównuje trzy
 podejścia na syntetycznym pomieszczeniu z dwoma modami basowymi i kilkoma
 szerszymi nierównomiernościami; wykres policzono kodem projektu.
