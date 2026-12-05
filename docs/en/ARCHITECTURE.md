@@ -1005,7 +1005,11 @@ smooth_octave               optional Harman)       joint refine of
   figure (no table is published) they agree within 0.8 dB from 40 Hz to
   10 kHz; 20 Hz (+3 dB) and 20 kHz (-9 dB) are not from the figure. The
   values are unchanged; the docstring cites the source and
-  `tests/test_target_sources.py` holds them to it.
+  `tests/test_target_sources.py` holds them to it. Between the points the
+  curve is interpolated linearly in log-frequency (`flatten.harman_target_db`),
+  like a target file and `fir.curve_db`; until 2026-12-05 it was `np.interp`
+  in Hz, which bent each octave segment (-6.66 dB instead of -7.0 at
+  14.1 kHz).
 
   **Where a parametric curve can go.** Equalizer APO (`eqapo`, `layers
   --eqapo`), and since the engine was widened also this project's daemon:

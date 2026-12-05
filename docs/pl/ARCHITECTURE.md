@@ -1064,6 +1064,11 @@ smooth_octave               optional Harman)       joint refine of
   opublikowana) zgadzają się co do 0,8 dB od 40 Hz do 10 kHz; 20 Hz (+3 dB)
   i 20 kHz (-9 dB) nie pochodzą z rysunku. Wartości się nie zmieniły;
   docstring podaje źródło, a `tests/test_target_sources.py` pilnuje, żeby się go trzymały.
+  Między punktami krzywa jest interpolowana liniowo względem logarytmu
+  częstotliwości (`flatten.harman_target_db`), tak jak plik krzywej
+  docelowej i `fir.curve_db`; do 2026-12-05 było to `np.interp` w hercach,
+  które wyginało każdy odcinek oktawowy (-6,66 dB zamiast -7,0 przy
+  14,1 kHz).
 
   **Gdzie krzywa parametryczna może trafić.** Do Equalizer APO (`eqapo`,
   `layers --eqapo`), a od poszerzenia silnika także do demona tego projektu:
