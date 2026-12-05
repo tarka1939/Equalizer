@@ -1,0 +1,76 @@
+<svg viewBox="0 0 900 380" width="900" height="380" xmlns="http://www.w3.org/2000/svg" font-family="Arial, sans-serif">
+  <defs>
+    <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#333"/>
+    </marker>
+    <style>
+      .box{fill:#fff;stroke:#1f4e79;stroke-width:1.6}
+      .rt{fill:#fdecdc;stroke:#c55a11;stroke-width:1.8}
+      .nrt{fill:#e8eef6;stroke:#1f4e79;stroke-width:1.8}
+      .slot{fill:#fff;stroke:#555;stroke-width:1.2}
+      .act{fill:#d9ead3;stroke:#548235;stroke-width:1.8}
+      .t{font-size:15px;font-weight:bold;fill:#1a1a1a}
+      .s{font-size:12px;fill:#444}
+      .ln{stroke:#333;stroke-width:1.4;fill:none;marker-end:url(#a)}
+      .dl{stroke:#c55a11;stroke-width:1.4;fill:none;stroke-dasharray:5 3;marker-end:url(#a)}
+    </style>
+  </defs>
+  <rect width="900" height="380" fill="#fff"/>
+
+  <rect class="nrt" x="20" y="30" width="260" height="150" rx="8"/>
+  <text class="t" x="150" y="56" text-anchor="middle">Wątek sterujący (nie-RT)</text>
+  <text class="s" x="150" y="80" text-anchor="middle">odbiera polecenie IPC / plik presetu</text>
+  <text class="s" x="150" y="98" text-anchor="middle">projektuje współczynniki</text>
+  <text class="s" x="150" y="116" text-anchor="middle">(sin, cos, pow, FFT, alokacje)</text>
+  <text class="s" x="150" y="134" text-anchor="middle">do NIEAKTYWNEGO slotu,</text>
+  <text class="s" x="150" y="152" text-anchor="middle">potem: index.store(1-i, release)</text>
+
+  <rect class="box" x="330" y="30" width="240" height="150" rx="8"/>
+  <text class="t" x="450" y="56" text-anchor="middle">Podwójny bufor</text>
+  <rect class="act" x="350" y="70" width="95" height="60" rx="4"/>
+  <text class="s" x="397" y="96" text-anchor="middle">slot 0</text>
+  <text class="s" x="397" y="114" text-anchor="middle">(aktywny)</text>
+  <rect class="slot" x="455" y="70" width="95" height="60" rx="4"/>
+  <text class="s" x="502" y="96" text-anchor="middle">slot 1</text>
+  <text class="s" x="502" y="114" text-anchor="middle">(zapisywany)</text>
+  <text class="s" x="510" y="150" text-anchor="middle">std::atomic&lt;uint32_t&gt; index</text>
+
+  <rect class="rt" x="620" y="30" width="260" height="150" rx="8"/>
+  <text class="t" x="750" y="56" text-anchor="middle">Wątek audio (RT)</text>
+  <text class="s" x="750" y="80" text-anchor="middle">raz na bufor:</text>
+  <text class="s" x="750" y="98" text-anchor="middle">i = index.load(acquire)</text>
+  <text class="s" x="750" y="116" text-anchor="middle">przetwarza cały bufor slotem i</text>
+  <text class="s" x="750" y="134" text-anchor="middle">bez alokacji, blokad,</text>
+  <text class="s" x="750" y="152" text-anchor="middle">wywołań systemowych</text>
+
+  <path class="ln" d="M280,60 C380,10 480,20 502,68"/>
+  <text class="s" x="390" y="24" text-anchor="middle">zapis</text>
+  <path class="dl" d="M620,160 C560,225 400,225 397,132"/>
+  <text class="s" x="600" y="212" text-anchor="middle" fill="#c55a11">odczyt</text>
+
+  <!-- signal chain -->
+  <text class="t" x="450" y="232" text-anchor="middle">Tor sygnału w każdym hoście (EqPipeline)</text>
+  <rect class="box" x="20" y="245" width="120" height="50" rx="6"/>
+  <text class="s" x="80" y="275" text-anchor="middle">bufor wejściowy</text>
+  <rect class="rt" x="170" y="245" width="110" height="50" rx="6"/>
+  <text class="s" x="225" y="267" text-anchor="middle">preamp</text>
+  <text class="s" x="225" y="284" text-anchor="middle">(atomowy)</text>
+  <rect class="rt" x="310" y="245" width="150" height="50" rx="6"/>
+  <text class="s" x="385" y="267" text-anchor="middle">FIR: splot</text>
+  <text class="s" x="385" y="284" text-anchor="middle">partycjonowany</text>
+  <rect class="rt" x="490" y="245" width="150" height="50" rx="6"/>
+  <text class="s" x="565" y="267" text-anchor="middle">IIR: FilterBank</text>
+  <text class="s" x="565" y="284" text-anchor="middle">+ wzmocnienia kanałów</text>
+  <rect class="rt" x="670" y="245" width="90" height="50" rx="6"/>
+  <text class="s" x="715" y="267" text-anchor="middle">obcięcie</text>
+  <text class="s" x="715" y="284" text-anchor="middle">do ±1</text>
+  <rect class="box" x="790" y="245" width="90" height="50" rx="6"/>
+  <text class="s" x="835" y="275" text-anchor="middle">wyjście</text>
+  <path class="ln" d="M140,270 L168,270"/>
+  <path class="ln" d="M280,270 L308,270"/>
+  <path class="ln" d="M460,270 L488,270"/>
+  <path class="ln" d="M640,270 L668,270"/>
+  <path class="ln" d="M760,270 L788,270"/>
+  <text class="s" x="450" y="330" text-anchor="middle">Etap FIR lub IIR jest pomijany, gdy nie zmienia sygnału; płaska krzywa kosztuje jedną kopię bufora.</text>
+  <text class="s" x="450" y="350" text-anchor="middle">Opóźnienie etapu FIR: B - 1 = 255 próbek (5,3 ms przy 48 kHz) niezależnie od długości filtra.</text>
+</svg>

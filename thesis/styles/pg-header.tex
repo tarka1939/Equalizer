@@ -1,0 +1,37 @@
+% Dodatki do domyślnego szablonu LaTeX Pandoca: format pracy wg szablonu PG.
+\usepackage{pdfpages}
+\usepackage{caption}
+\captionsetup{labelformat=empty,font=small,justification=centering}
+\usepackage{titlesec}
+% Każdy rozdział (nagłówek 1. stopnia) od nowej strony, jak w szablonie.
+\newcommand{\sectionbreak}{\clearpage}
+\titleformat{\section}{\normalfont\fontsize{12}{14}\bfseries}{\thesection.}{0.6em}{}
+\titleformat{\subsection}{\normalfont\fontsize{10}{12}\bfseries}{\thesubsection.}{0.6em}{}
+\titleformat{\subsubsection}{\normalfont\fontsize{10}{12}}{\thesubsubsection.}{0.6em}{}
+\titlespacing*{\section}{0pt}{18pt}{12pt}
+\titlespacing*{\subsection}{0pt}{12pt}{6pt}
+\titlespacing*{\subsubsection}{0pt}{6pt}{6pt}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{6pt}
+\usepackage{tocloft}
+\renewcommand{\cftsecfont}{\normalfont}
+\renewcommand{\cftsecpagefont}{\normalfont}
+\renewcommand{\cftsecaftersnum}{.}
+\renewcommand{\cftsubsecaftersnum}{.}
+\renewcommand{\cftsubsubsecaftersnum}{.}
+\renewcommand{\cftdotsep}{1}
+\renewcommand{\cftsecleader}{\cftdotfill{\cftdotsep}}
+\renewcommand{\cfttoctitlefont}{\fontsize{12}{14}\selectfont\bfseries}
+\usepackage{fancyhdr}
+\pagestyle{fancy}
+\fancyhf{}
+\fancyfoot[C]{\thepage}
+\renewcommand{\headrulewidth}{0pt}
+\fancypagestyle{plain}{\fancyhf{}\fancyfoot[C]{\thepage}\renewcommand{\headrulewidth}{0pt}}
+\sloppy
+% Tabele: interlinia pojedyncza i mniejsza czcionka, jak w szablonie (9 pt).
+\usepackage{etoolbox}
+\AtBeginEnvironment{longtable}{\small\linespread{1.0}\selectfont}
+% Bez dzielenia wyrazów: całe słowo przechodzi do następnej linii (także przy
+% łącznikach); \sloppy powyżej pozwala na szersze odstępy w justowaniu.
+\AtBeginDocument{\hyphenpenalty=10000\exhyphenpenalty=10000}

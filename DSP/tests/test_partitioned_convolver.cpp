@@ -7,9 +7,22 @@
  * time-domain convolution delayed by exactly B - 1 frames. On top of that it
  * must match OverlapAdd itself (the engine it replaced), and a filter much
  * longer than one block -- the reason it exists -- must work.
+ *
+ * The same file is built twice: partitioned_convolver_tests runs it on
+ * PartitionedConvolver (overlap-add, the signal path) and also compares that
+ * with the overlap-save proof of concept; partitioned_convolver_ols_tests
+ * defines CONVOLVER as PartitionedConvolverOls and runs everything on it.
  */
 #include "../PartitionedConvolver.h"
+#include "../PartitionedConvolverOls.h"
 #include "../OverlapAdd.h"
+
+#ifndef CONVOLVER
+#define CONVOLVER PartitionedConvolver
+#define CONVOLVER_IS_OLA 1
+#endif
+#define STR2(x) #x
+#define STR(x) STR2(x)
 
 #include <algorithm>
 #include <cmath>
@@ -86,7 +99,7 @@ double WorstRelativeError(const std::vector<float>& out, const std::vector<doubl
 }
 
 void PrepareRejectsZeros() {
-    DSP::PartitionedConvolver c;
+    DSP::CONVOLVER c;
     CHECK(!c.Prepare(0, 16, 1));
     CHECK(!c.Prepare(16, 0, 1));
     CHECK(!c.Prepare(16, 16, 0));
@@ -97,7 +110,7 @@ void PrepareRejectsZeros() {
 }
 
 void IdentityAfterPrepare_IsPureDelay() {
-    DSP::PartitionedConvolver c;
+    DSP::CONVOLVER c;
     CHECK(c.Prepare(64, 1000, 1));
     auto x = Signal(1000, 1);
     auto y = RunChunked(c, x, {});
@@ -115,7 +128,7 @@ void MatchesDirectConvolution_AtEveryLength() {
     const std::vector<std::vector<uint32_t>> chunkings = {{}, {1}, {7, 64, 13, 200, 1}, {64}, {480}};
     for (uint32_t len : lengths) {
         for (const auto& chunks : chunkings) {
-            DSP::PartitionedConvolver c;
+            DSP::CONVOLVER c;
             CHECK(c.Prepare(B, 2048, 1));
             auto h = Filter(len, len);
             CHECK(c.SetImpulseResponse(h.data(), len));
@@ -132,7 +145,7 @@ void MatchesDirectConvolution_AtEveryLength() {
 // The point of the class: a filter far longer than a block, at the APO's
 // block size. 20000 taps = 79 partitions of 256.
 void LongFilter_ManyPartitions() {
-    DSP::PartitionedConvolver c;
+    DSP::CONVOLVER c;
     CHECK(c.Prepare(256, 65536, 1));
     auto h = Filter(20000, 9);
     CHECK(c.SetImpulseResponse(h.data(), 20000));
@@ -146,7 +159,7 @@ void LongFilter_ManyPartitions() {
 // Same output as OverlapAdd at the same block size, so swapping engines in
 // EqPipeline changes nothing a listener could hear.
 void MatchesOverlapAdd() {
-    DSP::PartitionedConvolver c;
+    DSP::CONVOLVER c;
     DSP::OverlapAdd o;
     CHECK(c.Prepare(256, 4096, 1));
     CHECK(o.Prepare(256, 4096, 1));
@@ -162,9 +175,35 @@ void MatchesOverlapAdd() {
     CHECK(worst < 1e-5);
 }
 
+#ifdef CONVOLVER_IS_OLA
+// Overlap-add (the signal path) and overlap-save (the proof of concept)
+// compute the same convolution, so their outputs agree sample for sample
+// up to float rounding, with the same latency.
+void MatchesOverlapSave() {
+    DSP::PartitionedConvolver a;
+    DSP::PartitionedConvolverOls s;
+    CHECK(a.Prepare(256, 65536, 1));
+    CHECK(s.Prepare(256, 65536, 1));
+    auto h = Filter(20000, 14);
+    CHECK(a.SetImpulseResponse(h.data(), 20000));
+    CHECK(s.SetImpulseResponse(h.data(), 20000));
+    auto x = Signal(30000, 15);
+    auto ya = RunChunked(a, x, {441, 480});
+    auto ys = RunChunked(s, x, {1024, 7});
+    CHECK(a.GetLatencySamples() == s.GetLatencySamples());
+    double peak = 1e-12, worst = 0.0;
+    for (size_t n = 0; n < x.size(); ++n) {
+        peak = std::max(peak, std::fabs(double(ys[n])));
+        worst = std::max(worst, std::fabs(double(ya[n]) - ys[n]));
+    }
+    std::printf("  overlap-add vs overlap-save, 20000 taps: worst relative difference %.3g\n", worst / peak);
+    CHECK(worst / peak < 1e-5);
+}
+#endif
+
 void Multichannel_SameFilterOnEachChannel() {
     const uint32_t ch = 3, frames = 5000, B = 128;
-    DSP::PartitionedConvolver c;
+    DSP::CONVOLVER c;
     CHECK(c.Prepare(B, 1000, ch));
     auto h = Filter(900, 6);
     CHECK(c.SetImpulseResponse(h.data(), 900));
@@ -194,7 +233,7 @@ void Multichannel_SameFilterOnEachChannel() {
 }
 
 void RejectsBadFilters_AndKeepsTheOldOne() {
-    DSP::PartitionedConvolver c;
+    DSP::CONVOLVER c;
     CHECK(c.Prepare(32, 100, 1));
     std::vector<float> h(101, 0.1f);
     CHECK(!c.SetImpulseResponse(h.data(), 101));   // longer than Prepare()'s max
@@ -216,7 +255,7 @@ void RejectsBadFilters_AndKeepsTheOldOne() {
 // long one's tail partitions (only `used` partitions are multiplied).
 void HotSwap_LongToShort_LeavesNoTail() {
     const uint32_t B = 64;
-    DSP::PartitionedConvolver c;
+    DSP::CONVOLVER c;
     CHECK(c.Prepare(B, 4000, 1));
     auto longH = Filter(4000, 8);
     CHECK(c.SetImpulseResponse(longH.data(), 4000));
@@ -238,7 +277,7 @@ void HotSwap_LongToShort_LeavesNoTail() {
 
 void Reset_ClearsHistory_KeepsFilter() {
     const uint32_t B = 64;
-    DSP::PartitionedConvolver c;
+    DSP::CONVOLVER c;
     CHECK(c.Prepare(B, 500, 1));
     auto h = Filter(500, 11);
     CHECK(c.SetImpulseResponse(h.data(), 500));
@@ -258,10 +297,13 @@ int main() {
     RUN_TEST(MatchesDirectConvolution_AtEveryLength);
     RUN_TEST(LongFilter_ManyPartitions);
     RUN_TEST(MatchesOverlapAdd);
+#ifdef CONVOLVER_IS_OLA
+    RUN_TEST(MatchesOverlapSave);
+#endif
     RUN_TEST(Multichannel_SameFilterOnEachChannel);
     RUN_TEST(RejectsBadFilters_AndKeepsTheOldOne);
     RUN_TEST(HotSwap_LongToShort_LeavesNoTail);
     RUN_TEST(Reset_ClearsHistory_KeepsFilter);
-    std::printf("partitioned_convolver_tests: %d checks, %d failures\n", g_checks, g_failures);
+    std::printf("%s tests: %d checks, %d failures\n", STR(CONVOLVER), g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
 }

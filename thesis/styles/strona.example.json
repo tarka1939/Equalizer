@@ -1,0 +1,14 @@
+{
+  "lines": [
+    "Imię i nazwisko studenta: ...",
+    "Nr albumu: ...",
+    "Poziom kształcenia: studia pierwszego stopnia",
+    "Forma studiów: ...",
+    "Kierunek studiów: ...",
+    "Profil: ..."
+  ],
+  "type": "PROJEKT DYPLOMOWY INŻYNIERSKI",
+  "title_pl": "Tytuł projektu w języku polskim: ...",
+  "title_en": "Tytuł projektu w języku angielskim: ...",
+  "supervisor": "Opiekun pracy: ..."
+}

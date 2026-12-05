@@ -1,0 +1,95 @@
+# WYMAGANIA I ZAŁOŻENIA PROJEKTOWE
+
+## Wymagania funkcjonalne
+
+Z celu pracy (rozdział 1) wyprowadzono następujące wymagania funkcjonalne:
+
+- **WF1 - pomiar.** System odtwarza sygnał testowy wybraną metodą (sweep
+  wykładniczy, MLS, szum), nagrywa go mikrofonem z wybranego wejścia i wyznacza
+  odpowiedź impulsową oraz widmo tła. Kilka pomiarów można porównać, by ocenić
+  ich powtarzalność.
+- **WF2 - generowanie korekcji.** Z odpowiedzi impulsowej system wyznacza
+  zestaw filtrów: graficzny (stałe pasma ISO), parametryczny (dowolna
+  częstotliwość, dobroć i wzmocnienie, z półkami) lub FIR, do krzywej
+  płaskiej, nachylonej albo wczytanej z pliku. Korekcja nie obejmuje pasma
+  poza zakresem głośnika ani zakresu o niskim stosunku sygnału do szumu.
+- **WF3 - korekcja osobna dla kanałów.** Każdy głośnik może mieć własną
+  krzywą; wspólny preamp chroni przed przesterowaniem bez przesuwania obrazu
+  stereo.
+- **WF4 - zastosowanie w czasie rzeczywistym.** Korekcja obejmuje cały dźwięk
+  systemu: w Windows przez własne APO, przez demona pracującego jako most
+  WASAPI albo przez Equalizer APO; w Linuksie przez demona w grafie PipeWire.
+  Zmiana krzywej nie wymaga restartu usługi audio i nie powoduje przerw w
+  dźwięku.
+- **WF5 - weryfikacja.** Przed zastosowaniem system przewiduje
+  charakterystykę po korekcji; po zastosowaniu mierzy ją ponownie i porównuje
+  z przewidywaniem.
+- **WF6 - edycja ręczna.** Użytkownik może dodać własne filtry, korektor
+  graficzny i dowolne punkty krzywej oraz zaimportować konfigurację Equalizer
+  APO lub eksport z REW.
+- **WF7 - sterowanie programowe.** Działający silnik przyjmuje nową krzywą i
+  zwraca swój stan przez udokumentowany protokół, z którego korzystają GUI i
+  narzędzia wiersza poleceń.
+
+## Wymagania niefunkcjonalne
+
+- **WN1 - bezpieczeństwo czasu rzeczywistego.** Kod wykonywany w wywołaniu
+  zwrotnym audio nie może alokować pamięci, blokować się na muteksach ani
+  wykonywać wywołań systemowych o nieograniczonym czasie, ponieważ każde
+  przekroczenie czasu bufora oznacza słyszalną przerwę.
+- **WN2 - dokładność.** Silnik ma stosować krzywą zgodnie z modelem z
+  dokładnością co najmniej 0,25 dB w zakresie 20 Hz-20 kHz (próg testów L2,
+  L4 i L7), a w stanie obejścia (*bypass*) być przezroczysty.
+- **WN3 - opóźnienie.** Etap IIR nie dodaje opóźnienia; etap FIR - co najwyżej
+  jeden blok (255 próbek, 5,3 ms przy 48 kHz). Most WASAPI utrzymuje
+  konfigurowalny bufor między dwoma zegarami (domyślnie 40 ms).
+- **WN4 - bezpieczeństwo słuchu i sprzętu.** Nic nie jest odtwarzane bez
+  kliknięcia i potwierdzenia, które podaje urządzenie, metodę i poziom. Testy
+  akustyczne zaczynają się od -30 dBFS, poziom jest ograniczony do -6 dBFS i
+  oznaczany jako głośny powyżej -20 dBFS. Automatyczny preamp gwarantuje, że
+  suma filtrów nie przesteruje sygnału.
+- **WN5 - nieinwazyjność.** Program nie może trwale zmieniać konfiguracji
+  użytkownika: zmiany w `config.txt` Equalizer APO odbywają się w ramach sesji
+  testowej z kopią zapasową i przywróceniem, a zmiany rejestru przy instalacji
+  APO są zapisywane i cofane.
+- **WN6 - przenośność.** Rdzeń DSP i protokół sterujący nie zależą od
+  platformy; zależne od systemu są wyłącznie backendy audio i instalacja APO.
+- **WN7 - testowalność.** Każdy moduł ma testy automatyczne niewymagające
+  sprzętu audio; to, czego nie da się sprawdzić bez sprzętu, jest objęte
+  udokumentowanymi testami na żywo z kryteriami liczbowymi.
+
+## Założenia i ograniczenia
+
+- Mikrofon pomiarowy może nie mieć pliku kalibracji. Wtedy krzywa koryguje
+  łącznie mikrofon, głośnik i pomieszczenie; do pętli weryfikacji wystarczy
+  jednak, by mikrofon był powtarzalny, a nie dokładny. Plik kalibracji można
+  wczytać.
+- Pomiar odbywa się w jednym punkcie. Uśrednianie przestrzenne jest możliwe
+  przez wykonanie kilku pomiarów, ale nie jest automatyzowane.
+- Korekcja jest minimalnofazowa; faza nadmiarowa nie jest korygowana.
+- Instalacja własnego APO wymaga uprawnień administratora i, wobec braku
+  podpisu cyfrowego, wyłączenia ochrony procesu `audiodg` (rozdział 6).
+
+## Wybór technologii
+
+| Moduł | Technologia | Uzasadnienie |
+|----|-----|----------|
+| Rdzeń DSP, APO, demon | C++17, CMake, MSVC / GCC | deterministyczny czas wykonania bez odśmiecania pamięci; interfejsy COM i PipeWire są w C/C++; jedna biblioteka dla wszystkich hostów |
+| FFT | KissFFT [@kissfft] (licencja BSD) | mała, dołączana w źródłach, bez alokacji w trakcie transformacji dla rozmiarów o czynnikach 2, 3, 5 |
+| Backend Linux | PipeWire [@pipewire] | współczesny serwer dźwięku Linuksa, węzeł filtra wstawiany w graf |
+| Backend Windows | WASAPI [@ms_wasapi], APO [@ms_apo] | natywne interfejsy silnika audio Windows |
+| CurveGen | Python 3.11+, NumPy, SciPy [@virtanen2020], Matplotlib | szybkie prototypowanie algorytmów numerycznych, optymalizacja z ograniczeniami (`lsq_linear`, `least_squares`) |
+| GUI | C# / .NET 8, Avalonia 11 [@avalonia], ReactiveUI | wieloplatformowy interfejs w modelu MVVM, wiązania kompilowane |
+| Testy | własne makra C++ i CTest, pytest, xUnit | testy bez zewnętrznego frameworka po stronie C++, uruchamiane jednym poleceniem |
+| Środowiska testowe | VirtualBox, jednorazowe maszyny Ubuntu i Windows | powtarzalny stan początkowy dla testów modyfikujących system |
+
+: Tabela 4.1. Zastosowane technologie
+
+Podział na języki wynika z różnych wymagań modułów. Ścieżka audio musi być
+deterministyczna i działać wewnątrz procesów systemowych (`audiodg.exe`), co
+przesądza o C++. Algorytmy pomiaru i dopasowania korzystają z bogatych
+bibliotek numerycznych i zmieniały się najczęściej, co przemawia za Pythonem.
+Interfejs graficzny powinien działać na obu platformach i być testowalny bez
+uruchamiania okien, co zapewnia Avalonia z wzorcem MVVM. Moduły komunikują się
+wyłącznie przez dobrze zdefiniowane granice: pliki JSON, protokół JSON-line i
+wywołania wiersza poleceń z raportem JSON.

@@ -13,8 +13,12 @@ extern "C" {
 
 namespace DSP
 {
-    // Uniformly partitioned FFT convolution (overlap-save with a
-    // frequency-domain delay line, "UPOLS") -- the FIR stage of EqPipeline.
+    // Uniformly partitioned FFT convolution (overlap-add with a
+    // frequency-domain delay line, "UPOLA") -- the FIR stage of EqPipeline.
+    // Overlap-add at the thesis supervisor's recommendation; the overlap-save
+    // version it replaced is kept as PartitionedConvolverOls, a proof of
+    // concept with the same cost and output (see its header for the
+    // difference).
     //
     // Why not OverlapAdd: OverlapAdd transforms each block with one FFT of
     // at least blockSize + maxImpulseLength - 1 points, so its cost per
@@ -29,14 +33,19 @@ namespace DSP
     // OverlapAdd, which is kept for its tests and as the reference.
     //
     // Per block (B new input frames, per channel):
-    //   1. The time window holds the last N input samples (newest last); it
-    //      is shifted by B and the new block appended.
+    //   1. The B new samples, zero-padded to N.
     //   2. Its forward FFT is written into the delay line's next slot, so
-    //      the line holds the spectra of the last P windows.
+    //      the line holds the spectra of the last P blocks.
     //   3. acc = sum over p < P of line[newest - p] * H_p.
-    //   4. The inverse FFT of acc; its last B samples are the block's output
-    //      (overlap-save: with partitions of B taps and N >= 2B the last
-    //      N - B + 1 >= B samples have no circular wraparound).
+    //   4. The inverse FFT of acc: each term is a B-sample block convolved
+    //      with a B-tap partition, 2B - 1 <= N samples, so nothing wraps
+    //      around. Its first B samples plus the tail carried from earlier
+    //      blocks are the block's output; the remaining N - B are added to
+    //      that tail (overlap-add).
+    // On a filter swap the tail already carried was made with the old
+    // filter, so the first block after it is a mix of the two (one block,
+    // 5.3 ms at B = 256 / 48 kHz: a crossfade, not a click); every block
+    // after it is the new filter alone.
     // H_p is the FFT of taps [pB, pB + B), zero-padded to N and pre-scaled
     // by 1/N (KissFFT is unnormalised; OverlapAdd.cpp derives the scaling).
     //
@@ -99,9 +108,10 @@ namespace DSP
 
         struct ChannelState
         {
-            std::vector<float> window;      // N; the last N input samples, newest last
+            std::vector<float> padded;      // N; this block's B samples, then zeros
+            std::vector<float> tail;        // N - B; overlap carried into the next blocks
             std::vector<float> staged;      // B; this block's input as it arrives
-            std::vector<Complex> line;      // m_partitions * m_numBins; spectra of the last P windows
+            std::vector<Complex> line;      // m_partitions * m_numBins; spectra of the last P blocks
             std::vector<Complex> acc;       // m_numBins
             std::vector<float> timeOut;     // N; inverse FFT of acc
             std::vector<float> outputRing;  // kRingBlocks * B

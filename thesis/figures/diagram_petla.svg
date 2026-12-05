@@ -1,0 +1,57 @@
+<svg viewBox="0 0 900 300" width="900" height="300" xmlns="http://www.w3.org/2000/svg" font-family="Arial, sans-serif">
+  <defs>
+    <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#333"/>
+    </marker>
+    <style>
+      .box{fill:#e8eef6;stroke:#1f4e79;stroke-width:1.6}
+      .t{font-size:15px;font-weight:bold;fill:#1a1a1a}
+      .s{font-size:12px;fill:#444}
+      .ln{stroke:#333;stroke-width:1.5;fill:none;marker-end:url(#a)}
+      .l{font-size:12px;fill:#7a3a00}
+    </style>
+  </defs>
+  <rect width="900" height="300" fill="#fff"/>
+  <rect class="box" x="15" y="40" width="160" height="110" rx="8"/>
+  <text class="t" x="95" y="66" text-anchor="middle">1. Pomiar</text>
+  <text class="s" x="95" y="88" text-anchor="middle">sygnał testowy,</text>
+  <text class="s" x="95" y="105" text-anchor="middle">nagranie mikrofonem,</text>
+  <text class="s" x="95" y="122" text-anchor="middle">dekonwolucja → IR,</text>
+  <text class="s" x="95" y="139" text-anchor="middle">widmo szumu tła</text>
+
+  <rect class="box" x="195" y="40" width="160" height="110" rx="8"/>
+  <text class="t" x="275" y="66" text-anchor="middle">2. Analiza</text>
+  <text class="s" x="275" y="88" text-anchor="middle">widmo IR,</text>
+  <text class="s" x="275" y="105" text-anchor="middle">wygładzanie 1/N okt.,</text>
+  <text class="s" x="275" y="122" text-anchor="middle">pasmo głośnika,</text>
+  <text class="s" x="275" y="139" text-anchor="middle">krzywa docelowa</text>
+
+  <rect class="box" x="375" y="40" width="160" height="110" rx="8"/>
+  <text class="t" x="455" y="66" text-anchor="middle">3. Generowanie</text>
+  <text class="s" x="455" y="88" text-anchor="middle">solver filtrów</text>
+  <text class="s" x="455" y="105" text-anchor="middle">(graficzny / param. /</text>
+  <text class="s" x="455" y="122" text-anchor="middle">FIR / odwrotność),</text>
+  <text class="s" x="455" y="139" text-anchor="middle">preamp, przewidywanie</text>
+
+  <rect class="box" x="555" y="40" width="160" height="110" rx="8"/>
+  <text class="t" x="635" y="66" text-anchor="middle">4. Zastosowanie</text>
+  <text class="s" x="635" y="88" text-anchor="middle">eq-daemon (IPC),</text>
+  <text class="s" x="635" y="105" text-anchor="middle">własne APO (plik),</text>
+  <text class="s" x="635" y="122" text-anchor="middle">lub Equalizer APO</text>
+  <text class="s" x="635" y="139" text-anchor="middle">(config.txt)</text>
+
+  <rect class="box" x="735" y="40" width="150" height="110" rx="8"/>
+  <text class="t" x="810" y="66" text-anchor="middle">5. Weryfikacja</text>
+  <text class="s" x="810" y="88" text-anchor="middle">ponowny pomiar,</text>
+  <text class="s" x="810" y="105" text-anchor="middle">porównanie z</text>
+  <text class="s" x="810" y="122" text-anchor="middle">przewidywaniem,</text>
+  <text class="s" x="810" y="139" text-anchor="middle">RMS odchylenia</text>
+
+  <path class="ln" d="M175,95 L193,95"/>
+  <path class="ln" d="M355,95 L373,95"/>
+  <path class="ln" d="M535,95 L553,95"/>
+  <path class="ln" d="M715,95 L733,95"/>
+  <path class="ln" d="M810,150 L810,230 L95,230 L95,152"/>
+  <text class="l" x="452" y="252" text-anchor="middle">6. Dopracowanie: kolejne przejście z poprzednią krzywą na miejscu albo ręczna edycja warstw graficznej i użytkownika</text>
+  <text class="s" x="452" y="20" text-anchor="middle" font-style="italic">akustyczne sprzężenie zwrotne: głośnik → pomieszczenie → mikrofon → krzywa → głośnik</text>
+</svg>

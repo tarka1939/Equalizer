@@ -230,16 +230,20 @@ obsługi filtrów osobnych dla kanałów — niepotrzebna, dopóki coś faktyczn
 nie podepnie tego silnika do łańcucha sygnałowego).
 
 **`PartitionedConvolver`** (`DSP/PartitionedConvolver.{h,cpp}`) to jednolicie
-partycjonowany overlap-save z linią opóźniającą w dziedzinie częstotliwości.
+partycjonowany overlap-add z linią opóźniającą w dziedzinie częstotliwości (UPOLA).
 `OverlapAdd` wykonuje na blok jedną FFT o co najmniej
 `blockSize + maxImpulseLength − 1` punktach, więc limit 65536 współczynników
 oznaczałby FFT 65536-punktową dla każdego bloku 256 ramek, niezależnie od
 wczytanego filtra. Silnik partycjonowany tnie filtr na `P = ceil(M / B)`
 kawałków po `B` współczynników, każdy przekształcany raz (poza RT) na
 `N ≥ 2B` punktach. Na blok i kanał wątek audio wykonuje jedną FFT w przód
-ostatnich `N` próbek wejścia, która trafia do pierścienia ostatnich `P`
-widm, potem mnoży i sumuje te widma z kawałkami filtra, potem jedną FFT
-odwrotną; ostatnie `B` próbek to wyjście. Mnożone są tylko kawałki, które
+nowych `B` próbek dopełnionych zerami do `N`, która trafia do pierścienia
+ostatnich `P` widm, potem mnoży i sumuje te widma z kawałkami filtra, potem
+jedną FFT odwrotną; jej pierwsze `B` próbek plus ogon przeniesiony z
+wcześniejszych bloków to wyjście, a pozostałe `N − B` są dodawane do tego
+ogona. Przy podmianie filtra przeniesiony ogon pochodzi jeszcze ze starego
+filtra, więc pierwszy blok po niej łączy oba (jeden blok, 5,3 ms: płynne
+przejście, nie trzask). Mnożone są tylko kawałki, które
 filtr faktycznie wypełnia, więc krótki filtr kosztuje tyle, ile potrzebuje,
 65536-współczynnikowy ok. 257 zespolonych mnożeń z dodawaniem na próbkę, a
 opóźnienie zostaje `B − 1` ramek przy każdej długości. Filtr jest
@@ -248,7 +252,15 @@ podwójnie buforowany i publikowany jednym zapisem atomowym, jak w
 splotem bezpośrednim (długości 1, B−1, B, B+1, 3B+7, 2000 i 20000,
 nieregularne porcje, trzy kanały w miejscu) i z `OverlapAdd` na tym samym
 filtrze 4096 współczynników (w granicach 1e-5), plus podmiany w locie,
-odmowy i `Reset()`.
+odmowy i `Reset()`. Do 2026-12-04 był to overlap-save; na zalecenie
+promotora pracy przeszedł na overlap-add. Oba kosztują tyle samo (jedna FFT w
+przód i jedna odwrotna o 2B punktach oraz `P` mnożeń widm z akumulacją na
+blok) i różnią się tylko księgowaniem (pamiętać ostatnie `N` próbek wejścia i
+odrzucać początek odwrotnej FFT albo dopełniać zerami i przenosić ogon).
+Wersja overlap-save została jako **`PartitionedConvolverOls`**, dowód
+koncepcji poza torem sygnału: ten sam plik testów działa też na niej
+(`partitioned_convolver_ols_tests`), a `MatchesOverlapSave` porównuje obie
+(3,3e-7 względnie dla filtra 20000 współczynników).
 
 ### 2.4 `FilterBank` i `EqPipeline` — co hosty faktycznie uruchamiają
 

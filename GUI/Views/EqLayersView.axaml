@@ -28,6 +28,10 @@
         <Style Selector="Button">
             <Setter Property="Margin" Value="0,2"/>
         </Style>
+        <!-- option rows that wrap in the fixed-width left column instead of running past it -->
+        <Style Selector="WrapPanel.Opts > :is(Control)">
+            <Setter Property="Margin" Value="0,2,8,2"/>
+        </Style>
         <Style Selector="NumericUpDown">
             <Setter Property="FontSize" Value="11"/>
             <Setter Property="MinWidth" Value="60"/>
@@ -37,24 +41,27 @@
     <Grid RowDefinitions="Auto,*,Auto">
 
         <!-- ── Project bar ──────────────────────────────────────────────── -->
-        <Grid ColumnDefinitions="*,Auto,Auto,Auto,Auto,Auto,Auto,Auto">
-            <TextBlock Text="{Binding ProjectStatus}" Classes="Note" VerticalAlignment="Center"/>
-            <Button Grid.Column="1" Content="New empty project" Command="{Binding NewProjectCommand}" Margin="4,2"/>
-            <Button Grid.Column="2" Content="Open project..." Command="{Binding OpenProjectCommand}" Margin="4,2"/>
-            <Button Grid.Column="3" Content="Render" Command="{Binding RenderCommand}" Margin="4,2"/>
-            <Button Grid.Column="4" Content="Apply to Equalizer APO" Command="{Binding ApplyCommand}" Margin="4,2"
+        <StackPanel>
+        <WrapPanel Orientation="Horizontal">
+            <Button Content="New empty project" Command="{Binding NewProjectCommand}" Margin="4,2"/>
+            <Button Content="Open project..." Command="{Binding OpenProjectCommand}" Margin="4,2"/>
+            <Button Content="Render" Command="{Binding RenderCommand}" Margin="4,2"/>
+            <Button Content="Apply to Equalizer APO" Command="{Binding ApplyCommand}" Margin="4,2"
                     Background="#3D2B4E"/>
-            <Button Grid.Column="5" Content="Apply to eq-daemon" Command="{Binding ApplyToDaemonCommand}" Margin="4,2"
+            <Button Content="Apply to eq-daemon" Command="{Binding ApplyToDaemonCommand}" Margin="4,2"
                     Background="#2B3D4E"
-                    ToolTip.Tip="Send the same chain to this project's own engine (eq-daemon, Linux / PipeWire): the filters (set_filters) and the curve layer as a FIR (set_fir). Not available on Windows yet: the daemon has no named pipe."/>
-            <Button Grid.Column="6" Content="Apply to Windows APO" Command="{Binding ApplyToApoCommand}" Margin="4,2"
+                    ToolTip.Tip="Send the same chain to this project's own engine (eq-daemon: PipeWire on Linux, the WASAPI bridge on Windows): the filters (set_filters) and the curve layer as a FIR (set_fir)."/>
+            <Button Content="Apply to Windows APO" Command="{Binding ApplyToApoCommand}" Margin="4,2"
                     Background="#2B4E3D"
                     ToolTip.Tip="Write the same chain to this repo's own Windows APO (Equalizer.dll), which reads %ProgramData%\SystemEqualizer\apo_preset.json and applies it within a second. A curve layer (FIR) needs the output's mix rate: press Refresh devices in Measure &amp; Test first. Does nothing until Equalizer.dll is registered on the device."/>
-            <Button Grid.Column="7" Content="APO: built-in curve" Command="{Binding RemoveFromApoCommand}" Margin="4,2"
+            <Button Content="APO: built-in curve" Command="{Binding RemoveFromApoCommand}" Margin="4,2"
                     ToolTip.Tip="Move the Windows APO's preset file into a run folder, so the APO plays its built-in curve again."/>
-        </Grid>
+        </WrapPanel>
+        <!-- its own line: in a * column beside the buttons it was squeezed to one word per line -->
+        <TextBlock Text="{Binding ProjectStatus}" Classes="Note" Margin="0,2,0,0"/>
+        </StackPanel>
 
-        <Grid Grid.Row="1" ColumnDefinitions="420,6,*" Margin="0,6,0,0">
+        <Grid Grid.Row="1" ColumnDefinitions="540,6,*" Margin="0,6,0,0">
 
             <!-- ── Left: layers 1, 3 and 4, preamp ──────────────────────── -->
             <ScrollViewer Grid.Column="0" HorizontalScrollBarVisibility="Disabled">
@@ -71,15 +78,15 @@
                         <TextBox Text="{Binding IrPath}" Watermark="impulse response WAV"/>
                         <Button Grid.Column="1" Content="..." Command="{Binding BrowseIrCommand}"/>
                     </Grid>
-                    <StackPanel Orientation="Horizontal" Spacing="8">
+                    <WrapPanel Classes="Opts">
                         <TextBlock Text="Mode" VerticalAlignment="Center"/>
                         <ComboBox ItemsSource="{Binding AutoModeOptions}" SelectedIndex="{Binding AutoModeIndex}" Width="300"
                                   ToolTip.Tip="Parametric: every correction a biquad. Wide filters + precise FIR: a few wide bells (Q up to 1.4) for the broad shape, the rest as an FIR (eq-daemon / the in-repo APO) or a GraphicEQ line (Equalizer APO). Inverse: no filters; the measured response flipped around the target as that FIR, with the speaker's dead zones left alone, boosts within the max gain and the preamp taking the largest. The FIR modes are not yet measured in a room."/>
                         <TextBlock Text="Fit to" VerticalAlignment="Center"/>
                         <ComboBox ItemsSource="{Binding FitSmoothingOptions}" SelectedIndex="{Binding FitSmoothingIndex}" Width="190"
                                   ToolTip.Tip="How finely the fit follows the measurement. Finer follows narrower dips and peaks (and the preamp grows with them). Mode default: parametric 1/3, wide + FIR 1/12, inverse 1/24 octave. Variable: 1/48 octave below 100 Hz to 1/3 above 10 kHz."/>
-                    </StackPanel>
-                    <StackPanel Orientation="Horizontal" Spacing="8">
+                    </WrapPanel>
+                    <WrapPanel Classes="Opts">
                         <TextBlock Text="Filters" VerticalAlignment="Center" IsEnabled="{Binding AutoUsesFilters}"/>
                         <NumericUpDown Value="{Binding AutoFilterCount}" Minimum="1" Maximum="30" Increment="1" FormatString="0" Width="110"
                                        IsEnabled="{Binding AutoUsesFilters}"/>
@@ -91,7 +98,7 @@
                                        Width="100" IsVisible="{Binding AutoIsInverse}"
                                        ToolTip.Tip="A dip at least this deep below its surroundings and at most 1/3 octave wide is usually a cancellation: boosting does not fill it, it only costs headroom. Inverse mode leaves it alone; the chart shades it. 0 = fill every dip."/>
                         <Button Content="Auto-EQ from this IR" Command="{Binding AutoEqCommand}"/>
-                    </StackPanel>
+                    </WrapPanel>
                     <ItemsControl ItemsSource="{Binding AutoFilters}">
                         <ItemsControl.ItemTemplate>
                             <DataTemplate x:DataType="vm:AutoFilterRow">
@@ -108,7 +115,7 @@
                         <CheckBox IsChecked="{Binding UserEnabled}"/>
                         <TextBlock Classes="Head" Text="Layer 3: User parametric EQ"/>
                     </StackPanel>
-                    <Grid ColumnDefinitions="28,200,80,64,64,56,Auto">
+                    <Grid ColumnDefinitions="28,170,72,60,60,52,Auto">
                         <TextBlock Grid.Column="1" Classes="Note" Text="Type"/>
                         <TextBlock Grid.Column="2" Classes="Note" Text="Fc (Hz)"/>
                         <TextBlock Grid.Column="3" Classes="Note" Text="Q"/>
@@ -118,7 +125,7 @@
                     <ItemsControl ItemsSource="{Binding UserFilters}">
                         <ItemsControl.ItemTemplate>
                             <DataTemplate x:DataType="vm:UserFilterRow">
-                                <Grid ColumnDefinitions="28,200,80,64,64,56,Auto" Margin="0,1">
+                                <Grid ColumnDefinitions="28,170,72,60,60,52,Auto" Margin="0,1">
                                     <CheckBox IsChecked="{Binding Enabled}" MinWidth="0"/>
                                     <ComboBox Grid.Column="1" ItemsSource="{Binding TypeNames}" SelectedIndex="{Binding TypeIndex}" FontSize="11"/>
                                     <NumericUpDown Grid.Column="2" Value="{Binding Fc}" Minimum="10" Maximum="22000" Increment="10" FormatString="0.#" ShowButtonSpinner="False"/>
@@ -126,7 +133,7 @@
                                     <NumericUpDown Grid.Column="4" Value="{Binding GainDb}" IsEnabled="{Binding UsesGain}" Minimum="-30" Maximum="30" Increment="0.5" FormatString="+0.0;-0.0;0.0" ShowButtonSpinner="False"/>
                                     <NumericUpDown Grid.Column="5" Value="{Binding SlopeDb}" IsEnabled="{Binding HasSlope}" Minimum="1" Maximum="48" Increment="6" FormatString="0.#" ShowButtonSpinner="False"/>
                                     <Button Grid.Column="6" Content="Remove" Margin="4,0,0,0"
-                                            Command="{Binding $parent[ItemsControl].((vm:EqLayersViewModel)DataContext).RemoveUserFilterCommand}"
+                                            Command="{CompiledBinding $parent[ItemsControl].((vm:EqLayersViewModel)DataContext).RemoveUserFilterCommand}"
                                             CommandParameter="{Binding}"/>
                                 </Grid>
                             </DataTemplate>
@@ -155,7 +162,7 @@
                                     <NumericUpDown Value="{Binding Hz}" Minimum="1" Maximum="100000" Increment="10" FormatString="0.##" ShowButtonSpinner="False"/>
                                     <NumericUpDown Grid.Column="1" Value="{Binding Db}" Minimum="-30" Maximum="30" Increment="0.5" FormatString="+0.0#;-0.0#;0.0" ShowButtonSpinner="False"/>
                                     <Button Grid.Column="2" Content="Remove" Margin="4,0,0,0"
-                                            Command="{Binding $parent[ItemsControl].((vm:EqLayersViewModel)DataContext).RemoveCurvePointCommand}"
+                                            Command="{CompiledBinding $parent[ItemsControl].((vm:EqLayersViewModel)DataContext).RemoveCurvePointCommand}"
                                             CommandParameter="{Binding}"/>
                                 </Grid>
                             </DataTemplate>

@@ -1,0 +1,98 @@
+<?xml version="1.0" encoding="utf-8"?>
+<style xmlns="http://purl.org/net/xbiblio/csl" class="in-text" version="1.0" default-locale="pl-PL" demote-non-dropping-particle="never">
+  <info>
+    <title>Politechnika Gdańska WETI (numeryczny, wg szablonu pracy dyplomowej)</title>
+    <id>pg-weti-numeric</id>
+    <updated>2026-12-04T00:00:00+00:00</updated>
+  </info>
+  <locale xml:lang="pl">
+    <terms>
+      <term name="accessed">data dostępu</term>
+      <term name="and">i</term>
+      <term name="et-al">i inni</term>
+      <term name="page" form="short">s.</term>
+      <term name="edition" form="short">wyd.</term>
+      <term name="page-range-delimiter">-</term>
+    </terms>
+  </locale>
+  <macro name="author">
+    <names variable="author">
+      <name name-as-sort-order="all" sort-separator=" " initialize-with="." delimiter=", " and="text" delimiter-precedes-last="never" et-al-min="4" et-al-use-first="1"/>
+      <substitute>
+        <names variable="editor">
+          <name name-as-sort-order="all" sort-separator=" " initialize-with="." delimiter=", " and="text" delimiter-precedes-last="never"/>
+          <label form="short" prefix=" (" suffix=")"/>
+        </names>
+      </substitute>
+    </names>
+  </macro>
+  <macro name="year">
+    <date variable="issued"><date-part name="year"/></date>
+  </macro>
+  <macro name="accessed">
+    <group prefix=" (" suffix=")" delimiter=" ">
+      <text term="accessed"/>
+      <date variable="accessed" form="numeric" date-parts="year-month-day"/>
+    </group>
+  </macro>
+  <citation collapse="citation-number">
+    <sort><key variable="citation-number"/></sort>
+    <layout prefix="[" suffix="]" delimiter=", ">
+      <text variable="citation-number"/>
+    </layout>
+  </citation>
+  <bibliography second-field-align="flush" entry-spacing="0">
+    <layout suffix=".">
+      <text variable="citation-number" prefix="[" suffix="]"/>
+      <group delimiter=": ">
+        <text macro="author"/>
+        <text variable="title"/>
+      </group>
+      <choose>
+        <if type="article-journal">
+          <group prefix=", " delimiter=", ">
+            <text variable="container-title"/>
+            <group delimiter=" ">
+              <text value="vol."/>
+              <text variable="volume"/>
+            </group>
+            <group delimiter=" ">
+              <text value="nr"/>
+              <text variable="issue"/>
+            </group>
+            <text macro="year"/>
+            <group delimiter=" ">
+              <label variable="page" form="short"/>
+              <text variable="page"/>
+            </group>
+          </group>
+        </if>
+        <else-if type="paper-conference chapter" match="any">
+          <group prefix=", " delimiter=", ">
+            <text variable="container-title"/>
+            <text variable="publisher-place"/>
+            <text macro="year"/>
+          </group>
+        </else-if>
+        <else-if type="book">
+          <group prefix=", " delimiter=", ">
+            <text variable="edition" suffix=" wyd."/>
+            <text variable="collection-title"/>
+            <text variable="publisher"/>
+            <group delimiter=" ">
+              <text variable="publisher-place"/>
+              <text macro="year"/>
+            </group>
+          </group>
+        </else-if>
+        <else>
+          <group prefix=", " delimiter=", ">
+            <text variable="genre"/>
+            <text variable="URL"/>
+          </group>
+          <text macro="accessed"/>
+        </else>
+      </choose>
+    </layout>
+  </bibliography>
+</style>

@@ -1,0 +1,105 @@
+# STRESZCZENIE {.unnumbered .front}
+
+Celem projektu było opracowanie oprogramowania, które w jednym pakiecie mierzy
+charakterystykę toru odsłuchowego (głośniki wraz z pomieszczeniem), automatycznie
+wyznacza krzywą korekcji i stosuje ją do całego dźwięku odtwarzanego przez system
+operacyjny, a następnie pozwala sprawdzić efekt ponownym pomiarem. Mikrofon
+zamyka w ten sposób pętlę akustycznego sprzężenia zwrotnego: głośnik -
+pomieszczenie - mikrofon - krzywa korekcji - głośnik. Zrealizowany system składa
+się z czterech współpracujących modułów: wspólnego rdzenia cyfrowego
+przetwarzania sygnałów w C++17 (kaskada do 128 filtrów dwukwadratowych liczona
+w podwójnej precyzji oraz splot partycjonowany dla filtrów FIR do 65 536
+współczynników), dwóch hostów czasu rzeczywistego (obiektu Audio Processing
+Object ładowanego przez silnik audio Windows oraz demona `eq-daemon` z backendami
+PipeWire i WASAPI, sterowanego protokołem JSON), narzędzia CurveGen w Pythonie
+(pomiar metodami sweepu wykładniczego, MLS i dwukanałowego szumu z estymatorem
+H1, solver korekcji graficznej i parametrycznej, eksport do Equalizer APO) oraz
+interfejsu graficznego w C#/Avalonia. Poprawność weryfikowano wielopoziomowo:
+około 800 testami automatycznymi, testami w jednorazowych maszynach wirtualnych
+oraz pomiarami na żywym silniku audio. Każda wygenerowana konfiguracja jest
+stosowana przez silniki z dokładnością co najmniej 0,1 dB względem modelu, a w
+rzeczywistym pomieszczeniu dwa przejścia pętli korekcji zmniejszyły odchylenie
+RMS charakterystyki powyżej 100 Hz z 4,19 dB do 0,90 dB. Praca opisuje również
+defekty wykryte dopiero przez pomiary na żywo i sposób ich usunięcia.
+
+**Słowa kluczowe:** korekcja akustyki pomieszczenia, korektor systemowy, filtr
+dwukwadratowy, odpowiedź impulsowa, przetwarzanie w czasie rzeczywistym,
+Audio Processing Object, PipeWire.
+
+**Dziedzina nauki i techniki, zgodnie z wymogami OECD:** Nauki inżynieryjne i
+techniczne, Elektrotechnika, elektronika, inżynieria informatyczna.
+
+# ABSTRACT {.unnumbered .front}
+
+The aim of the project was software that, in one package, measures the
+frequency response of a listening chain (loudspeakers together with the room),
+automatically derives a correction curve, applies it to all audio played by the
+operating system, and lets the user check the result with a new measurement.
+The microphone thus closes an acoustic feedback loop: loudspeaker - room -
+microphone - correction curve - loudspeaker. The system consists of four
+cooperating modules: a shared C++17 digital signal processing core (a cascade of
+up to 128 biquad filters computed in double precision and a uniformly
+partitioned convolver for FIR filters of up to 65,536 taps), two real-time hosts
+(an Audio Processing Object loaded by the Windows audio engine and the
+`eq-daemon` process with PipeWire and WASAPI back ends, controlled over a JSON
+protocol), the CurveGen tool in Python (measurement by exponential sweep, MLS
+and two-channel noise with the H1 estimator, graphic and parametric correction
+solvers, export to Equalizer APO) and a C#/Avalonia graphical user interface.
+Correctness was verified at several levels: about 800 automated tests, tests
+in disposable virtual machines and measurements on the live audio engine. Every
+generated configuration is applied by the engines to within 0.1 dB of the
+model, and in a real room two passes of the correction loop reduced the RMS
+deviation of the response above 100 Hz from 4.19 dB to 0.90 dB. The thesis also
+describes the defects that only the live measurements revealed and how they
+were removed.
+
+**Keywords:** room correction, system-wide equalizer, biquad filter, impulse
+response, real-time audio processing, Audio Processing Object, PipeWire.
+
+```{=openxml}
+<w:p><w:pPr><w:pStyle w:val="TOCHeading"/><w:pageBreakBefore/></w:pPr><w:r><w:t>SPIS TREŚCI</w:t></w:r></w:p>
+<w:p><w:r><w:fldChar w:fldCharType="begin" w:dirty="true"/></w:r><w:r><w:instrText xml:space="preserve"> TOC \o "1-3" \h \z \u </w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r><w:r><w:t>Kliknij prawym przyciskiem i wybierz „Aktualizuj pole”, aby zbudować spis treści.</w:t></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r></w:p>
+```
+
+```{=latex}
+\clearpage
+\tableofcontents
+\clearpage
+```
+
+# WYKAZ WAŻNIEJSZYCH OZNACZEŃ I SKRÓTÓW {.unnumbered}
+
+| Oznaczenie | Znaczenie |
+|---|--------|
+| $f$ | częstotliwość [Hz] |
+| $f_s$ | częstotliwość próbkowania [Hz] |
+| $f_c$, Fc | częstotliwość środkowa lub graniczna filtru [Hz] |
+| $Q$ | dobroć filtru (stosunek częstotliwości środkowej do szerokości pasma) |
+| $G$ | wzmocnienie filtru [dB] |
+| $H(z)$, $H(f)$ | transmitancja, charakterystyka częstotliwościowa |
+| $h[n]$ | odpowiedź impulsowa |
+| $B$ | rozmiar bloku przetwarzania [próbki] |
+| $M$ | długość filtru FIR [współczynniki] |
+| $\gamma^2(f)$ | funkcja koherencji |
+| APO | Audio Processing Object - wtyczka silnika audio Windows |
+| C/A | przetwornik cyfrowo-analogowy (DAC) |
+| COM | Component Object Model |
+| dBFS | decybele względem pełnej skali cyfrowej |
+| DSP | cyfrowe przetwarzanie sygnałów (*digital signal processing*) |
+| FFT | szybka transformata Fouriera |
+| FIR | filtr o skończonej odpowiedzi impulsowej |
+| GUI | graficzny interfejs użytkownika |
+| HP, LP, BP | filtr górno-, dolno- i pasmowoprzepustowy |
+| IIR | filtr o nieskończonej odpowiedzi impulsowej |
+| IPC | komunikacja międzyprocesowa |
+| IR | odpowiedź impulsowa (*impulse response*) |
+| JSON | JavaScript Object Notation - tekstowy format danych |
+| LSC, HSC | półka dolna i górna (*low / high shelf*) |
+| MLS | ciąg o maksymalnej długości (*maximum length sequence*) |
+| MVVM | wzorzec Model-View-ViewModel |
+| PK | filtr szczytowy (*peaking*) |
+| RMS | wartość skuteczna (średniokwadratowa) |
+| RT | czas rzeczywisty (*real time*) |
+| SNR | stosunek sygnału do szumu |
+| VM | maszyna wirtualna |
+| WASAPI | Windows Audio Session API |
