@@ -51,7 +51,7 @@ związane z konkretnym sprzętem lub licencją.
 Tabela 3.1 zestawia omówione narzędzia z cechami wymaganymi w tym projekcie.
 
 | Cecha | Equalizer APO | Easy Effects / CamillaDSP | REW | Dirac Live | Projekt |
-|----------|------|------|------|------|------|
+|----------------|-----------|-----------|-----------|-----------|------------|
 | pomiar odpowiedzi impulsowej | nie | nie | tak | tak | tak (3 metody) |
 | automatyczne generowanie korekcji | nie | nie | tak | tak | tak |
 | przetwarzanie dźwięku całego systemu | tak (Windows) | tak (Linux / różne) | nie | tak (urządzenie) | tak (Windows, Linux) |

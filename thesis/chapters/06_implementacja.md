@@ -163,8 +163,8 @@ procesu `audiodg` (`DisableProtectedAudioDG`). Skrypt testowy
 
 ### Obserwator pliku presetu
 
-APO nie ma kanału IPC; krzywą czyta z pliku
-`%ProgramData%\SystemEqualizer\apo_preset.json`. Póki strumień jest aktywny,
+APO nie ma kanału IPC; krzywą czyta z pliku `apo_preset.json` w katalogu
+`%ProgramData%\SystemEqualizer`. Póki strumień jest aktywny,
 wątek obserwatora co 250 ms sprawdza rozmiar i czas modyfikacji pliku i po
 zmianie wczytuje go ponownie. Obserwator zmienia krzywą wyłącznie metodami
 publikującymi przez podwójny bufor (`SetFilters`, `SetImpulseResponse`,

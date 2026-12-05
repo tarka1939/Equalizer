@@ -34,6 +34,7 @@ if (-not $PdfOnly) {
 if (-not $DocxOnly) {
     & $pandoc @common @chapters --to=latex --standalone -H styles/pg-header.tex -B styles/pg-before.tex -o praca.tex
     if ($LASTEXITCODE) { throw 'pandoc latex' }
+    $env:FONTCONFIG_FILE = Join-Path $PSScriptRoot 'styles\fonts.conf'   # silences Fontconfig's "no config file"
     & $tectonic -X compile --keep-logs --outdir build praca.tex
     if ($LASTEXITCODE) { throw 'tectonic' }
 }
