@@ -96,7 +96,7 @@ Z celu pracy (rozdział 1) wyprowadzono następujące wymagania funkcjonalne:
 | Backend Linux | PipeWire [@pipewire] | współczesny serwer dźwięku Linuksa, węzeł filtra wstawiany w graf |
 | Backend Windows | WASAPI [@ms_wasapi], APO [@ms_apo] | natywne interfejsy silnika audio Windows |
 | CurveGen | Python 3.11+, NumPy, SciPy [@virtanen2020], Matplotlib | szybkie prototypowanie algorytmów numerycznych, optymalizacja z ograniczeniami (`lsq_linear`, `least_squares`) |
-| GUI | C# / .NET 8, Avalonia 11 [@avalonia], ReactiveUI | wieloplatformowy interfejs w modelu MVVM, wiązania kompilowane |
+| GUI | C# / .NET 8, Avalonia 11 [@avalonia], ReactiveUI | wieloplatformowy interfejs w modelu MVVM: widok połączony z modelem widoku wiązaniami danych (*data binding*), więc logikę interfejsu można testować bez otwierania okien |
 | Testy | własne makra C++ i CTest, pytest, xUnit | testy bez zewnętrznego frameworka po stronie C++, uruchamiane jednym poleceniem |
 | Środowiska testowe | VirtualBox, jednorazowe maszyny Ubuntu i Windows | powtarzalny stan początkowy dla testów modyfikujących system |
 
