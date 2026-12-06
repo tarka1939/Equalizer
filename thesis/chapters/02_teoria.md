@@ -136,7 +136,8 @@ stałą rozdzielczość względną. Dlatego charakterystyki akustyczne ogląda s
 koryguje po **wygładzeniu ułamkowooktawowym** (CPB, *constant percentage
 bandwidth*): wartość w punkcie $f$ jest średnią z pasma od
 $f\cdot 2^{-1/(2N)}$ do $f\cdot 2^{1/(2N)}$, gdzie $1/N$ to szerokość
-pasma w oktawach [@hatziantoniou2000]. Typowe wartości to 1/3
+pasma w oktawach (uśrednianie do pasm 1/3 i 1/6 oktawy opisuje
+[@everest2009], s. 416-417; wzór na granice pasma wynika z tej definicji). Typowe wartości to 1/3
 oktawy do oceny ogólnego kształtu i 1/12-1/24 oktawy do korekcji szczegółowej.
 Stosuje się też **wygładzanie zmienne**, wąskie w basie i szerokie w górze
 pasma, odpowiadające opisanemu wyżej podziałowi na zakres modalny i
@@ -211,7 +212,7 @@ realizuje silnik C++ (`DSP/FilterBank.cpp`).
 Dobroć określa szerokość pasma: przy $Q = 1{,}414$ filtr ma szerokość
 ok. jednej oktawy, przy $Q = 4{,}318$ - jednej trzeciej oktawy (te wartości
 odpowiadają korektorom graficznym 10- i 31-pasmowym, których częstotliwości
-środkowe podaje norma ISO 266 [@iso266]; zależność dobroci od szerokości
+środkowe (31,5; 63; 125 Hz itd.) wymienia [@everest2009], s. 14; zależność dobroci od szerokości
 pasma w oktawach podaje [@rbj]). Wąskie mody pomieszczenia wymagają dobroci rzędu 5-10.
 
 ### Precyzja numeryczna
@@ -315,16 +316,22 @@ na sekundę. Szybki splot wykorzystuje FFT: sygnał dzieli się na bloki po $B$
 próbek, transformuje, mnoży przez widmo filtru i transformuje odwrotnie, a
 nakładające się „ogony” bloków sumuje (metoda *overlap-add*) lub odrzuca
 (*overlap-save*) [@oppenheim1975]. Przy jednym bloku FFT o rozmiarze
-co najmniej $B + M - 1$ koszt rośnie jednak z długością filtru niezależnie od
-rozmiaru bloku audio, a blok tej długości wprowadza duże opóźnienie
-[@gardner1995]. Rozwiązaniem jest **splot partycjonowany**, w którym filtr
-dzieli się na fragmenty [@gardner1995; @wefers2015]. W wariancie jednorodnym,
+co najmniej $B + M - 1$ koszt obliczeń na próbkę rośnie jednak z długością
+filtru jak $O(M \log M)$ przy stałym bloku audio $B$; obniża go dopiero
+wydłużenie bloku, a więc większe opóźnienie ([@wefers2015], rozdz. 4,
+s. 76-80 i 103; [@battenberg2011]). Rozwiązaniem jest **splot
+partycjonowany**, w którym filtr dzieli się na krótsze fragmenty, a opóźnienie
+spada z długości filtru do długości fragmentu [@battenberg2011]. W wariancie jednorodnym,
 użytym w projekcie, filtr dzieli się na $P = \lceil M/B \rceil$ fragmentów po
 $B$ współczynników; widma ostatnich $P$ bloków wejścia przechowuje się w linii
 opóźniającej w dziedzinie częstotliwości i na każdy blok wykonuje się jedną FFT
-w przód, $P$ mnożeń zespolonych z akumulacją oraz jedną FFT odwrotną.
-Opóźnienie wynosi wtedy $B - 1$ próbek niezależnie od długości filtru, a koszt
-jest proporcjonalny do rzeczywistej długości wczytanego filtru.
+w przód, $P$ mnożeń zespolonych z akumulacją oraz jedną FFT odwrotną
+(linia opóźniająca w dziedzinie częstotliwości, FDL; [@wefers2015], p. 5.2,
+s. 108-111; [@battenberg2011]). Koszt na próbkę jest wtedy proporcjonalny do
+długości filtru, $O(M)$, ze stałą znacznie mniejszą niż przy splocie
+bezpośrednim; dotyczy to zarówno wariantu *overlap-save*, jak i *overlap-add*
+([@wefers2015], s. 113). W implementacji projektu opóźnienie wynosi $B - 1$
+próbek niezależnie od długości filtru.
 
 ## Metody pomiaru odpowiedzi impulsowej
 
@@ -364,7 +371,8 @@ MLS to binarny ciąg pseudolosowy $\pm 1$ o długości $L = 2^m - 1$,
 generowany rejestrem przesuwnym ze sprzężeniem zwrotnym. Jego kołowa funkcja
 autokorelacji jest niemal idealną deltą, więc odpowiedź impulsową otrzymuje się
 przez kołową korelację wzajemną nagrania (uśrednionego po okresach) z ciągiem,
-dla której istnieje wydajny algorytm w dziedzinie czasu [@rife1989; @muller2008].
+dla której istnieje wydajny algorytm w dziedzinie czasu [@muller2008], np. z
+użyciem szybkiej transformaty Hadamarda [@tomczyk2010].
 Zaletą jest
 współczynnik szczytu równy 1 (największa energia przy danym poziomie
 szczytowym), wadą - rozmycie zniekształceń i dryfu zegara przetworników po
@@ -393,8 +401,8 @@ H_1(f) = \frac{G_{xy}(f)}{G_{xx}(f)},\qquad
 $$
 
 gdzie $G_{xx}$, $G_{yy}$ są widmowymi gęstościami mocy wejścia i wyjścia, a
-$G_{xy}$ - wzajemną gęstością widmową, estymowanymi metodą Welcha
-[@welch1967]. Barwa szumu znosi się w ilorazie, a funkcja koherencji
+$G_{xy}$ - wzajemną gęstością widmową, estymowanymi metodą Welcha, czyli uśredniania zmodyfikowanych
+periodogramów odcinków sygnału ([@oppenheim1975], p. 11.4.3, s. 553-554). Barwa szumu znosi się w ilorazie, a funkcja koherencji
 $\gamma^2(f) \in [0, 1]$ mówi, jaką część mocy nagrania w danym paśmie
 wyjaśnia sygnał odtworzony - jest więc wbudowaną miarą jakości pomiaru.
 Wynika z niej wprost stosunek sygnału do szumu w danym paśmie,
@@ -411,7 +419,7 @@ pomiar nie jest co najmniej 10 dB ponad tłem, jest wyłączany z korekcji.
 
 Płaska charakterystyka w miejscu odsłuchu nie jest tym, co słuchacze oceniają
 najwyżej. Badania słuchaczy wskazują na preferencję łagodnego nachylenia:
-podbicia basu i spadku w górze pasma [@olive2013; @toole2018]. Ma to
+podbicia basu i spadku w górze pasma [@toole2018; @toole2026]. Ma to
 uzasadnienie fizyczne: głośnik o płaskiej charakterystyce na osi wypromieniowuje
 w górze pasma mniej energii w bok (rośnie jego kierunkowość), więc w
 pomieszczeniu, gdzie mikrofon zbiera także odbicia, daje charakterystykę
@@ -430,7 +438,7 @@ większej ilości basu tłumaczą też krzywe jednakowej głośności
 częstotliwości szybciej niż na średnie, a w domu słucha się zwykle ciszej,
 niż nagranie było miksowane [@toole2018]. Projekt
 umożliwia więc korekcję do charakterystyki płaskiej, częściowo nachylonej w
-stronę krzywej preferencji Harman [@olive2013] albo do dowolnej krzywej docelowej
+stronę krzywej preferencji Harman [@toole2026] albo do dowolnej krzywej docelowej
 użytkownika (*house curve*) wczytanej z pliku tekstowego. Ponieważ mikrofon
 nie jest skalibrowany co do poziomu bezwzględnego, wszystkie charakterystyki
 odnosi się do poziomu przy 1 kHz.
@@ -446,7 +454,8 @@ oktawę wystarczają, a publikacje nie podają jej w postaci tabeli. Domyślnie
 (opcja `--harman`) korekcja dąży do krzywej pośredniej między płaską a krzywą
 Harman (`harman_blend = 0,5`). W zakresie 40 Hz-10 kHz punkty odpowiadają, z
 dokładnością odczytu z wykresu (ok. 1 dB), krzywej wybranej przez
-wytrenowanych słuchaczy w badaniu Olive'a i in. [@olive2013], przedstawionej
+wytrenowanych słuchaczy w badaniu Olive'a i in. z 2013 roku, opisanym przez
+współautorów tego badania w [@toole2026] (p. 12.3.6, rys. 12.17) i przedstawionej
 przez Toole'a (rys. 12.7 w [@toole2018]): ok. +4 dB w basie i spadek o 4-5 dB
 przy 10 kHz względem 1 kHz. Na krańcach pasma wartości w projekcie odbiegają
 od tego wykresu: poniżej ok. 25 Hz krzywa na wykresie gwałtownie opada, a
