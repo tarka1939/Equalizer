@@ -483,6 +483,8 @@ English paths below; every file has a Polish twin under `docs/pl/`.
   L3 measures it in a real room. `flatten._HARMAN_DB` is Olive et al. 2013
   (AES paper 8994), trained listeners, as in Toole fig. 12.7 -- not "Harman
   2018"; `tests/test_target_sources.py` keeps it within 1 dB of the figure.
+  Read it through `flatten.harman_target_db` (linear in log-frequency, like
+  every other curve here), never `np.interp` on Hz.
 - **`set_bands` and `set_filters` replace each other — last wins.** They are
   two ways of setting the one IIR curve, not two stacked stages;
   `get_state`'s `"curve"` says which is live. A filter list's channel gains

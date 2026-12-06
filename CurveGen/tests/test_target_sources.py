@@ -40,3 +40,17 @@ def test_harman_target_cites_its_source():
     import inspect
     src = inspect.getsource(flatten)
     assert "8994" in src and "12.7" in src
+
+
+def test_harman_target_is_interpolated_in_log_frequency():
+    """Halfway between two points in octaves is halfway in dB. It used to be
+    np.interp in Hz, which put -6.66 dB at 14.1 kHz instead of -7.0."""
+    mid = float(np.sqrt(10000.0 * 20000.0))
+    assert abs(float(flatten.harman_target_db(mid)) - (-7.0)) < 1e-9
+    assert np.allclose(flatten.harman_target_db(flatten._HARMAN_HZ), flatten._HARMAN_DB)
+    # Held at the ends, and what the target curve itself adds (flat room, blend 1).
+    assert flatten.harman_target_db(10.0) == flatten._HARMAN_DB[0]
+    freqs = np.geomspace(10, 24000, 4000)
+    at = np.array([30.0, 3536.0, mid])
+    want = flatten._target_curve(at, freqs, np.zeros_like(freqs), True, 1.0, rolloff_db=None)
+    assert np.allclose(want, flatten.harman_target_db(at), atol=1e-9)

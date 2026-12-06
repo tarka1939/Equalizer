@@ -47,7 +47,7 @@ odsłuchowego z **akustycznym sprzężeniem zwrotnym**:
    przewidywaniem modelu i, w razie potrzeby, kolejne przejście lub ręczna
    korekta.
 
-Odbiorcą są miłośnicy muzyki i audiofile, którzy chcą poprawić odsłuch bez
+Docelowymi odbiorcami są miłośnicy muzyki i audiofile, którzy chcą poprawić odsłuch bez
 zostawania specjalistami od akustyki. Wynika z tego kilka wymagań, które
 ukształtowały projekt: obsługa przez graficzny interfejs, bezpieczne poziomy
 sygnałów testowych, automatyczny dobór parametrów i, przede wszystkim,
@@ -57,13 +57,22 @@ Zakres prac obejmował:
 
 - rdzeń cyfrowego przetwarzania sygnałów w C++17: kaskadę filtrów
   dwukwadratowych (do 128 filtrów ośmiu typów, w podwójnej precyzji) i etap
-  filtru FIR realizowany splotem partycjonowanym;
+  filtru FIR realizowany jednorodnie partycjonowanym splotem metodą
+  nakładania z sumowaniem (*overlap-add*, OLA);
 - dwa hosty czasu rzeczywistego dla tego rdzenia: obiekt Audio Processing
   Object (APO) ładowany przez silnik audio systemu Windows oraz demon
   `eq-daemon` działający jako węzeł grafu PipeWire w systemie Linux lub jako
-  most WASAPI w systemie Windows, sterowany protokołem JSON;
+  most WASAPI w systemie Windows, sterowany protokołem JSON. W systemie
+  Windows oba hosty się uzupełniają: APO przetwarza dźwięk wewnątrz silnika
+  audio, bez kabla wirtualnego i dodatkowego bufora, lecz jego
+  instalacja wymaga uprawnień administratora i, wobec braku podpisu
+  cyfrowego, wyłączenia ochrony procesu `audiodg`; demon działa jako zwykły
+  program użytkownika bez instalacji, kosztem kabla wirtualnego i bufora
+  wyrównującego zegary urządzeń (domyślnie 40 ms);
 - narzędzie CurveGen w języku Python: trzy metody pomiaru (sweep wykładniczy,
-  MLS, dwukanałowy szum z estymatorem H1), solvery korekcji graficznej,
+  MLS oraz dwukanałowy pomiar szumem, w którym charakterystykę wyznacza się
+  z widm sygnału odtworzonego i nagranego, tzw. estymatorem $H_1$ -
+  podrozdział 2.6.3), solvery korekcji graficznej,
   parametrycznej i FIR, warstwowy projekt korekcji oraz eksport do formatu
   Equalizer APO;
 - graficzny interfejs użytkownika w C# z biblioteką Avalonia, prowadzący przez
@@ -72,19 +81,23 @@ Zakres prac obejmował:
   maszynach wirtualnych oraz pomiary na żywym silniku audio i w
   pomieszczeniach rzeczywistych, w tym w komorze bezechowej.
 
-Poza zakresem pozostały: korekcja fazy nadmiarowej (np. zwrotnic głośnikowych),
-backend dla systemu macOS oraz podpisany cyfrowo sterownik instalowany bez
-uprawnień administratora. Do tych tematów wraca rozdział 8.
+Projekt koryguje wyłącznie charakterystykę amplitudową w jednym punkcie
+odsłuchu, filtrami minimalnofazowymi. Poza zakresem pozostały więc zjawiska,
+których taki filtr nie usuwa: wzmocnienia i wygaszenia interferencyjne
+wynikające z odbić i różnic faz w miejscu odsłuchu (np. filtracja grzebieniowa
+od pobliskich ścian), korekcja fazy nadmiarowej (np. zwrotnic głośnikowych),
+wyrównanie czasowe głośników oraz korekcja dla wielu miejsc odsłuchu naraz.
+Pozostałe elementy dostosowania akustycznego pomieszczenia - ustawienie
+głośników i miejsca odsłuchu, ustroje pochłaniające i rozpraszające, pułapki
+basowe - są środkami fizycznymi, które korekcja cyfrowa może uzupełnić, ale
+nie zastąpić (podrozdział 2.2). Poza zakresem znalazły się też backend dla systemu
+macOS oraz podpisany cyfrowo sterownik instalowany bez uprawnień
+administratora. Do tych tematów wraca rozdział 8.
 
 ## Układ pracy
 
-Rozdział 2 przedstawia podstawy teoretyczne: akustykę pomieszczeń w zakresie
-potrzebnym do zrozumienia problemu, filtry cyfrowe IIR i FIR, szybki splot oraz
-metody pomiaru odpowiedzi impulsowej. Rozdział 3 zawiera przegląd istniejących
-rozwiązań i porównanie ich z celem projektu. Rozdział 4 formułuje wymagania i
-założenia projektowe, a rozdział 5 opisuje architekturę systemu. Rozdział 6
-omawia implementację poszczególnych modułów, a rozdział 7 - metodykę i wyniki
-weryfikacji, łącznie z defektami, które wykryły dopiero pomiary na żywo.
-Rozdział 8 podsumowuje pracę i wskazuje kierunki dalszego rozwoju. W
-załącznikach zebrano opis protokołu sterującego, formatu presetu i instrukcję
-uruchomienia.
+Po podstawach teoretycznych (rozdział 2) i przeglądzie istniejących narzędzi
+(rozdział 3) praca przechodzi od wymagań, przez architekturę, do implementacji
+(rozdziały 4-6). Rozdział 7 pokazuje, jak poprawność każdego etapu
+potwierdzono pomiarami, w tym defekty, które ujawniły dopiero pomiary na
+żywo; rozdział 8 podsumowuje wyniki i ograniczenia.

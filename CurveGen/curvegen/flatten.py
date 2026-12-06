@@ -93,6 +93,20 @@ _HARMAN_HZ  = np.array([20,  40,  80, 160, 315, 630, 1250, 2500, 5000, 10000, 20
 _HARMAN_DB  = np.array([3.0, 4.0, 3.5, 2.0, 1.0, 0.5,  0.0, -1.0, -3.0, -5.0,  -9.0])
 
 
+def harman_target_db(freqs) -> np.ndarray:
+    """The Harman target at `freqs`, in dB re 1 kHz: linear in log-frequency
+    between the eleven points, held at the end values outside them.
+
+    Log-frequency, like every other curve here (a target file, `fir.curve_db`,
+    Equalizer APO's GraphicEQ): the points are an octave apart, and
+    interpolating them linearly in Hz bent each segment, most between 10 and
+    20 kHz (-6.66 dB instead of -7.0 at 14.1 kHz). Fixed 2026-12-05,
+    tests/test_target_sources.py.
+    """
+    f = np.log10(np.maximum(np.asarray(freqs, dtype=float), 1e-6))
+    return np.interp(f, np.log10(_HARMAN_HZ), _HARMAN_DB)
+
+
 # ── Target curve and cascade solver ───────────────────────────────────────────
 
 # A measured end this far below the mid band (200 Hz - 2 kHz) is the speaker's
@@ -149,7 +163,7 @@ def _target_curve(
         want = ref_1khz_db - np.interp(np.log10(at_hz), log_freqs, magnitude_db)
         if use_harman_target:
             blend = float(np.clip(harman_blend, 0.0, 1.0))
-            want = want + blend * np.interp(at_hz, _HARMAN_HZ, _HARMAN_DB)
+            want = want + blend * harman_target_db(at_hz)
     else:
         if use_harman_target:
             raise ValueError("choose either a target curve or the Harman target, not both")

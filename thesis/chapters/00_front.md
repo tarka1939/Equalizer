@@ -76,7 +76,7 @@ response, real-time audio processing, Audio Processing Object, PipeWire.
 | $f_c$, Fc | częstotliwość środkowa lub graniczna filtru [Hz] |
 | $Q$ | dobroć filtru (stosunek częstotliwości środkowej do szerokości pasma) |
 | $G$ | wzmocnienie filtru [dB] |
-| $H(z)$, $H(f)$ | transmitancja, charakterystyka częstotliwościowa |
+| $H(z)$, $H(f)$ | funkcja przejścia, charakterystyka częstotliwościowa |
 | $h[n]$ | odpowiedź impulsowa |
 | $B$ | rozmiar bloku przetwarzania [próbki] |
 | $M$ | długość filtru FIR [współczynniki] |

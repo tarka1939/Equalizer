@@ -60,7 +60,7 @@ Ranked by value. Section numbers refer to the thesis chapters.
 5. **Don't boost narrow interference dips, 6.4.** Toole 13.1: a narrow dip is local cancellation, and boosting it adds a resonance that is heard everywhere else. That supports the inverse mode's notch protection (`find_notches`), which the thesis can cite. **But** the parametric solver keeps any filter that fills a dip of 1 dB or more (`MIN_DIP_DB`), which goes the other way (see 3.2 below). Describe that honestly or change it.
 
 6. **Target curve, 2.8.**
-   - Already supported by olive2013 and toole2018.
+   - Already supported by toole2018 and toole2026 (olive2013 dropped: not read in full).
    - Toole 3rd ed. 12.3 and 13.3 add the reasoning: a flat-on-axis loudspeaker *always* produces a downward-tilted room curve. A flat room-curve target therefore means too little bass and too much treble. The ITU/EBU flat targets are off by about 0.4 dB/octave.
    - Toole also explains the bass preference: listening is quieter than mixing, and the equal-loudness contours apply.
    - Adding one or two sentences would strengthen the "nachylona krzywa" option and the default choice.
