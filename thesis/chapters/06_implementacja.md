@@ -429,8 +429,8 @@ Okno główne ma trzy karty:
   do demona, własnego APO lub Equalizer APO.
 
 Rysunek 6.4 przedstawia kartę Measure & Test z otwartą sesją pomiarową: po
-lewej kolejne kroki sesji, po prawej lista przebiegów i raport wybranego z nich
-- porównanie trzech metod pomiaru (sweep, MLS, szum różowy) dla jednego
+lewej kolejne kroki sesji, po prawej lista przebiegów i raport wybranego z nich -
+porównanie trzech metod pomiaru (sweep, MLS, szum różowy) dla jednego
 głośnika, różnice między metodami oraz koherencję pomiaru szumem.
 
 ![Rys. 6.4. Karta Measure & Test: raport porównania metod pomiaru z sesji testowej](figures/out/gui_measure.png){width=100%}
