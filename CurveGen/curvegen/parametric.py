@@ -126,7 +126,7 @@ from .response import DEFAULT_SAMPLE_RATE, cascade_peak_db, evaluate_eq_response
 
 # ── Defaults ──────────────────────────────────────────────────────────────────
 
-DEFAULT_FILTERS: int = 15
+DEFAULT_FILTERS: int = 20
 DEFAULT_Q_RANGE: Tuple[float, float] = (0.5, 12.0)
 DEFAULT_FREQ_RANGE: Tuple[float, float] = (20.0, 20000.0)
 

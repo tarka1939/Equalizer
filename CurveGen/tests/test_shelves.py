@@ -77,7 +77,7 @@ def test_the_live_room_beats_the_graphic_eq_without_a_cancelling_pair(tmp_path):
     curve = parametric.compute_parametric_correction(f, db, sample_rate=SR)
     assert flatness(f, db, curve) < graphic_flatness(f, db)          # L3.4
     assert not cancelling_pairs(curve), cancelling_pairs(curve)
-    assert len(curve) <= parametric.DEFAULT_FILTERS == 15
+    assert len(curve) <= parametric.DEFAULT_FILTERS == 20
 
 
 def test_a_treble_shelf_is_fitted_with_a_shelf(tmp_path):

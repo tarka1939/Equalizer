@@ -909,6 +909,9 @@ smooth_octave               optional Harman)       joint refine of
   +5 dB przy 52 Hz, wewnątrz zakresu głośnika od 45 Hz). Półki wygrywają na
   szerokich kształtach (`tests/test_shelves.py`: półka -6 dB w górze); na
   tamtym pomieszczeniu same filtry szczytowe dały płaściej.
+  Od 2026-12-08 domyślnie jest 20, na życzenie użytkownika (to górna
+  granica, więc dopasowanie, które potrzebuje mniej, nadal daje mniej);
+  jeszcze niezmierzone na żywo.
 
   *(Uwaga historyczna: krok odniesienia miał kiedyś błąd znaku — `-=` zamiast
   `+=` — który sprawiał, że korekcja każdego pasma na prawdziwych pomiarach
