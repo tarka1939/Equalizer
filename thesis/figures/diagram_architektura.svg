@@ -55,10 +55,10 @@
   <text class="s" x="450" y="400" text-anchor="middle">bez alokacji i blokad na ścieżce audio</text>
 
   <!-- daemon -->
-  <rect class="box" x="490" y="200" width="390" height="70" rx="8"/>
-  <text class="t" x="685" y="225" text-anchor="middle">eq-daemon (C++17)</text>
-  <text class="s" x="685" y="245" text-anchor="middle">serwer IPC JSON-line + backend audio</text>
-  <text class="s" x="685" y="262" text-anchor="middle">PipeWire (Linux) / most WASAPI (Windows)</text>
+  <rect class="box" x="490" y="200" width="365" height="70" rx="8"/>
+  <text class="t" x="672" y="225" text-anchor="middle">eq-daemon (C++17)</text>
+  <text class="s" x="672" y="245" text-anchor="middle">serwer IPC JSON-line + backend audio</text>
+  <text class="s" x="672" y="262" text-anchor="middle">PipeWire (Linux) / most WASAPI (Windows)</text>
 
   <!-- APO -->
   <rect class="box" x="20" y="200" width="390" height="70" rx="8"/>
@@ -74,7 +74,7 @@
   <text class="l" x="288" y="178" text-anchor="middle">apo_preset.json</text>
   <text class="l" x="288" y="191" text-anchor="middle">(preset v2)</text>
   <path class="ln" d="M215,270 L330,298"/>
-  <path class="ln" d="M685,270 L570,298"/>
+  <path class="ln" d="M672,270 L570,298"/>
   <text class="l" x="450" y="290" text-anchor="middle">oba hosty linkują ten sam rdzeń</text>
 
   <!-- audio path -->
@@ -91,6 +91,8 @@
   <path class="ln" d="M145,460 L300,412"/>
   <path class="ln" d="M450,410 L450,458"/>
   <path class="ln" d="M575,500 L628,500"/>
+  <path class="ln" style="stroke-dasharray:5 3" d="M868,140 L868,440 L540,440 L540,458"/>
+  <text class="l" x="700" y="434" text-anchor="middle">dźwięk przetworzony przez Equalizer APO</text>
   <path class="ln" d="M880,480 L893,480 L893,-12 L450,-12 L450,18"/>
   <text class="l" x="520" y="-17" text-anchor="middle">nagranie z mikrofonu → CurveGen (odpowiedź impulsowa, charakterystyka)</text>
   </g>
