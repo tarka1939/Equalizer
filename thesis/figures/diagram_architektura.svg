@@ -16,21 +16,21 @@
   <rect width="900" height="590" fill="#fff"/>
   <g transform="translate(0,30)">
 
-  <!-- CurveGen -->
-  <rect class="box" x="20" y="20" width="260" height="120" rx="8"/>
-  <text class="t" x="150" y="45" text-anchor="middle">CurveGen (Python)</text>
-  <text class="s" x="150" y="67" text-anchor="middle">pomiar: sweep / MLS / szum H1</text>
-  <text class="s" x="150" y="85" text-anchor="middle">solver graficzny i parametryczny</text>
-  <text class="s" x="150" y="103" text-anchor="middle">projekt warstw EQ, FIR minimalnofazowy</text>
-  <text class="s" x="150" y="121" text-anchor="middle">eksport: Equalizer APO, preset JSON</text>
-
   <!-- GUI -->
+  <rect class="box" x="20" y="20" width="260" height="120" rx="8"/>
+  <text class="t" x="150" y="45" text-anchor="middle">GUI (C#, Avalonia)</text>
+  <text class="s" x="150" y="67" text-anchor="middle">karta Equalizer: 10 suwaków</text>
+  <text class="s" x="150" y="85" text-anchor="middle">karta Measure &amp; Test: testy L2 / L3</text>
+  <text class="s" x="150" y="103" text-anchor="middle">karta EQ: projekt warstwowy</text>
+  <text class="s" x="150" y="121" text-anchor="middle">zasady bezpieczeństwa poziomu</text>
+
+  <!-- CurveGen -->
   <rect class="box" x="320" y="20" width="260" height="120" rx="8"/>
-  <text class="t" x="450" y="45" text-anchor="middle">GUI (C#, Avalonia)</text>
-  <text class="s" x="450" y="67" text-anchor="middle">karta Equalizer: 10 suwaków</text>
-  <text class="s" x="450" y="85" text-anchor="middle">karta Measure &amp; Test: testy L2 / L3</text>
-  <text class="s" x="450" y="103" text-anchor="middle">karta EQ: projekt warstwowy</text>
-  <text class="s" x="450" y="121" text-anchor="middle">zasady bezpieczeństwa poziomu</text>
+  <text class="t" x="450" y="45" text-anchor="middle">CurveGen (Python)</text>
+  <text class="s" x="450" y="67" text-anchor="middle">pomiar: sweep / MLS / szum H1</text>
+  <text class="s" x="450" y="85" text-anchor="middle">solver graficzny i parametryczny</text>
+  <text class="s" x="450" y="103" text-anchor="middle">projekt warstw EQ, FIR minimalnofazowy</text>
+  <text class="s" x="450" y="121" text-anchor="middle">eksport: Equalizer APO, preset JSON</text>
 
   <!-- Equalizer APO external -->
   <rect class="ext" x="620" y="20" width="260" height="120" rx="8"/>
@@ -41,10 +41,10 @@
   <text class="s" x="750" y="121" text-anchor="middle">krzywych CurveGen (L2)</text>
 
   <!-- arrows top row -->
-  <path class="ln" d="M320,70 L282,70"/>
+  <path class="ln" d="M280,70 L318,70"/>
   <text class="l" x="301" y="62" text-anchor="middle">CLI</text>
-  <path class="ln" d="M110,140 C110,172 700,168 745,142"/>
-  <text class="l" x="755" y="168" text-anchor="middle">config.txt (Filter:, GraphicEQ:, Channel:)</text>
+  <path class="ln" d="M520,140 C530,172 700,170 745,142"/>
+  <text class="l" x="755" y="177" text-anchor="middle">config.txt (Filter:, GraphicEQ:, Channel:)</text>
 
   <!-- DSP core -->
   <rect class="core" x="250" y="300" width="400" height="110" rx="8"/>
@@ -91,7 +91,7 @@
   <path class="ln" d="M145,460 L300,412"/>
   <path class="ln" d="M450,410 L450,458"/>
   <path class="ln" d="M575,500 L628,500"/>
-  <path class="ln" d="M880,480 L893,480 L893,-12 L150,-12 L150,18"/>
+  <path class="ln" d="M880,480 L893,480 L893,-12 L450,-12 L450,18"/>
   <text class="l" x="520" y="-17" text-anchor="middle">nagranie z mikrofonu → CurveGen (odpowiedź impulsowa, charakterystyka)</text>
   </g>
 </svg>
