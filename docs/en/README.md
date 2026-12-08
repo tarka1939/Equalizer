@@ -138,6 +138,34 @@ By hand: `dist\bin\eq-daemon.exe --source "CABLE Input" --sink "<DAC>"
 [--preset curve.json]`, and `eq-curvegen send --preset curve.json` (then
 `set_enabled true`, as `send` leaves a bypassed daemon bypassed).
 
+## Windows: the in-repo APO for everyday use
+
+The project's own APO runs inside the Windows audio engine, with no virtual
+cable and no extra buffer. `installer\install_apo.ps1` installs it on one
+playback device and leaves it there across reboots;
+`installer\uninstall_apo.ps1` puts everything back.
+
+```powershell
+.\build.ps1                                         # dist\apo\Equalizer.dll
+.\installer\install_apo.ps1 -List                   # devices, read-only
+.\installer\install_apo.ps1 -Device "Speakers" -DryRun
+Start-Process powershell -Verb RunAs -ArgumentList '-NoProfile -ExecutionPolicy Bypass -File "<repo>\installer\install_apo.ps1" -Device "Speakers"'
+```
+
+It copies the DLL to `C:\Program Files\SystemEqualizer\`, registers it,
+sets the device's stream-effect slot (`{d04e05a6-...},5`) to our CLSID (the
+key's values saved first, under `%ProgramData%\SystemEqualizer\install\`),
+lets local users write `%ProgramData%\SystemEqualizer\` and restarts
+Windows Audio. Windows loads an unsigned APO only with
+`DisableProtectedAudioDG = 1`; if it is not set already (Equalizer APO's
+installer sets it), the script stops unless given
+`-AllowUnprotectedAudioDG`, and the uninstaller puts the old value back.
+Whatever held the slot before (a vendor effect, Equalizer APO) is off until
+uninstall. The curve is `%ProgramData%\SystemEqualizer\apo_preset.json`:
+the GUI's **EQ** tab writes it (**Apply to Windows APO**); without it the
+APO plays its built-in default curve. `Equalizer\tests\live\host_l4.ps1`
+is the measured test of the same install, which undoes itself.
+
 ## Offline validation via Equalizer APO
 
 The in-repo Windows APO and daemon both have known gaps that make them
@@ -406,7 +434,7 @@ Equalizer/
 │   ├── en/                 # This documentation (English)
 │   ├── pl/                 # The same, in Polish
 │   └── diagrams/
-├── installer/              # Windows INF files
+├── installer/              # install_apo.ps1 / uninstall_apo.ps1 (the in-repo APO, for everyday use); INF files
 ├── shared/
 │   └── preset_schema.json  # JSON Schema for preset files
 ├── Tools/WavEqTest.cpp     # Standalone WAV processor

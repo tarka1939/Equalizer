@@ -143,6 +143,36 @@ Ręcznie: `dist\bin\eq-daemon.exe --source "CABLE Input" --sink "<DAC>"
 [--preset krzywa.json]` i `eq-curvegen send --preset krzywa.json` (potem
 `set_enabled true`, bo `send` zostawia demona w obejściu w obejściu).
 
+## Windows: własne APO do codziennego użytku
+
+Własne APO projektu działa wewnątrz silnika audio Windows, bez wirtualnego
+kabla i dodatkowego bufora. `installer\install_apo.ps1` instaluje je na
+jednym urządzeniu odtwarzającym i zostawia na stałe, także po restarcie;
+`installer\uninstall_apo.ps1` przywraca wszystko.
+
+```powershell
+.\build.ps1                                         # dist\apo\Equalizer.dll
+.\installer\install_apo.ps1 -List                   # urządzenia, tylko odczyt
+.\installer\install_apo.ps1 -Device "Głośniki" -DryRun
+Start-Process powershell -Verb RunAs -ArgumentList '-NoProfile -ExecutionPolicy Bypass -File "<repo>\installer\install_apo.ps1" -Device "Głośniki"'
+```
+
+Skrypt kopiuje DLL do `C:\Program Files\SystemEqualizer\`, rejestruje ją,
+wpisuje nasz CLSID do slotu efektu strumienia urządzenia
+(`{d04e05a6-...},5`; wartości klucza zapisuje wcześniej w
+`%ProgramData%\SystemEqualizer\install\`), pozwala lokalnym użytkownikom
+zapisywać w `%ProgramData%\SystemEqualizer\` i restartuje usługę Windows
+Audio. Windows ładuje niepodpisane APO tylko przy
+`DisableProtectedAudioDG = 1`; jeśli ta wartość nie jest już ustawiona
+(ustawia ją instalator Equalizer APO), skrypt zatrzymuje się, chyba że
+podano `-AllowUnprotectedAudioDG`, a deinstalator przywraca poprzednią
+wartość. To, co wcześniej zajmowało slot (efekt producenta, Equalizer APO),
+jest wyłączone do deinstalacji. Krzywą jest
+`%ProgramData%\SystemEqualizer\apo_preset.json`: zapisuje go karta **EQ**
+w GUI (**Apply to Windows APO**); bez niego APO gra wbudowaną krzywą
+domyślną. `Equalizer\tests\live\host_l4.ps1` jest zmierzonym testem tej
+samej instalacji, który sam ją cofa.
+
 ## Walidacja offline przez Equalizer APO
 
 Repozytoryjne APO dla Windows i demon mają znane luki, które dziś
@@ -421,7 +451,7 @@ Equalizer/
 │   ├── en/                 # Ta dokumentacja (po angielsku)
 │   ├── pl/                 # To samo po polsku
 │   └── diagrams/
-├── installer/              # Pliki INF dla Windows
+├── installer/              # install_apo.ps1 / uninstall_apo.ps1 (własne APO do codziennego użytku); pliki INF
 ├── shared/
 │   └── preset_schema.json  # Schemat JSON plików presetów
 ├── Tools/WavEqTest.cpp     # Samodzielny procesor WAV

@@ -271,15 +271,15 @@ bin\WavEqTest.exe
     Runs a WAV file through the 10-band EQ, offline.
 
 bin\eq-daemon.exe
-    The audio daemon. On Windows its audio backend is still a stub: it
-    starts and exits. It works on Linux (PipeWire).
+    The audio daemon: a PipeWire filter on Linux; on Windows a bridge from
+    a (virtual cable's) output to your DAC (--source / --sink; --list-devices).
 
 apo\Equalizer.dll
-    The in-repo APO. NOT installed: registering it changes the system's
-    audio processing, needs administrator rights, and needs care (unsigned
-    APOs, protected audio). Follow docs\en\LOCAL_TEST_GUIDE.md and read
-    docs\en\REPORT_APO_INSTALL_ATTEMPTS.md first. Equalizer APO
-    (equalizerapo.com) is the tested route on Windows today.
+    The in-repo APO. NOT installed by build.ps1: registering it changes the
+    system's audio processing and needs administrator rights. To use it:
+    ..\installer\install_apo.ps1 -List, then -Device "<name>" (elevated;
+    -DryRun first); ..\installer\uninstall_apo.ps1 puts everything back.
+    See docs\en\README.md, "Windows: the in-repo APO for everyday use".
 
 Docs: docs\en\README.md (English), docs\pl\README.md (Polski).
 "@
