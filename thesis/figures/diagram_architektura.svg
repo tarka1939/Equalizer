@@ -1,4 +1,4 @@
-<svg viewBox="0 0 900 620" width="900" height="620" xmlns="http://www.w3.org/2000/svg" font-family="Arial, sans-serif">
+<svg viewBox="0 0 900 540" width="900" height="540" xmlns="http://www.w3.org/2000/svg" font-family="Arial, sans-serif">
   <defs>
     <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
       <path d="M0,0 L10,5 L0,10 z" fill="#333"/>
@@ -7,95 +7,91 @@
       .box{fill:#fff;stroke:#1f4e79;stroke-width:1.6}
       .core{fill:#e8eef6;stroke:#1f4e79;stroke-width:2}
       .ext{fill:#f4f4f4;stroke:#888;stroke-width:1.2;stroke-dasharray:5 3}
+      .frame{fill:#fafbfd;stroke:#9aa9bb;stroke-width:1.2;stroke-dasharray:2 3}
       .t{font-size:15px;font-weight:bold;fill:#1a1a1a}
       .s{font-size:12px;fill:#444}
       .l{font-size:11.5px;fill:#7a3a00}
+      .f{font-size:11.5px;fill:#4a5a6e;font-style:italic}
       .ln{stroke:#333;stroke-width:1.4;fill:none;marker-end:url(#a)}
+      .bus{stroke:#333;stroke-width:1.4;fill:none}
     </style>
   </defs>
-  <rect width="900" height="620" fill="#fff"/>
-  <g transform="translate(0,58)">
+  <rect width="900" height="540" fill="#fff"/>
 
-  <!-- GUI -->
-  <rect class="box" x="20" y="20" width="260" height="120" rx="8"/>
-  <text class="t" x="150" y="45" text-anchor="middle">GUI (C#, Avalonia)</text>
-  <text class="s" x="150" y="67" text-anchor="middle">karta Equalizer: 10 suwaków</text>
-  <text class="s" x="150" y="85" text-anchor="middle">karta Measure &amp; Test: testy L2 / L3</text>
-  <text class="s" x="150" y="103" text-anchor="middle">karta EQ: projekt warstwowy</text>
-  <text class="s" x="150" y="121" text-anchor="middle">zasady bezpieczeństwa poziomu</text>
+  <!-- tor dźwięku: jeden z trzech silników -->
+  <rect class="frame" x="30" y="205" width="840" height="200" rx="10"/>
 
-  <!-- CurveGen -->
-  <rect class="box" x="320" y="20" width="260" height="120" rx="8"/>
-  <text class="t" x="450" y="45" text-anchor="middle">CurveGen (Python)</text>
-  <text class="s" x="450" y="67" text-anchor="middle">pomiar: sweep / MLS / szum H1</text>
-  <text class="s" x="450" y="85" text-anchor="middle">solver graficzny i parametryczny</text>
-  <text class="s" x="450" y="103" text-anchor="middle">projekt warstw EQ, FIR minimalnofazowy</text>
-  <text class="s" x="450" y="121" text-anchor="middle">eksport: Equalizer APO, preset JSON</text>
+  <!-- sterowanie: GUI i CurveGen -->
+  <rect class="box" x="45" y="45" width="300" height="105" rx="8"/>
+  <text class="t" x="195" y="69" text-anchor="middle">GUI (C#, Avalonia)</text>
+  <text class="s" x="195" y="90" text-anchor="middle">karta Equalizer: 10 suwaków</text>
+  <text class="s" x="195" y="107" text-anchor="middle">karta Measure &amp; Test: testy L2 / L3</text>
+  <text class="s" x="195" y="124" text-anchor="middle">karta EQ: projekt warstwowy</text>
+  <text class="s" x="195" y="141" text-anchor="middle">zasady bezpieczeństwa poziomu</text>
 
-  <!-- Equalizer APO external -->
-  <rect class="ext" x="620" y="20" width="260" height="120" rx="8"/>
-  <text class="t" x="750" y="45" text-anchor="middle">Equalizer APO</text>
-  <text class="s" x="750" y="67" text-anchor="middle">zewnętrzny korektor systemowy</text>
-  <text class="s" x="750" y="85" text-anchor="middle">(Windows), czyta config.txt</text>
-  <text class="s" x="750" y="103" text-anchor="middle">wzorzec do weryfikacji</text>
-  <text class="s" x="750" y="121" text-anchor="middle">krzywych CurveGen (L2)</text>
+  <rect class="box" x="555" y="45" width="300" height="105" rx="8"/>
+  <text class="t" x="705" y="69" text-anchor="middle">CurveGen (Python)</text>
+  <text class="s" x="705" y="90" text-anchor="middle">pomiar: sweep / MLS / szum H1</text>
+  <text class="s" x="705" y="107" text-anchor="middle">solver graficzny i parametryczny</text>
+  <text class="s" x="705" y="124" text-anchor="middle">projekt warstw EQ, FIR minimalnofazowy</text>
+  <text class="s" x="705" y="141" text-anchor="middle">eksport: Equalizer APO, preset JSON</text>
 
-  <!-- arrows top row -->
-  <path class="ln" d="M280,70 L318,70"/>
-  <text class="l" x="301" y="62" text-anchor="middle">CLI</text>
-  <path class="ln" d="M520,140 C530,172 700,170 745,142"/>
-  <text class="l" x="755" y="177" text-anchor="middle">config.txt (Filter:, GraphicEQ:, Channel:)</text>
+  <path class="ln" d="M345,97 L553,97"/>
+  <text class="l" x="449" y="90" text-anchor="middle">CLI (raport --json)</text>
 
-  <!-- DSP core -->
-  <rect class="core" x="250" y="300" width="400" height="110" rx="8"/>
-  <text class="t" x="450" y="326" text-anchor="middle">Rdzeń DSP (C++17, biblioteka statyczna)</text>
-  <text class="s" x="450" y="348" text-anchor="middle">EqPipeline = PartitionedConvolver (FIR do 65536 wsp.)</text>
-  <text class="s" x="450" y="366" text-anchor="middle">+ FilterBank (do 128 biquadów, 8 typów, double)</text>
-  <text class="s" x="450" y="384" text-anchor="middle">PresetFile: ścisły parser presetu v1 / v2</text>
-  <text class="s" x="450" y="400" text-anchor="middle">bez alokacji i blokad na ścieżce audio</text>
+  <!-- szyna krzywej do silników -->
+  <path class="bus" d="M195,150 L195,182"/>
+  <path class="bus" d="M705,150 L705,182"/>
+  <path class="bus" d="M170,182 L730,182"/>
+  <text class="l" x="450" y="176" text-anchor="middle">krzywa korekcji (z GUI albo z CurveGen)</text>
+  <path class="ln" d="M170,182 L170,238"/>
+  <path class="ln" d="M450,182 L450,238"/>
+  <path class="ln" d="M730,182 L730,238"/>
+  <text class="l" x="177" y="226">config.txt</text>
+  <text class="l" x="457" y="226">apo_preset.json</text>
+  <text class="l" x="737" y="226">IPC: set_filters…</text>
 
-  <!-- daemon -->
-  <rect class="box" x="490" y="200" width="365" height="70" rx="8"/>
-  <text class="t" x="672" y="225" text-anchor="middle">eq-daemon (C++17)</text>
-  <text class="s" x="672" y="245" text-anchor="middle">serwer IPC JSON-line + backend audio</text>
-  <text class="s" x="672" y="262" text-anchor="middle">PipeWire (Linux) / most WASAPI (Windows)</text>
 
-  <!-- APO -->
-  <rect class="box" x="20" y="200" width="390" height="70" rx="8"/>
-  <text class="t" x="215" y="225" text-anchor="middle">Equalizer.dll - własne APO (C++)</text>
-  <text class="s" x="215" y="245" text-anchor="middle">obiekt COM ładowany przez audiodg.exe</text>
-  <text class="s" x="215" y="262" text-anchor="middle">krzywa z pliku apo_preset.json</text>
+  <rect class="ext" x="45" y="240" width="250" height="72" rx="8"/>
+  <text class="t" x="170" y="264" text-anchor="middle">Equalizer APO</text>
+  <text class="s" x="170" y="283" text-anchor="middle">zewnętrzny korektor systemowy</text>
+  <text class="s" x="170" y="300" text-anchor="middle">wzorzec do weryfikacji (L2)</text>
 
-  <path class="ln" d="M450,140 L560,198"/>
-  <path class="ln" d="M265,140 L520,198"/>
-  <text class="l" x="572" y="193">IPC: set_filters, set_fir… (GUI; CurveGen: send)</text>
-  <path class="ln" d="M215,140 L215,198"/>
-  <path class="ln" d="M360,140 L360,198"/>
-  <text class="l" x="288" y="178" text-anchor="middle">apo_preset.json</text>
-  <text class="l" x="288" y="191" text-anchor="middle">(preset v2)</text>
-  <path class="ln" d="M215,270 L330,298"/>
-  <path class="ln" d="M672,270 L570,298"/>
-  <text class="l" x="450" y="290" text-anchor="middle">oba hosty linkują ten sam rdzeń</text>
+  <rect class="box" x="325" y="240" width="250" height="72" rx="8"/>
+  <text class="t" x="450" y="264" text-anchor="middle">Equalizer.dll - własne APO</text>
+  <text class="s" x="450" y="283" text-anchor="middle">obiekt COM w audiodg.exe</text>
+  <text class="s" x="450" y="300" text-anchor="middle">(Windows)</text>
 
-  <!-- audio path -->
-  <rect class="ext" x="20" y="460" width="250" height="80" rx="8"/>
-  <text class="t" x="145" y="486" text-anchor="middle">Aplikacje (odtwarzacz)</text>
-  <text class="s" x="145" y="506" text-anchor="middle">dźwięk całego systemu</text>
-  <rect class="ext" x="325" y="460" width="250" height="80" rx="8"/>
-  <text class="t" x="450" y="486" text-anchor="middle">Przetwornik C/A, głośniki</text>
-  <text class="s" x="450" y="506" text-anchor="middle">pomieszczenie odsłuchowe</text>
-  <rect class="ext" x="630" y="460" width="250" height="80" rx="8"/>
-  <text class="t" x="755" y="486" text-anchor="middle">Mikrofon pomiarowy</text>
-  <text class="s" x="755" y="506" text-anchor="middle">akustyczne sprzężenie zwrotne</text>
+  <rect class="box" x="605" y="240" width="250" height="72" rx="8"/>
+  <text class="t" x="730" y="264" text-anchor="middle">eq-daemon</text>
+  <text class="s" x="730" y="283" text-anchor="middle">PipeWire (Linux) /</text>
+  <text class="s" x="730" y="300" text-anchor="middle">most WASAPI (Windows)</text>
 
-  <path class="ln" d="M145,460 L300,412"/>
-  <path class="ln" d="M450,410 L450,458"/>
-  <path class="ln" d="M575,500 L628,500"/>
-  <path class="ln" style="stroke-dasharray:5 3" d="M868,140 L868,440 L540,440 L540,458"/>
-  <text class="l" x="700" y="434" text-anchor="middle">dźwięk przetworzony przez Equalizer APO</text>
-  <path class="ln" d="M150,20 L150,-8 L750,-8 L750,18"/>
-  <text class="l" x="462" y="-13">config.txt: Include: live_test.txt (testy L2 / L3, z kopią zapasową)</text>
-  <path class="ln" d="M880,480 L893,480 L893,-40 L450,-40 L450,18"/>
-  <text class="l" x="520" y="-45" text-anchor="middle">nagranie z mikrofonu → CurveGen (odpowiedź impulsowa, charakterystyka)</text>
-  </g>
+  <path class="bus" d="M450,312 L450,326"/>
+  <path class="bus" d="M730,312 L730,326"/>
+  <rect class="core" x="325" y="326" width="530" height="52" rx="8"/>
+  <text class="t" x="590" y="347" text-anchor="middle">Rdzeń DSP (C++17), wspólny dla obu hostów</text>
+  <text class="s" x="590" y="367" text-anchor="middle">EqPipeline = FIR (PartitionedConvolver) + FilterBank (do 128 biquadów)</text>
+
+  <text class="f" x="45" y="345">tor dźwięku przechodzi</text>
+  <text class="f" x="45" y="361">przez jeden z silników</text>
+
+  <!-- tor dźwięku -->
+  <rect class="ext" x="45" y="440" width="250" height="75" rx="8"/>
+  <text class="t" x="170" y="470" text-anchor="middle">Aplikacje (odtwarzacz)</text>
+  <text class="s" x="170" y="490" text-anchor="middle">dźwięk całego systemu</text>
+
+  <rect class="ext" x="325" y="440" width="250" height="75" rx="8"/>
+  <text class="t" x="450" y="470" text-anchor="middle">Przetwornik C/A, głośniki</text>
+  <text class="s" x="450" y="490" text-anchor="middle">pomieszczenie odsłuchowe</text>
+
+  <rect class="ext" x="605" y="440" width="250" height="75" rx="8"/>
+  <text class="t" x="730" y="470" text-anchor="middle">Mikrofon pomiarowy</text>
+  <text class="s" x="730" y="490" text-anchor="middle">akustyczne sprzężenie zwrotne</text>
+
+  <path class="ln" d="M170,440 L170,407"/>
+  <path class="ln" d="M450,405 L450,438"/>
+  <path class="ln" d="M575,477 L603,477"/>
+  <path class="ln" d="M855,477 L885,477 L885,22 L705,22 L705,43"/>
+  <text class="l" x="878" y="16" text-anchor="end">nagranie z mikrofonu → CurveGen (odpowiedź impulsowa, charakterystyka)</text>
 </svg>
