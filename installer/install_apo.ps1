@@ -34,8 +34,9 @@
        {d04e05a6-594b-4fb6-a80d-01af5eed7d1d},5
      to our CLSID. Whatever was there (a vendor effect, Equalizer APO's
      pre-mix APO) is off until uninstall. Only this one slot: putting the APO
-     in the mode slot (,6) as well applies the curve twice (F18). Every value
-     of the key is saved first (vm\windows\set_fx.ps1).
+     in the mode slot (,6) as well applies the curve twice (measured as
+     variant sfx_mfx, TEST_RESULTS.md). Every value of the key is saved first
+     (vm\windows\set_fx.ps1).
   C. Creates %ProgramData%\SystemEqualizer\ and lets local users modify it,
      so the GUI can write apo_preset.json without admin rights.
   D. Only with -AllowUnprotectedAudioDG, and only if it is not already 1:
