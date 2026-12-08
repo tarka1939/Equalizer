@@ -18,8 +18,8 @@ zbudować i przetestować niezależnie:
 - **CurveGen** (`CurveGen/`, Python) - pomiar, analiza, generowanie korekcji,
   eksport i narzędzia testów na żywo; dostępny jako polecenie `eq-curvegen` i
   zestaw skryptów.
-- **GUI** (`GUI/`, C#/Avalonia) - cienki klient, który uruchamia narzędzia
-  CurveGen, rysuje ich raporty i steruje demonem; sam nie zawiera kodu DSP.
+- **GUI** (`GUI/`, C#/Avalonia) - klient umożliwiający uruchomienie narzędzi
+  CurveGen z przystępnego interfejsu, rysuje ich raporty i steruje demonem; sam nie zawiera kodu DSP.
 
 ![Rys. 5.1. Moduły systemu i przepływ danych między nimi](figures/out/diagram_architektura.png){width=100%}
 
@@ -75,15 +75,15 @@ Współczynniki FIR nie niosą informacji o częstotliwości próbkowania, a są
 poprawne tylko dla tej, dla której je zaprojektowano. Dlatego preset zapisuje
 ją jawnie, a każdy odbiorca (demon, APO, `eq-curvegen send`, GUI) odrzuca FIR
 przeznaczony dla innej częstotliwości niż bieżąca częstotliwość strumienia.
-Przykładowy preset zawiera załącznik B.
+Przykładowy preset zawiera [załącznik B](#zalacznik-b).
 
 ## Protokół sterujący demona
 
 Demon udostępnia protokół JSON-line: każde polecenie i każda odpowiedź to
 jeden obiekt JSON w jednej linii zakończonej znakiem nowej linii. Transportem
 jest gniazdo domeny Unix (`/tmp/eq-daemon.sock`) w Linuksie i potok nazwany
-`\\.\pipe\eq-daemon` w Windows. Polecenia przedstawia tabela 5.1, a pełny opis
-- załącznik A.
+`\\.\pipe\eq-daemon` w Windows. Polecenia przedstawia tabela 5.1, a pełny opis -
+[załącznik A](#zalacznik-a).
 
 | Polecenie | Działanie |
 |---|---------|
@@ -129,8 +129,8 @@ priorytecie MMCSS „Pro Audio”), wątek sterujący wykonujący wszystkie
 operacje nie-RT oraz wątki komunikacji (serwer IPC demona albo obserwator pliku
 presetu w APO). Operacja `Prepare()`, która realokuje bufory, nigdy nie
 przebiega równolegle z przetwarzaniem: w APO wykonuje się w
-`LockForProcess()`, zanim silnik zacznie wywoływać `APOProcess()`, a w demonie
-- między strumieniami lub za uzgodnieniem, podczas którego wątek audio
+`LockForProcess()`, zanim silnik zacznie wywoływać `APOProcess()`, a w demonie -
+między strumieniami lub za uzgodnieniem, podczas którego wątek audio
 przechodzi w tryb przepustu.
 
 ## Integracja modułów w GUI

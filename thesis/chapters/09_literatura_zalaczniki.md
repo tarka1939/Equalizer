@@ -16,8 +16,9 @@
 | 6.1 | Demon jako most WASAPI |
 | 6.2 | Krzywa docelowa bez ograniczenia pasma i z wygaszeniem |
 | 6.3 | Pomieszczenie syntetyczne przed i po korekcji trzema solverami |
-| 6.4 | Karta Measure & Test: raport porównania metod pomiaru |
-| 6.5 | Karta EQ: warstwowy projekt korekcji |
+| 6.4 | Ograniczenie powyżej częstotliwości przejściowej (model) |
+| 6.5 | Karta Measure & Test: raport porównania metod pomiaru |
+| 6.6 | Karta EQ: warstwowy projekt korekcji |
 | 7.1 | Największy błąd silników względem modelu |
 | 7.2 | Pętla korekcji w pomieszczeniu rzeczywistym |
 
@@ -28,14 +29,15 @@
 | 3.1 | Porównanie istniejących rozwiązań z celem projektu |
 | 4.1 | Zastosowane technologie |
 | 5.1 | Polecenia protokołu sterującego eq-daemon |
-| 6.1 | Warstwy projektu korekcji |
+| 6.1 | Liczba wierszy kodu źródłowego według modułów |
+| 6.2 | Warstwy projektu korekcji |
 | 7.1 | Poziomy weryfikacji |
 | 7.2 | Testy automatyczne |
 | 7.3 | Pętla korekcji w pomieszczeniu rzeczywistym |
 | 7.4 | Wybrane defekty wykryte w testach na żywo |
 | 7.5 | Spełnienie wymagań |
 
-# Załącznik A: Protokół sterujący eq-daemon {.unnumbered}
+# Załącznik A: Protokół sterujący eq-daemon {#zalacznik-a .unnumbered}
 
 Każda wiadomość jest pojedynczym obiektem JSON w kodowaniu UTF-8 zakończonym
 znakiem nowej linii; linia może mieć do 4 MiB, co wystarcza na polecenie
@@ -80,7 +82,7 @@ Reguły:
 - Liczniki `underruns` / `overruns` (most WASAPI) pozwalają klientowi odrzucić
   pomiar wykonany w trakcie zakłócenia.
 
-# Załącznik B: Przykładowy preset w wersji 2 {.unnumbered}
+# Załącznik B: Przykładowy preset w wersji 2 {#zalacznik-b .unnumbered}
 
 ```
 {
@@ -104,7 +106,7 @@ jest opcjonalne; jego `sample_rate` musi być równe częstotliwości strumienia
 Ten sam plik przyjmuje demon (`eq-curvegen send`, `--preset`) i własne APO
 (`%ProgramData%\SystemEqualizer\apo_preset.json`).
 
-# Załącznik C: Budowanie i uruchomienie {.unnumbered}
+# Załącznik C: Budowanie i uruchomienie {#zalacznik-c .unnumbered}
 
 **Windows** (Visual Studio 2022 lub nowsze z MSVC i Windows SDK, .NET 8 SDK,
 Python 3.11+):

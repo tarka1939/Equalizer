@@ -71,6 +71,9 @@ oraz pomijania dołków interferencyjnych.
 
 ## Kierunki dalszego rozwoju
 
+- Powtórzenie pomiaru w pomieszczeniu rzeczywistym (podrozdział 7.5.1)
+  obecną wersją programu, najlepiej ze skalibrowanym mikrofonem: jedyny
+  taki przebieg wykonano jeszcze 10-pasmowym korektorem graficznym.
 - Dokończenie testów L7.5 (odzyskiwanie po odłączeniu urządzenia), L7.6
   (pełna pętla w GUI z demonem) i uruchamiania przy logowaniu.
 - Zmierzenie trybu FIR auto-EQ w pomieszczeniu i, jeśli wyniki to potwierdzą,

@@ -863,6 +863,8 @@ smooth_octave               optional Harman)       joint refine of
   0.43 dB, at a 1.5 dB deeper preamp (a +5 dB bell at 52 Hz, inside the
   speaker's 45 Hz range). Shelves win on broad shapes (`tests/test_shelves.py`:
   a -6 dB treble shelf); on that room the peaking-only fit was flatter.
+  Since 2026-12-08 the default is 20, at the user's request (the count is a
+  ceiling, so a fit that needs fewer still emits fewer); not measured live yet.
 
   *(Historical note: the reference step once had a sign bug — `-=` instead of
   `+=` — that made every band's correction saturate to the clip limit on

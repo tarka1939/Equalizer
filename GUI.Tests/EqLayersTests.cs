@@ -218,7 +218,7 @@ public class EqLayersTests : IDisposable
         Assert.Equal("autoeq", Sub(call));
         Assert.Equal(ir, FakeRunner.Arg(call, "--ir"));
         Assert.Equal("31", FakeRunner.Arg(call, "--bands"));
-        Assert.Equal("15", FakeRunner.Arg(call, "--filters"));
+        Assert.Equal("20", FakeRunner.Arg(call, "--filters"));
         Assert.NotNull(FakeRunner.Arg(call, "--max-gain"));
         Assert.EndsWith(Path.Combine("eq", "project.json"), FakeRunner.Arg(call, "--project"));
         Assert.DoesNotContain(call.Arguments, a => a.Contains("livetest") || a.Contains("capture"));
@@ -256,7 +256,7 @@ public class EqLayersTests : IDisposable
         Assert.DoesNotContain("--fir-max-hz", Assert.Single(_runner.Calls).Arguments);
 
         vm.Eq.AutoFirMode = false;
-        Assert.Equal(15, vm.Eq.AutoFilterCount);
+        Assert.Equal(20, vm.Eq.AutoFilterCount);
     }
 
     [Fact]
@@ -320,7 +320,7 @@ public class EqLayersTests : IDisposable
         _runner.Calls.Clear();
         vm.Eq.FitSmoothingIndex = 4;
         vm.Eq.AutoModeIndex = 0;
-        Assert.Equal(15, vm.Eq.AutoFilterCount);
+        Assert.Equal(20, vm.Eq.AutoFilterCount);
         await vm.Eq.AutoEqAsync();
         call = Assert.Single(_runner.Calls);
         Assert.Equal("parametric", FakeRunner.Arg(call, "--mode"));

@@ -1,10 +1,23 @@
 # IMPLEMENTACJA
 
 Rozdział opisuje implementację modułów w kolejności od rdzenia przetwarzania
-do interfejsu użytkownika. Kod źródłowy liczy ok. 34 tys. wierszy: rdzeń DSP
-ok. 4,8 tys., demon ok. 4,9 tys., APO ok. 3,2 tys. (bez dołączonej biblioteki
-KissFFT), GUI ok. 6,4 tys. i CurveGen ok. 15,4 tys. (łącznie z testami i
-narzędziami). Repozytorium jest zarządzane systemem Git; każda zmiana
+do interfejsu użytkownika. Tabela 6.1 podaje rozmiar kodu źródłowego (wiersze
+wraz z komentarzami, bez dołączonej biblioteki KissFFT). Kod produkcyjny
+liczy ok. 20,6 tys. wierszy, testy automatyczne ok. 14,8 tys.,
+a narzędzia pomiarowe CurveGen ok. 2,4 tys.
+
+| Moduł | Kod produkcyjny | Testy | Narzędzia | Razem |
+|----|---:|---:|---:|---:|
+| rdzeń DSP (C++) | 2 892 | 2 359 | - | 5 251 |
+| demon (C++) | 3 266 | 1 596 | - | 4 862 |
+| APO (C++) | 1 612 | 1 538 | - | 3 150 |
+| GUI (C#, XAML) | 6 389 | 2 203 | - | 8 592 |
+| CurveGen (Python) | 6 482 | 7 059 | 2 423 | 15 964 |
+| **razem** | **20 641** | **14 755** | **2 423** | **37 819** |
+
+: Tabela 6.1. Liczba wierszy kodu źródłowego według modułów
+
+Repozytorium jest zarządzane systemem Git; każda zmiana
 powstawała na osobnej gałęzi i trafiała do gałęzi głównej przez *pull request*.
 
 ## Rdzeń przetwarzania sygnałów
@@ -16,14 +29,16 @@ Klasa `DSP::FilterBank` przechowuje listę do 128 specyfikacji filtrów
 kanałów) i projektuje z nich współczynniki. Wzory ośmiu typów przepisano z
 kodu źródłowego Equalizer APO (`BiQuad.cpp`), a test
 `EveryType_IsEqualizerApoBiquad_AtEveryRate` porównuje wynik próbka po próbce
-z niezależną implementacją wzorcową przy 48, 96 i 192 kHz. Dzięki temu własny
+z niezależną implementacją wzorcową przy częstotliwościach próbkowania 48, 96
+i 192 kHz. Dzięki temu własny
 silnik projektu i Equalizer APO stosują dokładnie te same filtry, a konfiguracja
 zweryfikowana w jednym z nich jest wiarygodna w drugim.
 
 Metoda `SetFilters()` najpierw sprawdza całą listę (wartości skończone,
 długość, niepusta maska, zakresy wzmocnień) i przy dowolnym błędzie odrzuca ją
-w całości. Projekt współczynników odbywa się do tablicy nieaktywnej, po czym
-metoda `Publish()` udostępnia ją wątkowi audio jednym zapisem atomowym:
+w całości. Współczynniki nowej listy są obliczane w drugiej kopii tablicy,
+której wątek audio w tym czasie nie czyta; gotową tablicę metoda `Publish()`
+przekazuje mu jednym zapisem atomowym (tzw. podwójne buforowanie):
 
 ```cpp
 void FilterBank::Publish() noexcept {
@@ -107,7 +122,8 @@ ewentualne wartości NaN na zero.
 APO czyta preset z pliku, a parser działający wewnątrz systemowego procesu
 audio musi być odporny na dowolne dane wejściowe. `DSP::PresetFile` jest
 ścisłym parserem JSON napisanym bez zależności zewnętrznych: przestrzega
-gramatyki liczb i sekwencji ucieczki, odrzuca powtórzone klucze, dane po końcu
+gramatyki liczb i znaków specjalnych w napisach (zapisywanych z ukośnikiem
+wstecznym, np. `\"` - cudzysłów), odrzuca powtórzone klucze, dane po końcu
 dokumentu i zbyt głębokie zagnieżdżenie, nie zależy od ustawień regionalnych i
 sprawdza każde ograniczenie schematu. Plik niepoprawny w jakimkolwiek miejscu
 jest odrzucany w całości z podaniem ścieżki błędnego pola.
@@ -158,8 +174,28 @@ zapisu nawet kontu SYSTEM, więc skrypt instalacyjny otwiera go z uprawnieniami
 kopii zapasowej i przywracania, zapisując wcześniej wszystkie oryginalne
 wartości; wpisanie APO jednocześnie do slotu strumienia i trybu powoduje dwukrotne
 zastosowanie krzywej. Niepodpisane APO wymaga ponadto wyłączenia ochrony
-procesu `audiodg` (`DisableProtectedAudioDG`). Skrypt testowy
-`host_l4.ps1` wykonuje instalację, pomiar i pełne cofnięcie zmian.
+procesu `audiodg` (`DisableProtectedAudioDG`).
+
+Do stałego użytku służy skrypt `installer\install_apo.ps1`. Wybiera urządzenie
+odtwarzające po nazwie (`-List` pokazuje dostępne urządzenia i zawartość ich
+slotu efektu strumienia, `-DryRun` - plan bez zmian), kopiuje bibliotekę do
+`C:\Program Files\SystemEqualizer\`, do której zapisywać może tylko
+administrator (nikt inny nie podmieni więc kodu ładowanego przez
+`audiodg.exe`), rejestruje ją, zapisuje wszystkie wartości `FxProperties`
+urządzenia i dopiero wtedy wpisuje APO do slotu efektu strumienia, nadaje
+lokalnym użytkownikom prawo zapisu katalogu presetu i restartuje usługę audio.
+`DisableProtectedAudioDG` ustawia tylko na wyraźne żądanie
+(`-AllowUnprotectedAudioDG`), bo obniża ochronę silnika audio dla wszystkich
+APO; jeśli wartość jest już ustawiona (robi to instalator Equalizer APO), nie
+jest zmieniana. Instalacja przetrwa ponowne uruchomienie systemu, a krzywą
+zmienia się, zapisując preset - z karty EQ w GUI albo poleceniem
+`eq-curvegen layers --preset`. Efekt, który wcześniej zajmował slot (np.
+efekt producenta lub Equalizer APO), jest wyłączony do czasu deinstalacji;
+`installer\uninstall_apo.ps1` przywraca z kopii wartości wszystkich
+zmienionych urządzeń i `DisableProtectedAudioDG`, wyrejestrowuje APO i usuwa
+jego katalog. Skrypt testowy `host_l4.ps1` wykonuje tę samą instalację, mierzy
+jej efekt i cofa ją w całości; sam skrypt instalacyjny sprawdzono dotąd tylko
+w trybach bez zmian (`-List`, `-DryRun`).
 
 ### Obserwator pliku presetu
 
@@ -226,7 +262,7 @@ przetworniku.
 ![Rys. 6.1. Demon jako most WASAPI między kablem wirtualnym a przetwornikiem](figures/out/diagram_wasapi.png){width=100%}
 
 Przechwytywanie i odtwarzanie są taktowane dwoma niezależnymi zegarami, więc
-jeden zawsze jest nieco szybszy. Pomiędzy nimi stoi bufor dryfu
+jeden zawsze jest nieco szybszy. Pomiędzy nimi stoi bufor przesunięcia
 (`DriftBuffer`) utrzymujący docelowe wypełnienie (domyślnie 40 ms): przy
 nadmiarze ponad cel i zapas odrzuca próbki (*overrun*), a gdy się opróżni,
 odtwarza ciszę i napełnia się ponownie (*underrun*). Przechwytywanie
@@ -267,7 +303,10 @@ głośnik. Rysunek 6.2 pokazuje działanie reguły na modelu głośnika.
 
 ### Solver korekcji graficznej
 
-Korektor graficzny ma dziesięć filtrów szczytowych w stałych pasmach ISO, ze
+Korektor graficzny był pierwszym etapem projektu: jego ograniczenia
+pokazały, że potrzebne są filtry o swobodnie dobieranych parametrach (solver
+parametryczny) i filtr FIR (warstwa krzywej), opisane w kolejnych
+podrozdziałach. Ma dziesięć filtrów szczytowych w stałych pasmach ISO, ze
 wspólną dobrocią $Q = 1$. Naturalna implementacja - ustawienie wzmocnienia
 każdego pasma na odwrotność pomiaru w jego środku - jest błędna, ponieważ
 pasma o szerokości oktawy, oddalone o oktawę, silnie się nakładają. Na
@@ -289,6 +328,17 @@ Gaussa-Newtona względem dokładnej odpowiedzi kaskady; zbiega w czterech
 iteracjach. Do rozwiązania zadania z ograniczeniami użyto funkcji
 `scipy.optimize.lsq_linear` [@virtanen2020].
 
+Korektor graficzny w projekcie pozostał kaskadą sekcji dwukwadratowych, także
+jako warstwa `graphic` projektu warstwowego (tabela 6.2). Equalizer APO
+realizuje swoje polecenie `GraphicEQ` inaczej: jako filtr FIR o stałej
+długości 16 384 współczynników, minimalnofazowy (wyznaczany metodą
+składania cepstrum rzeczywistego z widma interpolowanego liniowo w decybelach
+po logarytmie częstotliwości), z oknem półkosinusowym i splatany jednolicie
+partycjonowanym splotem o bloku równym blokowi hosta [@eqapo_src]. Podobnie,
+filtrem FIR o tej samej długości wyznaczanym z cepstrum, projekt realizuje
+swoją warstwę krzywej; różni się oknem (wygaszenie tylko na końcu filtru) i
+stałym blokiem splotu $B = 256$ (podrozdział o warstwach).
+
 ### Solver parametryczny
 
 Mody pomieszczenia nie leżą w środkach pasm ISO, a wąski mod wymaga filtru o
@@ -303,7 +353,7 @@ wzmocnienie. Działa zachłannie z łącznym dopracowaniem:
    porównywalne;
 3. scala filtry o zbliżonych częstotliwościach i przycina zbędne;
 4. kończy, gdy kolejny filtr nie poprawia wyniku o zadany próg - liczba
-   filtrów (domyślnie 15) jest górną granicą, nie wartością docelową.
+   filtrów (domyślnie 20) jest górną granicą, nie wartością docelową.
 
 Reszta jest centrowana, ponieważ stałe przesunięcie w decybelach to głośność,
 a nie kształt. Wyjątkiem od kryterium zatrzymania są filtry wypełniające wąski
@@ -339,14 +389,25 @@ najwyżej 2 (`--above-max-q`), a podbicie każdego filtru, także półki górne
 wynosi co najwyżej +3 dB (`--above-max-boost`); ograniczenia narastają w
 ciągu jednej oktawy, by nie tworzyć progu. Solver dopasowuje wtedy dobroć i
 wzmocnienie jako ułamki wartości dopuszczalnych przy danej częstotliwości, a
-przy wyłączonej opcji wynik jest identyczny jak bez niej. Opcję sprawdzono
-testem na syntetycznym pomieszczeniu z kilkoma punktami odsłuchu: korekcja
-dopasowana w jednym punkcie, oceniana w pozostałych, była z ograniczeniem
-bliższa płaskiej powyżej 300 Hz, a w punkcie pomiaru poniżej 300 Hz prawie
-nie traciła. Efekt był wyraźny przy wygładzaniu zmiennym, które ukazuje
-odbicia w danym punkcie, a niewielki przy domyślnym wygładzaniu 1/3 oktawy.
-Pomiaru w rzeczywistym pomieszczeniu jeszcze nie wykonano, dlatego
-ograniczenie jest domyślnie wyłączone.
+przy wyłączonej opcji wynik jest identyczny jak bez niej.
+
+Opcję sprawdzono na syntetycznym pomieszczeniu z testu
+`tests/test_transition.py` (rysunek 6.4): dwa pomieszczenia (A i B), w każdym
+pięć punktów odsłuchu z tymi samymi modami i odbiciami o różnych
+opóźnieniach. Korekcję dopasowano w punkcie 0 przy wygładzaniu zmiennym i
+oceniono w pozostałych czterech. Bez ograniczenia korekcja odwzorowuje
+powyżej 300 Hz wąskie nierównomierności wynikające z odbić w punkcie pomiaru;
+z ograniczeniem powyżej ok. 600 Hz (koniec oktawy przejścia) zostają tylko
+szerokie, niewielkie podbicia i półka. W siedmiu z ośmiu pozostałych punktów
+odchylenie RMS w paśmie 300 Hz-16 kHz (wygładzanie 1/6 oktawy) zmalało,
+średnio z 2,24 do 2,06 dB; w jednym (A4) wzrosło z 1,41 do 1,55 dB. W samym
+punkcie pomiaru poniżej 300 Hz ograniczenie nie pogorszyło wyniku (RMS
+40-300 Hz przy wygładzaniu 1/24 oktawy 0,26 dB wobec 0,44 dB bez niego).
+Przy domyślnym wygładzaniu 1/3 oktawy, które usuwa większość śladów odbić,
+ograniczenie zmienia niewiele. Pomiaru w rzeczywistym pomieszczeniu jeszcze nie
+wykonano, dlatego ograniczenie jest domyślnie wyłączone.
+
+![Rys. 6.4. Ograniczenie powyżej częstotliwości przejściowej na pomieszczeniu syntetycznym: korekcja z punktu A0 bez ograniczenia i z nim (a) oraz odchylenie w pozostałych punktach odsłuchu (b) (model)](figures/out/rys_przejscie.png){width=100%}
 
 ### Warstwowy projekt korekcji
 
@@ -360,7 +421,7 @@ których odpowiedzi (w decybelach) się sumują:
 | `user` | dowolne filtry użytkownika, w tym półki narożne i strome LP / HP do 48 dB/okt. |
 | `curve` | dowolna krzywa jako punkty częstotliwość-wzmocnienie, realizowana jako minimalnofazowy FIR |
 
-: Tabela 6.1. Warstwy projektu korekcji
+: Tabela 6.2. Warstwy projektu korekcji
 
 Typy, których silnik nie ma bezpośrednio (np. półka określona częstotliwością
 narożną i nachyleniem albo filtr Butterwortha 48 dB/okt.), są rozwijane do
@@ -408,7 +469,9 @@ całości.
 ### Struktura
 
 GUI zbudowano w architekturze MVVM z biblioteką ReactiveUI. Widoki
-(`Views/`) są deklaracjami XAML z wiązaniami kompilowanymi, logika znajduje się
+(`Views/`) są deklaracjami XAML połączonymi z modelami widoku wiązaniami
+danych (w większości rozwiązywanymi w czasie działania, w dwóch miejscach
+kompilowanymi), logika znajduje się
 w modelach widoku (`ViewModels/`), a wszystko, co uruchamia proces, komunikuje
 się z demonem lub wyświetla okno dialogowe, jest dostępne przez interfejs
 (`IProcessRunner`, `IDaemonClient`, `IDialogService`, `IAutostart`). Usługi są
@@ -428,20 +491,20 @@ Okno główne ma trzy karty:
   zmierzonej, sumy warstw i przewidywanej oraz przyciskami zastosowania krzywej
   do demona, własnego APO lub Equalizer APO.
 
-Rysunek 6.4 przedstawia kartę Measure & Test z otwartą sesją pomiarową: po
-lewej kolejne kroki sesji, po prawej lista przebiegów i raport wybranego z nich
-- porównanie trzech metod pomiaru (sweep, MLS, szum różowy) dla jednego
+Rysunek 6.5 przedstawia kartę Measure & Test z otwartą sesją pomiarową: po
+lewej kolejne kroki sesji, po prawej lista przebiegów i raport wybranego z nich -
+porównanie trzech metod pomiaru (sweep, MLS, szum różowy) dla jednego
 głośnika, różnice między metodami oraz koherencję pomiaru szumem.
 
-![Rys. 6.4. Karta Measure & Test: raport porównania metod pomiaru z sesji testowej](figures/out/gui_measure.png){width=100%}
+![Rys. 6.5. Karta Measure & Test: raport porównania metod pomiaru z sesji testowej](figures/out/gui_measure.png){width=100%}
 
-Rysunek 6.5 przedstawia kartę EQ z projektem zbudowanym na pomiarze
+Rysunek 6.6 przedstawia kartę EQ z projektem zbudowanym na pomiarze
 pomieszczenia: dziesięć filtrów automatycznego korektora, trzy pasma korektora
 graficznego, dwa filtry użytkownika i trzypunktową krzywą. Wykresy pokazują
 wkład każdej warstwy i ich sumę oraz charakterystykę zmierzoną i
 przewidywaną po korekcji, a pod nimi - wygenerowaną konfigurację Equalizer APO.
 
-![Rys. 6.5. Karta EQ: warstwowy projekt korekcji z wykresami i wygenerowaną konfiguracją](figures/out/gui_eq.png){width=100%}
+![Rys. 6.6. Karta EQ: warstwowy projekt korekcji z wykresami i wygenerowaną konfiguracją](figures/out/gui_eq.png){width=100%}
 
 ### Bezpieczeństwo użytkownika
 

@@ -100,7 +100,8 @@ Equalizer/
 │   ├── en/                 # All documentation, English (README, ARCHITECTURE, test plans/results, ipc_protocol, vm, curvegen-tools, ...)
 │   ├── pl/                 # The same files in Polish -- keep in step with en/
 │   └── diagrams/           # SVGs the docs embed
-├── installer/                # Windows INF files
+├── installer/                # install_apo.ps1 / uninstall_apo.ps1: the in-repo APO on one device for everyday
+│                            # use (backups under %ProgramData%\SystemEqualizer\install\); INF files
 ├── shared/
 │   └── preset_schema.json  # JSON Schema for preset files
 ├── thesis/                 # The engineering thesis, Polish only: Pandoc markdown -> praca.docx + praca.pdf
@@ -366,7 +367,8 @@ English paths below; every file has a Polish twin under `docs/pl/`.
   (`flatten.passband_fit`), because a faded target is a cliff it spends a
   cancelling pair on (F23). It may also return LSC / HSC shelves
   (`ParametricCurve.types`): anything that turns its result into filters must
-  read the type, not assume PK. Default 15 filters.
+  read the type, not assume PK. Default 20 filters (`parametric.DEFAULT_FILTERS`,
+  `EqLayersViewModel.DefaultAutoFilters`; 15 until 2026-12-08).
 - **An IR's `<stem>.snr.json` is part of the measurement.** `capture.measure_take`
   records 2 s of silence before every take and writes the background noise
   against the signal next to the IR; `flatten.passband(valid_hz=)` then keeps

@@ -67,6 +67,23 @@ Z celu pracy (rozdział 1) wyprowadzono następujące wymagania funkcjonalne:
 - Pomiar odbywa się w jednym punkcie. Uśrednianie przestrzenne jest możliwe
   przez wykonanie kilku pomiarów, ale nie jest automatyzowane.
 - Korekcja jest minimalnofazowa; faza nadmiarowa nie jest korygowana.
+  Odpowiedź toru można zapisać jako iloczyn części minimalnofazowej i
+  wszechprzepustowej, $H = M \cdot A$ [@neely1979]. Część minimalnofazowa jest
+  wyznaczona przez sam moduł i to ją odwraca korekcja amplitudowa. Część
+  wszechprzepustowa, czyli faza nadmiarowa, ma płaski moduł i bierze się z
+  opóźnień: z drogi dźwięku od głośnika do mikrofonu (czyste opóźnienie,
+  nieszkodliwe), z silnych odbić, które sumują się z dźwiękiem bezpośrednim
+  (rozdział 2.2), oraz z filtrów zwrotnicy głośnika. Odwrotność tej części
+  jest niestabilna albo nieprzyczynowa [@neely1979], więc dałoby się ją
+  przybliżyć tylko filtrem FIR z dodatkowym opóźnieniem, sprzecznym z
+  wymaganiem WN3. Byłaby też ważna tylko w punkcie pomiaru: to, czy odpowiedź
+  pomieszczenia jest minimalnofazowa, zależało w symulacji Neely'ego i Allena
+  od odbijalności ścian i od położenia źródła i odbiornika [@neely1979], a
+  projekt mierzy w jednym punkcie. Po odwróceniu samej części minimalnofazowej
+  odpowiedzi niebędącej minimalnofazową zostaje to, czego filtr nie usunął; w
+  ich eksperymencie było to słyszalne jako ton „jak dzwonek” w tle
+  [@neely1979]. Dlatego projekt koryguje tylko moduł, w ograniczonym paśmie i
+  po wygładzeniu (rozdział 2).
 - Instalacja własnego APO wymaga uprawnień administratora i, wobec braku
   podpisu cyfrowego, wyłączenia ochrony procesu `audiodg` (rozdział 6).
 
@@ -74,12 +91,12 @@ Z celu pracy (rozdział 1) wyprowadzono następujące wymagania funkcjonalne:
 
 | Moduł | Technologia | Uzasadnienie |
 |----|-----|----------|
-| Rdzeń DSP, APO, demon | C++17, CMake, MSVC / GCC | deterministyczny czas wykonania bez odśmiecania pamięci; interfejsy COM i PipeWire są w C/C++; jedna biblioteka dla wszystkich hostów |
-| FFT | KissFFT [@kissfft] (licencja BSD) | mała, dołączana w źródłach, bez alokacji w trakcie transformacji dla rozmiarów o czynnikach 2, 3, 5 |
+| Rdzeń DSP, APO, demon | C++17, CMake, MSVC / GCC | deterministyczny czas wykonania bez garbage collectore'a; interfejsy COM i PipeWire są w C/C++; jedna biblioteka dla wszystkich hostów |
+| FFT | KissFFT [@kissfft] (licencja BSD) | mała, dołączana w źródłach; nie alokuje pamięci w trakcie transformacji, jeśli rozmiar FFT rozkłada się na czynniki pierwsze 2, 3 i 5 (np. $512 = 2^9$, $480 = 2^5 \cdot 3 \cdot 5$), a projekt dobiera taki rozmiar funkcją `kiss_fftr_next_fast_size_real` |
 | Backend Linux | PipeWire [@pipewire] | współczesny serwer dźwięku Linuksa, węzeł filtra wstawiany w graf |
 | Backend Windows | WASAPI [@ms_wasapi], APO [@ms_apo] | natywne interfejsy silnika audio Windows |
 | CurveGen | Python 3.11+, NumPy, SciPy [@virtanen2020], Matplotlib | szybkie prototypowanie algorytmów numerycznych, optymalizacja z ograniczeniami (`lsq_linear`, `least_squares`) |
-| GUI | C# / .NET 8, Avalonia 11 [@avalonia], ReactiveUI | wieloplatformowy interfejs w modelu MVVM, wiązania kompilowane |
+| GUI | C# / .NET 8, Avalonia 11 [@avalonia], ReactiveUI | wieloplatformowy interfejs w modelu MVVM: widok połączony z modelem widoku wiązaniami danych (*data binding*), więc logikę interfejsu można testować bez otwierania okien |
 | Testy | własne makra C++ i CTest, pytest, xUnit | testy bez zewnętrznego frameworka po stronie C++, uruchamiane jednym poleceniem |
 | Środowiska testowe | VirtualBox, jednorazowe maszyny Ubuntu i Windows | powtarzalny stan początkowy dla testów modyfikujących system |
 

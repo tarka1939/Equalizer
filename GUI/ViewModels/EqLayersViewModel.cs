@@ -273,7 +273,9 @@ public sealed class EqLayersViewModel : ReactiveObject
     private string _irPath = "";
     private bool _irBrowsed;
     public string IrPath { get => _irPath; set => this.RaiseAndSetIfChanged(ref _irPath, value); }
-    private int _autoFilterCount = 15;    // CurveGen parametric.DEFAULT_FILTERS
+    /// <summary>The parametric auto-EQ's filter ceiling: CurveGen's parametric.DEFAULT_FILTERS.</summary>
+    public const int DefaultAutoFilters = 20;
+    private int _autoFilterCount = DefaultAutoFilters;
     public int AutoFilterCount { get => _autoFilterCount; set => this.RaiseAndSetIfChanged(ref _autoFilterCount, Math.Clamp(value, 1, 30)); }
 
     /// <summary>eq-curvegen autoeq --mode values, in <see cref="AutoModeOptions"/> order.</summary>
@@ -301,7 +303,7 @@ public sealed class EqLayersViewModel : ReactiveObject
             value = Math.Clamp(value, 0, AutoModes.Length - 1);
             if (value == _autoModeIndex) return;
             this.RaiseAndSetIfChanged(ref _autoModeIndex, value);
-            if (value != 2) AutoFilterCount = value == 1 ? 4 : 15;
+            if (value != 2) AutoFilterCount = value == 1 ? 4 : DefaultAutoFilters;
             this.RaisePropertyChanged(nameof(AutoFirMode));
             this.RaisePropertyChanged(nameof(AutoUsesFilters));
             this.RaisePropertyChanged(nameof(AutoUsesFir));
