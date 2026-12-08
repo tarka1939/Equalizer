@@ -16,8 +16,9 @@
 | 6.1 | Demon jako most WASAPI |
 | 6.2 | Krzywa docelowa bez ograniczenia pasma i z wygaszeniem |
 | 6.3 | Pomieszczenie syntetyczne przed i po korekcji trzema solverami |
-| 6.4 | Karta Measure & Test: raport porównania metod pomiaru |
-| 6.5 | Karta EQ: warstwowy projekt korekcji |
+| 6.4 | Ograniczenie powyżej częstotliwości przejściowej (model) |
+| 6.5 | Karta Measure & Test: raport porównania metod pomiaru |
+| 6.6 | Karta EQ: warstwowy projekt korekcji |
 | 7.1 | Największy błąd silników względem modelu |
 | 7.2 | Pętla korekcji w pomieszczeniu rzeczywistym |
 
@@ -28,7 +29,8 @@
 | 3.1 | Porównanie istniejących rozwiązań z celem projektu |
 | 4.1 | Zastosowane technologie |
 | 5.1 | Polecenia protokołu sterującego eq-daemon |
-| 6.1 | Warstwy projektu korekcji |
+| 6.1 | Liczba wierszy kodu źródłowego według modułów |
+| 6.2 | Warstwy projektu korekcji |
 | 7.1 | Poziomy weryfikacji |
 | 7.2 | Testy automatyczne |
 | 7.3 | Pętla korekcji w pomieszczeniu rzeczywistym |

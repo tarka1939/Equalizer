@@ -244,6 +244,57 @@ def fig_harman():
     save(fig, "rys_harman")
 
 
+def fig_transition():
+    """Ograniczenie powyżej częstotliwości przejściowej (--transition-hz 300)
+    na pomieszczeniu syntetycznym z testu CurveGen/tests/test_transition.py:
+    te same mody wszędzie, odbicia o innych opóźnieniach w każdym z pięciu
+    punktów; korekcja dopasowana w punkcie 0 (wygładzanie zmienne), oceniana
+    w pozostałych. Zwraca liczby, które podaje tekst."""
+    sys.path.insert(0, str(ROOT / "CurveGen" / "tests"))
+    import test_transition as tt  # noqa: E402
+    F = tt.F
+    other_off, other_on, here_off, here_on, labels = [], [], [], [], []
+    for seed in tt.SEEDS:
+        pos = tt.positions(seed)
+        _, eq_off = tt.seat_fit(seed, "var")
+        _, eq_on = tt.seat_fit(seed, "var", 300)
+        for i, p in enumerate(pos[1:], start=1):
+            other_off.append(tt.rms(p + eq_off, 300, 16000, 1 / 6))
+            other_on.append(tt.rms(p + eq_on, 300, 16000, 1 / 6))
+            labels.append(f"{chr(65 + seed)}{i}")
+        here_off.append(tt.rms(pos[0] + eq_off, 40, 300, 1 / 24))
+        here_on.append(tt.rms(pos[0] + eq_on, 40, 300, 1 / 24))
+
+    pos = tt.positions(0)
+    _, eq_off = tt.seat_fit(0, "var")
+    _, eq_on = tt.seat_fit(0, "var", 300)
+
+    fig, (a, b) = plt.subplots(1, 2, figsize=(6.3, 2.9), gridspec_kw={"width_ratios": [1.35, 1]})
+    a.plot(F, eq_off - np.interp(1000, F, eq_off), color=C[1], lw=1.1, label="bez ograniczenia")
+    a.plot(F, eq_on - np.interp(1000, F, eq_on), color=C[0], lw=1.1, label="z ograniczeniem (300 Hz)")
+    a.axvline(300, color="k", lw=0.6, ls="--")
+    log_axis(a)
+    a.set_ylabel("Korekcja względem 1 kHz [dB]")
+    a.set_title("(a) korekcja dopasowana w punkcie A0", fontsize=8)
+    a.legend(fontsize=6.5, loc="lower left")
+
+    x = np.arange(len(labels))
+    w = 0.38
+    b.bar(x - w / 2, other_off, w, color=C[1], label="bez ograniczenia")
+    b.bar(x + w / 2, other_on, w, color=C[0], label="z ograniczeniem")
+    b.set_xticks(x)
+    b.set_xticklabels(labels, fontsize=7)
+    b.set_xlabel("Punkt odsłuchu")
+    b.set_ylabel("RMS 300 Hz-16 kHz [dB]")
+    b.grid(axis="x", visible=False)
+    b.set_title("(b) pozostałe punkty, wygładzanie 1/6 okt.", fontsize=8)
+    b.legend(fontsize=6.5, loc="lower right")
+    save(fig, "rys_przejscie")
+    return dict(other_off=np.mean(other_off), other_on=np.mean(other_on),
+                better=sum(n < f for n, f in zip(other_on, other_off)), n=len(labels),
+                here_off=np.mean(here_off), here_on=np.mean(here_on))
+
+
 if __name__ == "__main__":
     fig_biquads()
     fig_solvers()
@@ -252,3 +303,4 @@ if __name__ == "__main__":
     fig_excitation()
     fig_rolloff()
     fig_harman()
+    print(fig_transition())
