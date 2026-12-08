@@ -123,7 +123,7 @@ APO czyta preset z pliku, a parser działający wewnątrz systemowego procesu
 audio musi być odporny na dowolne dane wejściowe. `DSP::PresetFile` jest
 ścisłym parserem JSON napisanym bez zależności zewnętrznych: przestrzega
 gramatyki liczb i znaków specjalnych w napisach (zapisywanych z ukośnikiem
-wstecznym, np. `\"` - cudzysłów, `\n` - nowa linia, `ą` - litera „ą”), odrzuca powtórzone klucze, dane po końcu
+wstecznym, np. `\"` - cudzysłów), odrzuca powtórzone klucze, dane po końcu
 dokumentu i zbyt głębokie zagnieżdżenie, nie zależy od ustawień regionalnych i
 sprawdza każde ograniczenie schematu. Plik niepoprawny w jakimkolwiek miejscu
 jest odrzucany w całości z podaniem ścieżki błędnego pola.

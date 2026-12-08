@@ -42,7 +42,7 @@ GUI - xUnit. Stan na dzień oddania pracy przedstawia tabela 7.2.
 
 | Zestaw | Liczba testów | Zakres |
 |----|----|----------|
-| C++ (CTest) | 17 programów, 179 przypadków | DSP (w tym oba warianty splotu partycjonowanego), parser presetu, matematyka bloku APO, stan demona, bufor dryfu, IPC (gniazdo Unix lub potok nazwany), dopasowanie urządzeń WASAPI |
+| C++ (CTest) | 17 programów, 179 przypadków | DSP (w tym oba warianty splotu partycjonowanego), parser presetu, matematyka bloku APO, stan demona, bufor przesunięcia, IPC (gniazdo Unix lub potok nazwany), dopasowanie urządzeń WASAPI |
 | C++, tylko Windows (Visual Studio) | 2 projekty: 236 i 42 kontrole | punkty wejścia COM, agregacja, `APOProcess()` z prawdziwymi strukturami silnika, obserwator presetu; funkcje rejestru na kluczu roboczym |
 | Python (pytest) | 547 | pomiar, metody pobudzenia, solvery (w tym ograniczenia powyżej częstotliwości przejściowej), filtry i składnia Equalizer APO, eksport i import, warstwy, FIR, regresje defektów |
 | C# (xUnit) | 94 | modele widoku i usługi GUI z atrapami procesu, demona i okien; bezpieczeństwo poziomów; sesja `config.txt` |
@@ -74,7 +74,7 @@ Całość buduje i uruchamia jedno polecenie (`build.ps1 -Test` w Windows,
 
 Testy L2, L4 i L5 zmieniają konfigurację systemu (rejestr, usługi audio,
 instalację APO), dlatego najpierw wykonywano je w maszynach wirtualnych
-VirtualBox przywracanych przed każdym przebiegiem do czystej migawki. Maszyna
+VirtualBox przywracanych przed każdym przebiegiem do czystego snapshota. Maszyna
 `eq-linux` (Ubuntu 24.04, PipeWire 1.0.5 z atrapowym sterownikiem) buduje cały
 projekt, uruchamia testy i demona w działającym grafie PipeWire, w którym
 klienty JACK odtwarzają i nagrywają sygnał. Maszyna `eq-win` (Windows 11 z
@@ -97,7 +97,7 @@ końcowego `Channel: all`, która zgodnie z modelem „przecieka” na kolejną)
 Przy pełnej skali odchylenie wyniosło 0,135 dB, co przypisano ogranicznikowi
 wyjściowemu silnika Windows, a nie projektowi. Dopiero ten test ujawnił, że
 wcześniej każda konfiguracja parametryczna była przez Equalizer APO czytana
-błędnie (defekt F20).
+błędnie (defekt F20, tabela 7.4).
 
 **L4 - własne APO.** W maszynie wirtualnej i na komputerze użytkownika
 `Equalizer.dll` załadowane przez `audiodg.exe` zastosowało wbudowaną krzywą
@@ -122,12 +122,21 @@ przezroczysty w obejściu (0,050 dB), krzywą parametryczną osobną dla kanał�
 (5 filtrów, wzmocnienia kanałów, preamp -5,86 dB) zastosował z dokładnością
 0,097 dB, a FIR o 16 384 współczynnikach - 0,052 dB. FIR przeznaczony dla
 44,1 kHz został odrzucony zarówno przez narzędzie wysyłające, jak i przez
-samego demona. W dziesięciominutowym teście dryfu (szum różowy, aktywny FIR)
+samego demona. W dziesięciominutowym teście przesunięcia (szum różowy, aktywny FIR)
 bufor utrzymał 40 ms przy zerowej liczbie zdarzeń *underrun* i *overrun*.
 
 ## Wyniki pętli akustycznej
 
 ### Pomieszczenie rzeczywiste
+<!-- WIP -->
+Ten podrozdział opisuje najwcześniejszy pomiar w pracy i należy go czytać
+jako zapis historyczny. Wykonano go 10-pasmowym korektorem graficznym, zanim
+powstały solver kaskadowy, solver parametryczny, wykrywanie pasma głośnika i
+progu szumu, krzywe docelowe, warstwy i etap FIR (rozdział 6), więc nie
+mierzy obecnej wersji programu. Jego wartość polega na tym, co ujawnił: to on
+wskazał błąd solvera graficznego i potrzebę dokładniejszych filtrów. Pomiar
+trzeba powtórzyć obecną wersją, najlepiej ze skalibrowanym mikrofonem
+(rozdział 8).
 
 Pierwszy pełny przebieg pętli korekcji wykonano w pomieszczeniu mieszkalnym, z
 przetwornikiem iBasso DC04U, głośnikami i nieskalibrowaną macierzą mikrofonów
@@ -155,10 +164,13 @@ graficznego: korekcja przy 62 Hz pogorszyła pasma 125 i 250 Hz (z +1,40 na
 paśmie. Drugie przejście naprawiło to iteracyjnie, ale właściwą poprawką był
 solver kaskadowy opisany w rozdziale 6. Wynik ten należy traktować jako
 weryfikację pętli, a nie jako krzywą do słuchania: nieskalibrowany mikrofon
-sprawia, że korekcja obejmuje również jego własną charakterystykę.
+sprawia, że korekcja obejmuje również jego własną charakterystykę. Liczby z
+tabeli 7.3 opisują więc ówczesny program; jak zachowuje się obecny, pokazuje
+przebieg w komorze bezechowej (podrozdział następny), a w rzeczywistym
+pomieszczeniu pozostaje to do zmierzenia.
 
 ### Komora bezechowa
-
+<!-- WIP -->
 Drugi przebieg akustyczny wykonano w komorze bezechowej, z jednym głośnikiem na
 interfejsie ESI MAYA44 USB i mikrofonem pomiarowym bez pliku kalibracji, przy
 poziomie szczytowym -30 dBFS. Korekcję nakładano cyfrowo na sygnał testowy
@@ -178,7 +190,7 @@ Każdy pomiar „po” trafił w przewidywanie modelu, co potwierdza, że pętla
 zamyka się na rzeczywistym sprzęcie. Przebieg ujawnił jednak dwa problemy: przy
 -30 dBFS powtarzalność wyniosła 0,12 dB zamiast wymaganych 0,1 dB (F24), a
 solver parametryczny przegrał z graficznym, zużywając filtry na znoszącą się
-parę w górze pasma (F23). Po tym przebiegu solver otrzymał półki oraz wagę
+parę w górze pasma (F23; oba w tabeli 7.4). Po tym przebiegu solver otrzymał półki oraz wagę
 zerową na krawędziach pasma głośnika; przewidywany wynik dla tego samego
 pomieszczenia spadł z 1,32 dB do 0,36 dB.
 
@@ -186,13 +198,17 @@ pomieszczenia spadł z 1,32 dB do 0,36 dB.
 
 Najcenniejszym wynikiem weryfikacji okazały się defekty, których nie wykryły
 testy jednostkowe, ponieważ testy te opierały się na tym samym błędnym
-założeniu co kod. Tabela 7.4 zawiera wybrane z 26 ustaleń zapisanych w
-dokumentacji testów.
+założeniu co kod. Ustalenia testów na żywo są numerowane w dokumentacji
+projektu (plik `LIVE_TEST_PLAN.md`, tabela ustaleń F1-F26); tabela 7.4
+zawiera wszystkie, do których odwołuje się ta praca, a pozostałe dotyczą
+głównie stanowiska testowego, maszyn wirtualnych i kryteriów samych testów.
+Wiersz #3 to zgłoszenie nr 3 w systemie zgłoszeń repozytorium.
 
 | Nr | Defekt | Skutek | Jak wykryto i naprawiono |
 |--|--------|--------|--------|
 | #3 | solver graficzny odwracał pomiar pasmo po paśmie | korekcja psuła pasma sąsiednie (+1,40 → -3,16 dB) | pomiar w pomieszczeniu; solver kaskadowy z ograniczeniami |
 | F4 | dekonwolucja zachowywała 256 próbek przed szczytem odpowiedzi | błąd -0,79 / -0,52 dB przy 31 / 62 Hz | walidacja offline; okno 4096 próbek |
+| F8 | backend PipeWire nigdy wcześniej nie był kompilowany | demona linuksowego nie dało się zbudować (trzy błędy kompilacji z PipeWire 1.0.5) | pierwsza kompilacja w VM; poprawki zgodne z API 1.0 |
 | F9 | demon nie śledził częstotliwości grafu PipeWire | 0,92 dB błędu przy 44,1 kHz | L5; częstotliwość z zegara grafu |
 | F10 | wywołanie pętli PipeWire w trakcie jej deinicjalizacji | błąd segmentacji przy co drugim zamknięciu | L5, zrzut pamięci; wspólny muteks cyklu życia |
 | F12 | znaki ramek w wyjściu CLI | błąd kodowania cp1252 przy przekierowaniu, każde wywołanie z GUI kończyło się błędem | VM Windows; wyłącznie ASCII, test z cp1252 |
@@ -201,9 +217,10 @@ dokumentacji testów.
 | F17 | APO odmawiało agregacji COM | `audiodg` ładował DLL i działał bez niej | log diagnostyczny wywołań; ręczny `IUnknown` |
 | F20 | częstotliwość z trzema cyframi po kropce | Equalizer APO mnożył ją przez 1000; filtr za Nyquistem zwykle wyciszał wyjście | L2 w VM; dwa miejsca po przecinku, test z portem parsera |
 | F23 | auto-EQ zużywał filtry na znoszącą się parę | gorszy wynik niż korektor graficzny | komora bezechowa; półki i waga krawędzi |
+| F24 | powtarzalność pomiaru 0,12 dB przy -30 dBFS | kryterium 0,1 dB nieosiągalne z tym mikrofonem (SNR ok. 20 dB) | komora bezechowa; nierozstrzygnięte: zmienić musi się poziom albo kryterium |
 | F25 | cisza 16-bitowa brana za zgubione próbki | fałszywe odrzucenie pomiarów | L7; kryterium względem szczytu, test |
 
-: Tabela 7.4. Wybrane defekty wykryte w testach na żywo
+: Tabela 7.4. Defekty wykryte w testach na żywo, do których odwołuje się praca
 
 Dwa z nich zasługują na komentarz. Defekt F17 był niewidoczny dla każdego
 dostępnego wcześniej sygnału: rejestracja kończyła się sukcesem, a proces
