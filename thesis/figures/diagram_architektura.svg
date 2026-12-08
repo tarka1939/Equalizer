@@ -44,7 +44,7 @@
   <path class="ln" d="M320,70 L282,70"/>
   <text class="l" x="301" y="62" text-anchor="middle">CLI</text>
   <path class="ln" d="M110,140 C110,172 700,168 745,142"/>
-  <text class="l" x="450" y="157" text-anchor="middle">konfiguracja tekstowa (Filter:, GraphicEQ:, Channel:)</text>
+  <text class="l" x="755" y="168" text-anchor="middle">config.txt (Filter:, GraphicEQ:, Channel:)</text>
 
   <!-- DSP core -->
   <rect class="core" x="250" y="300" width="400" height="110" rx="8"/>
