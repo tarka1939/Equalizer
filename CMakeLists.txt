@@ -30,7 +30,8 @@ endif()
 # wired into the Windows APO project (Equalizer.vcxproj) but not into this
 # cross-platform CMake build until the OLA (Overlap-Add) engine needed it here
 # too. Only kiss_fft.c/kiss_fftr.c (the real-FFT subset OverlapAdd uses) are
-# built -- not kiss_fftnd*/kfc, which this project doesn't need.
+# built -- not kiss_fftnd*/kfc, which this project doesn't need; upstream's
+# test/ and tools/ folders (benchmarks against FFTW, fftutil) are not vendored.
 # ──────────────────────────────────────────────────────────────────────────────
 set(KISSFFT_DIR ${CMAKE_SOURCE_DIR}/Equalizer/kissfft-131.2.0)
 

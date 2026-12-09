@@ -545,14 +545,3 @@ def compute_correction(
             preamp_db = -peak_db
 
     return gains_db, preamp_db
-
-
-def apply_octave_normalisation(
-    band_hz: Sequence[float],
-    gains_db: np.ndarray,
-) -> np.ndarray:
-    """
-    Normalise so the median band gain is 0 dB (centres the curve).
-    Useful when you want perceptual levelling rather than absolute correction.
-    """
-    return gains_db - np.median(gains_db)

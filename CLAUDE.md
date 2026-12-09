@@ -58,6 +58,8 @@ Equalizer/
 │                                # ApoPresetFile (the in-repo APO's apo_preset.json: install / remove, never delete),
 │                                # IpcClient (IDaemonClient: eq-daemon's JSON lines), DialogService,
 │                                # LiveTestSettings (+ LiveTestSafety level caps, ToolLocator)
+│                                # DaemonHost (IDaemonHost: start / stop eq-daemon), DaemonApply (a preset to the daemon),
+│                                # DaemonAutostart (IAutostart: the HKCU Run key)
 ├── GUI.Tests/              # xUnit: view models + services against TestSupport's FakeRunner / FakeDaemon /
 │                            # FakeDialogs and a TempDir per test (nothing plays, no real tool starts)
 ├── CurveGen/                # Python acoustic curve generator (package eq-curvegen, pyproject.toml)
@@ -76,9 +78,10 @@ Equalizer/
 │   │   ├── channels.py     # Channel layouts + per-channel curve containers
 │   │   ├── response.py     # Biquad cascade response model (mirrors DSP/Biquad.cpp)
 │   │   ├── export.py       # JSON preset write/read (v1 bands, v2 filters / channel gains / FIR)
+│   │   ├── daemon_ipc.py   # eq-daemon client (Unix socket / named pipe) for `send` and loopback.py --daemon
 │   │   ├── visualize.py    # 4-stage validation report (visualize / plot)
 │   │   └── cli.py          # measure / eqapo / autoeq / layers / import / visualize / plot / send
-│   ├── tests/              # pytest, one file per module or defect (547 tests collected on 2026-12-05)
+│   ├── tests/              # pytest, one file per module or defect (547 tests collected on 2026-12-09)
 │   └── tools/              # Scripts, not part of the package (tests put tools/ on sys.path):
 │                            # capture.py + sweep.py: sweep capture + Farina deconvolution (needs sounddevice);
 │                            # (MLS / noise H1 deconvolution: curvegen/excitation.py);
@@ -668,7 +671,7 @@ English paths below; every file has a Polish twin under `docs/pl/`.
   CMake/Ninja directories. This entry previously claimed the opposite, and
   that claim caused real bugs to sit unnoticed — the whole Windows build was
   broken and nobody could see it. Verified working: the full CMake build and
-  `ctest` (12 tests; 11 on Linux, which builds `ipc_server_tests` instead of `ipc_pipe_tests` and `wasapi_backend_tests`),
+  `ctest` (13 tests; 12 on Linux, which builds `ipc_server_tests` instead of `ipc_pipe_tests` and `wasapi_backend_tests`),
   `Equalizer.vcxproj` → `Equalizer.dll`, and both Windows-only test projects
   (`EqualizerRegistryUtilTests` 42 checks, `EqualizerComExportsTests` 236
   checks, 0 failures). `Equalizer.vcxproj` and `EqualizerComExportsTests.vcxproj`
