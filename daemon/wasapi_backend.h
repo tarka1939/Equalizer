@@ -63,9 +63,11 @@ std::vector<DeviceInfo> ListDevices();
 /// The index in `devices` of the one `render` endpoint whose name contains
 /// `part` (case-insensitive); an empty `part` picks the default endpoint.
 /// An exact name wins over partial matches. -1 with `error` set when there
-/// is none, or more than one and none exact.
+/// is none, or more than one and none exact; `missing` tells the first
+/// (nothing matches: unplugged, or a typo) from the second (ambiguous: a
+/// configuration error whatever happens next).
 int MatchDevice(const std::vector<DeviceInfo>& devices, const std::string& part, bool render,
-                std::string* error);
+                std::string* error, bool* missing = nullptr);
 
 class WasapiBackend final : public AudioBackend {
 public:
@@ -84,13 +86,20 @@ private:
     Impl*             m_impl;
     BackendOptions    m_opt;
     std::atomic<bool> m_running{false};
+    /// Open() is running: it owns m_control and joins it on the way out, so
+    /// Close() (another thread) only signals. Both joining the one
+    /// std::thread aborted the process at shutdown.
+    std::atomic<bool> m_inOpen{false};
     std::mutex        m_dspMutex;     // Prepare() vs the control thread's setters
     std::thread       m_control;
 
     void ControlLoop();
     /// One session on the two streams; returns when a stream fails or on
-    /// Close(). `fatal`: the devices themselves are wrong, do not retry.
-    bool RunStreams(bool& fatal);
+    /// Close(). `fatal`: the devices themselves are wrong, do not retry;
+    /// `missing` (with fatal): an endpoint is not there at all, which Open()
+    /// waits out once the streams have run, or with waitForDevices. `why`:
+    /// the reason, for Open() to print (once, not on every retry).
+    bool RunStreams(bool& fatal, bool& missing, std::string& why);
 };
 
 std::unique_ptr<AudioBackend> CreateAudioBackend(EqState* state);

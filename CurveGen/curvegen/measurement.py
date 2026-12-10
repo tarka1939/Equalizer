@@ -242,17 +242,21 @@ def variable_fraction(freqs: np.ndarray) -> np.ndarray:
 
 
 def parse_smoothing(spec) -> str:
-    """Normalise a smoothing setting: "var", or N for 1/N octave ("6", "1/6",
-    6 and 0.1667 all mean 1/6). Raises ValueError on anything else."""
+    """Normalise a smoothing setting: "var", "none" (the raw response, every
+    FFT bin as it is: the inverse mode's demonstration of why every fit
+    smooths), or N for 1/N octave ("6", "1/6", 6 and 0.1667 all mean 1/6).
+    Raises ValueError on anything else."""
     s = str(spec).strip().lower()
     if s in ("var", "variable"):
         return "var"
+    if s in ("none", "raw", "off"):
+        return "none"
     if s.startswith("1/"):
         s = s[2:]
     try:
         v = float(s)
     except ValueError:
-        raise ValueError(f"smoothing must be 'var' or N for 1/N octave, got {spec!r}") from None
+        raise ValueError(f"smoothing must be 'var', 'none' or N for 1/N octave, got {spec!r}") from None
     n = v if v >= 1 else 1.0 / v if v > 0 else 0.0
     if not 1 <= n <= 96:
         raise ValueError(f"smoothing 1/{n:g} octave is outside 1/1 .. 1/96")
@@ -262,6 +266,8 @@ def parse_smoothing(spec) -> str:
 def smooth(freqs: np.ndarray, magnitude_db: np.ndarray, smoothing="3") -> Tuple[np.ndarray, np.ndarray]:
     """smooth_octave by a smoothing setting (see parse_smoothing)."""
     s = parse_smoothing(smoothing)
+    if s == "none":
+        return np.asarray(freqs, dtype=float).copy(), np.asarray(magnitude_db, dtype=float).copy()
     if s == "var":
         f = np.asarray(freqs, dtype=float)
         if np.any(np.diff(f) < 0):

@@ -7,8 +7,9 @@ Four things kept the post-EQ curve away from the target there:
   * a narrow dip (-3 dB at 900 Hz) barely moves the RMS over ten octaves,
     so no filter was ever "worth" adding for it (parametric.MIN_DIP_DB);
   * every fit saw a 1/3-octave smoothed measurement (measurement.smooth).
-And the "inverse" auto mode: the measured response flipped around the target
-as one FIR, with the dead zones left alone.
+And the FIR-only auto modes: "inverse", the measured response flipped around
+the target as one FIR (every dip filled), and "fir", the same at 1/12 octave
+with narrow notches left alone; both leave the dead zones alone.
 """
 
 import json
@@ -169,10 +170,11 @@ def run(argv):
     assert code in (0, None), code
 
 
-def inverse_project(path, **kw):
+def inverse_project(path, mode="inverse", **kw):
     p = layers.new_project(SR)
-    fr, sd = layers.attach_measurement(p, str(path), 0, smoothing=kw.get("smoothing", "24"))
-    layers.fit_auto(p, fr, sd, mode="inverse", **kw)
+    fr, sd = layers.attach_measurement(p, str(path), 0,
+                                       smoothing=kw.get("smoothing", layers.MODE_SMOOTHING[mode]))
+    layers.fit_auto(p, fr, sd, mode=mode, **kw)
     return p
 
 
@@ -235,7 +237,7 @@ def test_fit_smoothing_on_the_cli(tmp_path):
                   "--fit-smoothing", "fine"])
 
 
-# ── notches in the inverse mode ───────────────────────────────────────────────
+# ── notches: left alone by the fir mode, filled by the inverse ───────────────────────────────────────────────
 
 NOTCH_ROOM = [("PK", 2800, 25, -20), ("PK", 400, 1.0, -8)] + RIPPLE[:1]
 
@@ -246,9 +248,9 @@ def boost_near(project, fc, oct_=0.1):
     return float(np.max(pts[near, 1]))
 
 
-def test_inverse_leaves_a_narrow_notch_alone_and_still_fills_a_wide_dip(tmp_path):
+def test_fir_mode_leaves_a_narrow_notch_alone_and_still_fills_a_wide_dip(tmp_path):
     path = write(tmp_path, ir(NOTCH_ROOM))
-    p = inverse_project(path)
+    p = inverse_project(path, "fir")
     notches = p["auto"]["notches"]
     assert len(notches) == 1, notches
     lo, hi, depth = notches[0]
@@ -258,7 +260,7 @@ def test_inverse_leaves_a_narrow_notch_alone_and_still_fills_a_wide_dip(tmp_path
     # ... the wide 400 Hz dip (8 dB over an octave) is filled as before.
     assert boost_near(p, 400, 0.05) > 6.0
     # Off: every dip is filled, up to max_gain.
-    off = inverse_project(path, notch_depth=0)
+    off = inverse_project(path, "fir", notch_depth=0)
     assert off["auto"]["notches"] == [] and boost_near(off, 2800) > 10.0
     # The headroom saved shows in the preamp.
     assert layers.preamp_db(p) > layers.preamp_db(off) + 3.0
@@ -274,7 +276,7 @@ def test_a_shallow_dip_is_not_a_notch():
 def test_notch_depth_on_the_cli(tmp_path, capsys):
     path = write(tmp_path, ir(NOTCH_ROOM))
     proj = tmp_path / "p.json"
-    run(["autoeq", "--ir", str(path), "--project", str(proj), "--mode", "inverse",
+    run(["autoeq", "--ir", str(path), "--project", str(proj), "--mode", "fir",
          "--notch-depth", "8"])
     saved = json.loads(proj.read_text())
     assert saved["auto"]["settings"]["notch_depth"] == 8.0 and len(saved["auto"]["notches"]) == 1
@@ -286,7 +288,7 @@ def test_notch_depth_on_the_cli(tmp_path, capsys):
 
 def test_the_report_shades_the_dead_zones_and_the_notches(tmp_path):
     path = write(tmp_path, ir(NOTCH_ROOM))
-    p = inverse_project(path)
+    p = inverse_project(path, "fir")
     rep = layers.plot_report(p)
     main, measured = rep["plots"][0], rep["plots"][1]
     assert main["spans"] == measured["spans"]
@@ -299,3 +301,107 @@ def test_the_report_shades_the_dead_zones_and_the_notches(tmp_path):
     assert any("Notch left alone" in s for s in rep["summary"])
     # No measurement, nothing to shade.
     assert "spans" not in layers.plot_report(layers.new_project(SR))["plots"][0]
+
+
+def test_inverse_fills_the_notch_the_fir_mode_leaves_alone(tmp_path):
+    """2026-12-10: "inverse" is the response flipped, nothing skipped; leaving
+    notches alone is the "fir" mode's job."""
+    path = write(tmp_path, ir(NOTCH_ROOM))
+    p = inverse_project(path)
+    assert p["auto"]["settings"]["notch_depth"] == 0.0 and p["auto"]["notches"] == []
+    assert boost_near(p, 2800) > 10.0
+    assert inverse_project(path, "fir")["auto"]["notches"]
+
+
+def test_fir_mode_is_fir_only_at_a_twelfth_of_an_octave(tmp_path):
+    path = write(tmp_path, ir(RIPPLE))
+    p = inverse_project(path, "fir")
+    s = p["auto"]["settings"]
+    assert p["auto"]["filters"] == [] and s["mode"] == "fir" and s["smoothing"] == "12"
+    assert s["notch_depth"] == layers.NOTCH_DEPTH_DB and layers.fir_points(p)
+
+
+def test_smoothing_none_is_the_raw_response():
+    f = np.linspace(1.0, 24000.0, 5000)
+    db = np.sin(f / 37.0)
+    ff, dd = measurement.smooth(f, db, "none")
+    assert np.array_equal(ff, f) and np.array_equal(dd, db)
+    assert measurement.parse_smoothing("none") == measurement.parse_smoothing("raw") == "none"
+
+
+def test_an_unsmoothed_inverse_follows_the_raw_response_and_runs(tmp_path):
+    """--fit-smoothing none: the correction follows every raw bin it samples
+    (rougher than at 1/24 octave), and it still reaches both engines."""
+    path = write(tmp_path, ir(RIPPLE))
+    raw_p = inverse_project(path, smoothing="none")
+    smooth_p = inverse_project(path)
+    rough = lambda p: float(np.std(np.diff(np.array(layers.fir_points(p))[:, 1])))
+    assert rough(raw_p) >= rough(smooth_p)
+    proj, cfg = tmp_path / "p.json", tmp_path / "c.txt"
+    run(["autoeq", "--ir", str(path), "--project", str(proj), "--mode", "inverse",
+         "--fit-smoothing", "none", "--eqapo", str(cfg)])
+    assert json.loads(proj.read_text())["auto"]["settings"]["smoothing"] == "none"
+    loopback.parse_eqapo(str(cfg))
+
+
+def test_a_narrow_dip_above_the_mid_band_does_not_end_the_passband():
+    """TEST_RESULTS run 16 (room5): on a 1/24-octave response a narrow dip at
+    4-5 kHz, 10 dB below the mid band, ended the passband at 3.8 kHz, so the
+    inverse corrected nothing above 4.5 kHz; at 1/12 octave the same take
+    gave 16 kHz. The level is judged at 1/3 octave now, whatever the data's."""
+    f = np.geomspace(10, 24000, 20000)
+    db = filters.biquad_response_db(f, "PK", 4500, 12, -16, SR)
+    db = db + filters.biquad_response_db(f, "HP", 40, 0.7, 0, SR) + filters.biquad_response_db(f, "LP", 18000, 0.7, 0, SR)
+    for frac in (1 / 24, 1 / 12, 1 / 3):
+        fs, ds = measurement.smooth_octave(f, db, fraction=frac)
+        lo, hi = flatten.passband(fs, ds)
+        assert hi > 12000 and lo < 60, (frac, lo, hi)
+
+
+# ── the range the user wants corrected (--correct-range, the GUI's slider) ────
+
+@pytest.mark.parametrize("mode", layers.AUTO_MODES)
+def test_nothing_outside_the_chosen_range_is_corrected(tmp_path, mode):
+    path = write(tmp_path, ir(RIPPLE + [("PK", 150, 4, 6), ("HSC", 6000, 0.7, -4)]))
+    p = layers.new_project(SR)
+    fr, sd = layers.attach_measurement(p, str(path), 0, smoothing=layers.MODE_SMOOTHING[mode])
+    layers.fit_auto(p, fr, sd, mode=mode, correct_hz=[20.0, 300.0])
+    assert p["auto"]["settings"]["correct_hz"] == [20.0, 300.0]
+    g = np.geomspace(20, 20000, 800)
+    r = layers.total_response_db(p, g)
+    tol = {"parametric": 1.0, "hybrid": 0.01}.get(mode, 1e-6)         # hybrid: bell tails the FIR cancels
+    assert np.max(np.abs(r[g >= 300])) < tol, np.max(np.abs(r[g >= 300]))
+    assert np.max(np.abs(r[g >= 600])) < 0.3
+    assert np.min(r[(g > 120) & (g < 190)]) < -3.0          # the 150 Hz peak inside is cut
+
+
+def test_a_range_outside_the_measurement_is_refused(tmp_path):
+    path = write(tmp_path, ir(RIPPLE))
+    p = layers.new_project(SR)
+    fr, sd = layers.attach_measurement(p, str(path), 0)
+    with pytest.raises(ValueError):
+        layers.fit_auto(p, fr, sd, correct_hz=[300.0, 20.0])
+
+
+def test_correct_range_on_the_cli(tmp_path):
+    path = write(tmp_path, ir(RIPPLE))
+    proj = tmp_path / "p.json"
+    run(["autoeq", "--ir", str(path), "--project", str(proj), "--mode", "fir",
+         "--correct-range", "20", "300"])
+    s = json.loads(proj.read_text())["auto"]["settings"]
+    assert s["correct_hz"] == [20.0, 300.0] and s["valid_hz"][1] <= 300.0
+
+
+@pytest.mark.parametrize("mode", ["parametric", "graphic"])
+def test_eqapo_corrects_only_the_chosen_range(tmp_path, mode):
+    path = write(tmp_path, ir(RIPPLE + [("PK", 150, 4, 6), ("HSC", 6000, 0.7, -4)]))
+    out = tmp_path / "c.txt"
+    run(["eqapo", "--input", str(path), "--ir", "--output", str(out), "--mode", mode,
+         "--correct-range", "20", "300"])
+    chan = loopback.parse_eqapo(str(out))[0]
+    g = np.geomspace(20, 20000, 800)
+    corr = loopback.expected_db(chan, g, SR) - chan["preamp"]
+    above = np.abs(corr[g >= 600])
+    # graphic: the fixed 500 Hz band at 0 dB still has its neighbours' tails
+    assert np.max(above) < (1.0 if mode == "graphic" else 0.3), np.max(above)
+    assert np.min(corr[(g > 120) & (g < 190)]) < -2.0

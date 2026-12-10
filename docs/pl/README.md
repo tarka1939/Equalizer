@@ -259,7 +259,7 @@ warstwę auto; Twoje ustawienia graficzne i parametryczne zostają. `--json`
 zapisuje raport wykresów (każda warstwa, ich suma, odpowiedź zmierzona i
 przewidywana), który rysuje GUI.
 
-`autoeq --mode fir` dzieli korekcję odwrotnie: najwyżej cztery szerokie
+`autoeq --mode hybrid` dzieli korekcję odwrotnie: najwyżej cztery szerokie
 dzwony (Q od 0,4 do 1,4) na szeroki kształt, a precyzyjna reszta (mody
 pomieszczenia) jako punkty krzywej, które silnik tego projektu uruchamia w
 swoim FIR, a Equalizer APO jako drugą linię `GraphicEQ`. `--fir-max-hz 300`
@@ -267,6 +267,10 @@ ogranicza precyzyjną część do basu, gdzie korekcja trzyma się w całym
 obszarze odsłuchu. To jeszcze nie ustawienie domyślne: nie zostało
 zmierzone w pomieszczeniu
 ([`ARCHITECTURE.md` §6.4](ARCHITECTURE.md#64-realizacja-filtrów-biquady-fir-i-faza)).
+`--mode fir` kładzie całą korekcję w tym FIR, z pominięciem wąskich
+notchy; `--mode inverse` odwraca samą zmierzoną odpowiedź, wypełniając
+każdy dołek (`--fit-smoothing none`: bez wygładzania). `--correct-range 20
+300` koryguje tylko ten zakres (domyślny w GUI), a resztę zostawia na 0 dB.
 
 EQ, które już masz, wczytuje `import`: konfigurację Equalizer APO albo
 tekstowy plik ustawień filtrów z Room EQ Wizard (pierwsza linia `Filter Settings file`). Jego

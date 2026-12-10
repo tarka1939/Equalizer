@@ -160,13 +160,13 @@ switch ($Step) {
             Native $curvegen @('layers', '--project', "$($c[1])_project.json", '--eqapo', "$($c[1]).txt")
         }
         # L2.5, auto-EQ as FIR (ARCHITECTURE.md 6.4 step 2): a room with narrow
-        # modes fitted in fir mode (a few wide bells, the rest as a GraphicEQ
+        # modes fitted in hybrid mode (a few wide bells, the rest as a GraphicEQ
         # line), plus a small curve layer, so the config has two GraphicEQ lines
         # that Equalizer APO must sum as parse_eqapo does.
         '20 0', '300 3', '1000 -2', '4000 1', '20000 0' | Set-Content autoeq_fir_curve.txt
         Remove-Item autoeq_fir_project.json -ErrorAction SilentlyContinue
         Native $curvegen @('autoeq', '--ir', 'room_modes.wav', '--project', 'autoeq_fir_project.json',
-            '--mode', 'fir', '--fir-max-hz', '500')
+            '--mode', 'hybrid', '--fir-max-hz', '500')
         Native $curvegen @('layers', '--project', 'autoeq_fir_project.json', '--curve', 'autoeq_fir_curve.txt',
             '--eqapo', 'autoeq_fir.txt')
         # L2.3 negative control: drop the trailing "Channel: all" and append a

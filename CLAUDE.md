@@ -384,6 +384,17 @@ English paths below; every file has a Polish twin under `docs/pl/`.
   `<stem>.recorded.wav` (the mic's channel only, as the user asked), float32,
   `capture.write_signals`, and the level check and `loopback.py`
   theirs next to `--json`: a new tool that plays and records should too.
+- **An acoustic take runs on two clocks, and MLS / noise need the drift
+  taken out.** DAC and microphone differ by tens of ppm (-70 between the
+  iBasso and the laptop mic, run 16); that smeared MLS 16-23 dB low above
+  4 kHz. `capture.recover_ir` measures it (`excitation.timing`: PHAT window
+  lags, a line fit, the first window searched within one MLS period) and
+  undoes it (`undrift`: windowed sinc at the exact ratio -- not an FFT
+  resample, whose 1/length steps are too coarse for H1) before `mls_ir` /
+  `h1_ir`. A window far off the line is a dropped buffer, not drift: the
+  take is played again (`TAKE_ATTEMPTS`). A new method or tool that
+  analyses a recording against what was played must go through the same
+  path. The sweep is left as it is (drift only shifts it in frequency).
 - **Channel level imbalance is a gain, not a filter, and is off by default.**
   `--match-channels` trims louder channels down to the quietest via a `Preamp`
   line inside each channel block. Don't try to implement it by referencing the
@@ -454,22 +465,32 @@ English paths below; every file has a Polish twin under `docs/pl/`.
   "too many biquads cause phase error" is not a reason to switch. The real
   differences are bass resolution (FIR length), latency (linear/mixed
   phase) and excess-phase correction. The user's intended default is a
-  precise FIR plus IIR for shelves and wide bells. `autoeq --mode fir` is
-  that (at most 4 bells, Q <= 1.4; the rest as `auto.residual.points`, which
+  precise FIR plus IIR for shelves and wide bells. `autoeq --mode hybrid`
+  is that (called `fir` until 2026-12-10, when the modes were renamed to
+  do what they say; at most 4 bells, Q <= 1.4; the rest as `auto.residual.points`, which
   `layers.fir_points` sums with the curve layer into the one engine FIR and
   `render_eqapo` writes as a second `GraphicEQ:` line, not a
   `Convolution:` WAV, so `parse_eqapo` still models the config), but the
-  default stays parametric until L2/L3 measure it. `autoeq --mode inverse`
-  is the other end: no filters, the whole correction (the response flipped
-  around the target, 1/24-octave by default, dead zones at 0 dB, boosts
-  within `max_gain`, cuts to 24 dB) as those same residual points. Fit
-  smoothing is a setting (`--fit-smoothing N|var`, defaults per mode in
+  default stays parametric until L2/L3 measure it. `--mode fir` and
+  `--mode inverse` are the other end: no filters, the whole correction
+  (the response flipped around the target, dead zones at 0 dB, boosts
+  within `max_gain`, cuts to 24 dB) as those same residual points; `fir`
+  at 1/12 octave with notches left alone, `inverse` at 1/24 with every dip
+  filled (`--fit-smoothing none`, the raw response, is there to show why
+  the others smooth). `--correct-range LO HI` (the GUI's **Correct**
+  sliders, default 20-300 Hz) narrows `valid_hz`, so nothing outside is
+  corrected while the fit is still judged everywhere; don't implement a
+  range by narrowing `freq_range`, which only bounds Fc and the judged
+  grid (a shelf inside it would change everything outside unseen). And
+  `flatten.passband` must not end at a narrow dip: a fine (1/24) fit's
+  data once ended the speaker at 3.8 kHz (run 16, room5). Fit
+  smoothing is a setting (`--fit-smoothing N|var|none`, defaults per mode in
   `layers.MODE_SMOOTHING`), and the parametric solver keeps a filter that
   fills a dip of `MIN_DIP_DB` or more even below `MIN_IMPROVEMENT_DB` — so
-  `--filters` is still a ceiling, not a count. Inverse mode leaves narrow
+  `--filters` is still a ceiling, not a count. FIR mode leaves narrow
   notches alone (`flatten.find_notches`, re-exported by `layers`;
   `--notch-depth`, 6 dB, <= 1/3 oct, passband only, listed in
-  `auto.notches`), and parametric mode does when asked (`--notch-depth`,
+  `auto.notches`), and parametric and inverse modes do when asked (`--notch-depth`,
   default 0 = off, `layers.MODE_NOTCH_DEPTH`); the layers report shades them
   and the dead zones as plot `"spans"`, which `PlotView` draws. The plan, in order, is in
   `ARCHITECTURE.md` §6.4 — keep it current when any step lands.
@@ -549,8 +570,12 @@ English paths below; every file has a Polish twin under `docs/pl/`.
   tests (device matching, no stream opened) and `--no-audio` IPC tests,
   and on real audio L7.0-L7.4 (`TEST_RESULTS.md` run 15: CABLE Input ->
   the laptop's Realtek, bypass 0.05 dB, a per-channel curve 0.10 dB, a FIR
-  0.05 dB, no glitch in 10 minutes); recovery and the GUI flow (L7.5,
-  L7.6) are not run yet. `--preset FILE` starts it with a curve (installed
+  0.05 dB, no glitch in 10 minutes), and L7.5 (run 16, an iBasso DC04U
+  unplugged and back): a *missing* device is waited for (every 1 s) once
+  the streams have run, or from the start with `--wait-for-devices` (the
+  GUI's sign-in command); only an *ambiguous* name is fatal. It used to end
+  the audio loop with the pipe still up (F27) -- keep it waiting. The GUI
+  flow (L7.6) is not run yet. `--preset FILE` starts it with a curve (installed
   through `IpcServer::Install*`, the `set_*` commands' own path); a bad
   file is logged and it starts **flat, not at all** -- with the default
   output routed into it, no daemon is silence. Keep that. A real endpoint's loopback may be 16-bit: `loopback.py`

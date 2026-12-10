@@ -643,7 +643,12 @@ platformy, wybierana w czasie kompilacji przez `BACKEND_PIPEWIRE` /
     formatu), jest zamykany i otwierany ponownie po 1 s; FIR jest odtwarzany
     tylko, gdy nowy strumień działa z częstotliwością, dla której go
     zaprojektowano (`EqState::FirRateConflicts`, ta sama ewidencja co w
-    PipeWire).
+    PipeWire). Na urządzenie, którego przy ponownym otwarciu *brak*
+    (odłączone), demon czeka, sprawdzając co 1 s, jeśli strumienie już
+    działały, a z `--wait-for-devices` od początku (polecenie autostartu z
+    GUI je przekazuje); krytyczna jest tylko *niejednoznaczna* nazwa. Do F27
+    (`TEST_RESULTS.md`, przebieg 16) brakujące ujście kończyło pętlę dźwięku
+    na dobre, a proces i jego potok działały dalej.
   - `eq-daemon --list-devices` wypisuje obie listy; nazwa pasuje najpierw
     dokładnie, potem jako jednoznaczny fragment (niejednoznaczny to błąd).
   - **Start** (2026-12-04): `--preset PLIK` instaluje preset w wersji 1
@@ -658,7 +663,8 @@ platformy, wybierana w czasie kompilacji przez `BACKEND_PIPEWIRE` /
     i stderr do pliku, bez buforowania; `--detach` zwalnia konsolę
     (Windows). **Start eq-daemon at sign-in** w GUI zapisuje ten wiersz
     poleceń w kluczu Run użytkownika, z ostatnią krzywą, którą zastosowało
-    (`daemon_preset.json`, obok jego ustawień).
+    (`daemon_preset.json`, obok jego ustawień), i z `--wait-for-devices`
+    (przetwornik USB może zostać podłączony po zalogowaniu).
 - **CoreAudio (macOS) — w ogóle go nie ma**: nie istnieje ani
   `coreaudio_backend.cpp`, ani `.h`. Gałąź CMake, która się do nich odwoływała
   (i gałąź zapasowa odwołująca się do równie nieobecnego
@@ -667,9 +673,8 @@ platformy, wybierana w czasie kompilacji przez `BACKEND_PIPEWIRE` /
   DSP i IPC nadal się na tych platformach budują i działają.
 
 `eq-daemon` działa więc na Linuksie (PipeWire, zmierzony w działającym
-grafie, L5) i na Windows (WASAPI; testy jednostkowe i IPC, **jeszcze nie
-zmierzony na prawdziwym dźwięku** — zob. `TEST_RESULTS.md`). macOS nie ma
-backendu.
+grafie, L5) i na Windows (WASAPI; zmierzony na prawdziwym dźwięku:
+L7.0-L7.5, `TEST_RESULTS.md`, przebiegi 15 i 16). macOS nie ma backendu.
 
 ---
 
@@ -743,7 +748,12 @@ smooth_octave               optional Harman)       joint refine of
     uśrednionych okresów ustalonych (pierwszy okres odrzucany) z ciągiem
     +/-1, dokładna przez `h = (c + sum(c)) / (L+1)`. Zniekształcenia i dryf
     zegara DAC/ADC rozmazują się wzdłuż całej IR, zamiast się oddzielić;
-    współczynnik szczytu 1, więc `pick_level` steruje nim 3 dB niżej.
+    współczynnik szczytu 1, więc `pick_level` steruje nim 3 dB niżej. Dryf
+    jest mierzony z podejścia i usuwany przed analizą, dla MLS i szumu
+    (`excitation.timing` / `undrift`, F28 w `TEST_RESULTS.md`, przebieg 16:
+    -70 ppm między przetwornikiem USB a mikrofonem laptopa kosztowało MLS
+    16-23 dB powyżej 4 kHz); podejście, którego nagranie przeskakuje
+    (zgubiony bufor), jest odtwarzane ponownie (F29).
     Domyślny w `livetest.py capture` i w GUI od 2026-12-04, zgodnie z
     preferencją promotora.
   - *Dwukanałowy szum, H1* (`excitation.make_noise` / `h1_ir`): różowy lub
@@ -985,8 +995,8 @@ smooth_octave               optional Harman)       joint refine of
   `parse_smoothing`), N dla 1/N oktawy lub `var` (jak w Room EQ Wizard:
   1/48 oktawy do 100 Hz, 1/3 od 10 kHz, szerokość liniowa w log-f
   pomiędzy, `measurement.variable_fraction`). Domyślne zależą od trybu
-  (`layers.MODE_SMOOTHING`): parametryczny 1/3 (bez zmian), fir 1/12,
-  inverse 1/24; `eqapo` zostaje przy 1/3. Na pomiarze z 12:45, ocenianym w
+  (`layers.MODE_SMOOTHING`): parametryczny 1/3 (bez zmian), hybrid i fir
+  1/12, inverse 1/24 (tryby według nazw od 2026-12-10, §6.4 krok 2c); `eqapo` zostaje przy 1/3. Na pomiarze z 12:45, ocenianym w
   1/24 oktawy w zakresie 58 Hz-16 kHz, dopasowanie parametryczne przeszło z
   1,19 dB RMS (1/3, bez reguły dołków) do 1,05 (var + reguła dołków, 13
   filtrów); `--mode fir` osiągnął 0,46, a `--mode inverse` 0,10
@@ -1432,7 +1442,7 @@ i półki to biquady (`DSP::FilterBank`, osiem typów Equalizer APO, w double).
 Punkty warstwy krzywej stają się jednym minimalnofazowym FIR o najwyżej
 16384 współczynnikach domyślnie i najwyżej 65536 (`curvegen/fir.py`,
 składanie rzeczywistego cepstrum), uruchamianym przez `PartitionedConvolver`
-przed biquadami. Z `autoeq --mode fir` (krok 2 niżej) do tego FIR dołącza
+przed biquadami. Z `autoeq --mode hybrid`, `fir` lub `inverse` (kroki 2 i 2c niżej) do tego FIR dołącza
 precyzyjna część auto-EQ, obok punktów krzywej. Nic nie koryguje fazy:
 nigdzie nie powstaje FIR liniowofazowy ani mieszanofazowy, a konfiguracja
 Equalizer APO dostaje ten sam wybór (linie `Filter:` i `GraphicEQ:`, obie
@@ -1487,8 +1497,8 @@ jeszcze nie domyślny. Kroki w stronę zamierzonego ustawienia, po kolei:
    długie dalsze) obniżyłoby koszt CPU jeszcze bardziej; przy 65536 nic go
    nie wymaga.
 2. **Auto-EQ jako FIR.** *Zrobione 2026-11-29 w CurveGen; jeszcze
-   niezmierzone.* `eq-curvegen autoeq --mode fir`
-   (`layers.fit_auto(mode="fir")`) dopasowuje najwyżej 4 dzwony o Q od 0,4
+   niezmierzone.* `eq-curvegen autoeq --mode hybrid`
+   (`layers.fit_auto(mode="hybrid")`; do 2026-12-10 `fir`, zob. 2c) dopasowuje najwyżej 4 dzwony o Q od 0,4
    do 1,4 do pomiaru wygładzonego do 1/3 oktawy, czyli szeroki kształt, a
    potem bierze to, co zostaje z wygładzenia 1/12 oktawy względem celu:
    bez średniej, przycięte do `max_gain`, próbkowane co 1/48 oktawy i
@@ -1511,7 +1521,7 @@ jeszcze nie domyślny. Kroki w stronę zamierzonego ustawienia, po kolei:
    Mierz długo: mod szeroki na kilka Hz wymaga kilkuset ms odpowiedzi
    impulsowej.
    To pomieszczenie jest zbudowane z biquadów, więc domyślne dopasowanie
-   parametryczne odwraca je dokładnie; argumentem za `--mode fir` jest
+   parametryczne odwraca je dokładnie; argumentem za `--mode hybrid` jest
    prawdziwe pomieszczenie, którego szczegóły nie są garścią biquadów, a to
    wymaga L3. *Zmiana względem planu:* Equalizer APO dostaje precyzyjną
    część jako drugą linię `GraphicEQ:`, nie plik WAV dla `Convolution:`.
@@ -1522,10 +1532,11 @@ jeszcze nie domyślny. Kroki w stronę zamierzonego ustawienia, po kolei:
    konfigurację. Equalizer APO buduje z niego własny minimalnofazowy FIR,
    więc oba hosty uruchamiają minimalnofazowy FIR tej samej krzywej.
    Domyślnie zostaje parametryczny, dopóki L2 (loopback) i L3
-   (pomieszczenie) nie zmierzą `--mode fir`.
-   **2b. Odwrotność.** *Zrobione 2026-11-30 w CurveGen i GUI; jeszcze nie
-   zmierzone.* `autoeq --mode inverse` (`layers.fit_auto(mode="inverse")`,
-   w zakładce EQ **Mode: Inverse**) nie używa filtrów: cała korekcja, czyli
+   (pomieszczenie) nie zmierzą `--mode hybrid`.
+   **2b. Odwrotność.** *Zrobione 2026-11-30 w CurveGen i GUI; zmierzone w
+   przebiegu 16. Od 2026-12-10 to tryb `fir` w 1/12 oktawy (2c).*
+   `autoeq --mode inverse` (`layers.fit_auto(mode="inverse")`,
+   w zakładce EQ **Mode: Inverse**) nie używał filtrów: cała korekcja, czyli
    zmierzona odpowiedź odwrócona względem celu, trafia do
    `auto.residual.points`, a więc do tego samego FIR / linii `GraphicEQ:` co
    w kroku 2. To `_target_curve` przy domyślnym wygładzeniu 1/24 oktawy, więc
@@ -1555,6 +1566,43 @@ jeszcze nie domyślny. Kroki w stronę zamierzonego ustawienia, po kolei:
    podbicia: preamp zmienia się z -11,9 na -5,9 dB. Raport warstw
    zacienia je, razem z martwymi strefami, na swoich wykresach
    (`layers.correction_spans`, `"spans"` raportu).
+   **2c. Cztery tryby, zakres częstotliwości i błąd zakresu (2026-12-10).**
+   Po przebiegu 16 tryby przemianowano, tak by każdy robił to, co mówi
+   nazwa: `hybrid` to krok 2 (do tej pory `fir`); `fir` to tryb z kroku 2b
+   w 1/12 oktawy zamiast 1/24 (bez filtrów, wąskie notche pominięte,
+   wypełniane tylko do poziomu otoczenia); `inverse` to teraz sama
+   odpowiedź odwrócona, w 1/24 oktawy, z wypełnieniem każdego dołka
+   (`MODE_NOTCH_DEPTH` 0), a `--fit-smoothing none`
+   (`measurement.parse_smoothing`) daje mu surową odpowiedź jako pokaz,
+   dlaczego każde dopasowanie wygładza. Wszystkie cztery zachowują martwe
+   strefy, limit podbicia i limit cięcia. Zakładka EQ oferuje wszystkie
+   cztery (**Mode**) oraz **Fit to: none (raw response)**. Zapisane w
+   projekcie `"mode"` jest tylko etykietą, więc stary projekt `"fir"` wciąż
+   renderuje się tak, jak go dopasowano.
+   *Błąd zakresu, naprawiony:* `flatten.passband` szedł w górę od 2 kHz, aż
+   poziom pierwszy raz spadł 10 dB poniżej środka pasma. Na pomiarze room5
+   z przebiegu 16 w 1/24 oktawy zrobił to wąski dołek 4-5 kHz, więc głośnik
+   „kończył się” na 3,8 kHz, a inverse nie korygował niczego powyżej
+   4,5 kHz (gęsta ocena 2,77 dB wobec 0,40 trybu FIR); w 1/12 oktawy ten sam
+   pomiar dawał 16 kHz. Odcinek poniżej poziomu kończy teraz pasmo tylko,
+   jeśli trwa dłużej niż 1/3 oktawy (`PASSBAND_MIN_RUN_OCT`) albo sięga
+   końca danych; pomiar room5 daje 15,2 kHz w 1/24 oktawy.
+   *Zakres korekcji:* `autoeq --correct-range LO HI`
+   (`fit_auto(correct_hz=)`) koryguje tylko między LO a HI. Zawęża
+   `valid_hz`, więc poza nim każdy tryb zostawia 0 dB jak w martwej strefie,
+   a dopasowanie wciąż jest oceniane w całym zakresie (półka wysoka przy
+   250 Hz zmieniłaby inaczej niezauważenie całe wysokie tony); wyrównanie
+   poziomu reszty biegnie wewnątrz takiej krawędzi, nie za nią. Na pomiarze
+   room5 z 20-300 Hz tryby FIR mają dokładnie 0 dB powyżej 300 Hz, a
+   parametryczny mieści się w 0,65 dB od 300 do 400 Hz. Domyślnie w CLI
+   bez limitu; suwaki **Correct** zakładki EQ (w skali logarytmicznej)
+   mają domyślnie 20-300 Hz, poniżej obszaru przejściowego (Toole, wyd. 3
+   12.2.3: 200-400 Hz w pomieszczeniach domowych; 13.2.3: około
+   300-400 Hz), z przyciskami **Default (20-300 Hz)** i **Whole range**.
+   Zakładka Measure & Test ma te same suwaki (wspólny `FrequencyRange`) i
+   tryby: `eqapo --correct-range` dla parametrycznego i graficznego
+   (`cli._correct_range` zawęża `valid_hz` tak samo), `autoeq` dla trzech
+   trybów FIR, które wymagają jednego kanału 'before'.
 3. **Opcjonalna korekcja fazy.** FIR mieszanofazowy projektowany z
    zmierzonej odpowiedzi impulsowej (faza nadmiarowa odwracana tylko tam,
    gdzie jest wiarygodna, z oknem w czasie), z jawnym budżetem opóźnienia,
@@ -1562,6 +1610,25 @@ jeszcze nie domyślny. Kroki w stronę zamierzonego ustawienia, po kolei:
    pomiaru w miejscu odsłuchu, jest właściwa tylko dla jednego miejsca, a
    jej opóźnienie słychać przy wideo. Eksport tak samo: dłuższy FIR demona i
    plik WAV dla `Convolution:`.
+4. **Pomiar uśredniony przestrzennie.** *Pomysł, nierozpoczęty.* Każde
+   polecenie bierze jeden pomiar z jednej pozycji mikrofonu, więc korekcja
+   dopasowuje także drobne szczegóły tego jednego punktu. Przebieg 16
+   pokazał, ile ich jest: laptop przesunął się o kilka centymetrów między
+   dwiema seriami w tym samym pomieszczeniu (room4, room5) i odpowiedź bez
+   korekcji zmieniła się o około 3 dB RMS, do 10 dB na pojedynczych
+   częstotliwościach (zniknęło wcięcie -22 dB przy 250 Hz), podczas gdy
+   pomiary w obrębie każdej serii zgadzały się do 0,3 dB. Rozwiązanie jest
+   typowe: zmierzyć 5-9 pozycji rozłożonych w promieniu 30-50 cm wokół
+   miejsca odsłuchu, uśrednić je (średnia mocy modułów, po odniesieniu
+   każdego do jego własnego poziomu w środku pasma) i dopasować korekcję do
+   średniej, tak aby spadki przesuwające się między pozycjami uśredniły się,
+   a korygowane było tylko to, co wspólne dla obszaru odsłuchu. Narzędzia
+   pomiarowe przyjmowałyby listę pomiarów na pozycję, `autoeq` / `eqapo` /
+   `measure` kilka plików `--ir`, a rozrzut między pozycjami mógłby ważyć
+   dopasowanie (częstotliwość, na której pozycje się nie zgadzają,
+   korygowana słabiej). Należy do tego pomiar każdego głośnika osobno
+   (`--channel-input L=... R=...`): dwa głośniki grające naraz dodają
+   własną, zależną od pozycji interferencję.
 
 ## 7. Znane problemy i rozbieżności
 
@@ -1841,7 +1908,7 @@ częścią celu `WavEqTest`.
 | Typy filtrów i składnia Filter Equalizer APO | `CurveGen/tests/test_filters.py` | Kształty nowych biquadów przy 44,1–192 kHz, Q Butterwortha i LP/HP 12–48 dB/okt. względem analogowej charakterystyki Butterwortha, półki narożne (wzmocnienie po obu stronach, połowa wzmocnienia w przesuniętym środku, zamiana S/Q w obie strony, odrzucenie za Nyquistem), złe nachylenia, każda reguła `parse_eqapo_filter` (aliasy, domyślne Q, `Q 0`, pisownie półek, BW Oct przy danej częstotliwości, reguła tysięcy, odrzucenia), zapisywane pisownie APO, projekt ze wszystkimi typami odczytany z powrotem przez `loopback.parse_eqapo` do 0,01 dB, `engine_filters` rozwijające się tylko do typów silnika i sumujące się do odpowiedzi projektu |
 | Import konfiguracji | `CurveGen/tests/test_eqapo_import.py` | Wyrenderowany projekt ze wszystkimi warstwami i typami filtrów wczytany z powrotem (do 1e-6 dB względem modelu `loopback.parse_eqapo`, 0,01 dB względem źródła), eksport z REW w cp1252 (nagłówek, `None`, `Modal`, `LS 6dB`, `OFF`, `BW Oct`, `8.000` = 8 kHz), `Channel:` odrzucane bez `--channel` i łańcuch każdego kanału z nim, linie `GraphicEQ` sumowane dokładnie, `Include:` śledzone i cykl odrzucany, każde nieobsługiwane polecenie i zła wartość odrzucające cały plik z numerem linii i nietkniętym projektem, `BW Oct` przy częstotliwości projektu, dodawanie a `--replace` oraz CLI (podsumowanie raportu, wyjścia, kody wyjścia) |
 | Warstwowy projekt EQ | `CurveGen/tests/test_layers.py` | Zestawy pasm ISO i ich wartości stałego Q, PK identyczny z `response.py`, półki RBJ (pełne wzmocnienie z jednej strony, połowa przy Fc), walidacja filtrów i projektów, przejście tam i z powrotem z zachowaniem nieznanych kluczy, suma warstw i automatyczny preamp, wyłączone warstwy/filtry, przełączenie zestawu pasm z zachowaniem kształtu, pomijanie pasm przy Nyquiście i 0 dB, tekst dla APO (bez Fc z trzema miejscami po przecinku, postać `LSC`, Preamp na początku, `OFF`), odczytanie go z powrotem przez `loopback.parse_eqapo` z półkami zgodnymi z modelem do 0,01 dB, `autoeq` dopasowujący znane pomieszczenie (przewidywane RMS < 0,3× zmierzonego), ponowne dopasowanie zachowujące warstwy użytkownika, `layers --bands` oraz płaskie pomieszczenie zapisujące płaską konfigurację z kodem wyjścia 0 |
-| Auto-EQ jako FIR | `CurveGen/tests/test_autoeq_fir.py` | `--mode fir`: najwyżej 4 dzwony o Q 0,4-1,4 plus reszta; przez silnik (filtry, potem FIR) pomieszczenie z trzema wąskimi modami w 0,09 dB od płaskiego, gdzie same te dzwony zostawiają 4,55; reszta w granicach `max_gain`, wygaszona do 0 na końcach i nieobecna powyżej `--fir-max-hz`; FIR silnika niesie zsumowane warstwę krzywej i resztę; konfiguracja Equalizer APO (dwie linie `GraphicEQ:`) odczytana przez `parse_eqapo` zgodna z modelem projektu do 0,02 dB; ponowne dopasowanie w trybie parametrycznym usuwające resztę; walidacja; CLI zapisujące projekt, konfigurację i preset |
+| Auto-EQ jako FIR | `CurveGen/tests/test_autoeq_fir.py` | `--mode hybrid` (do 2026-12-10 `fir`): najwyżej 4 dzwony o Q 0,4-1,4 plus reszta; przez silnik (filtry, potem FIR) pomieszczenie z trzema wąskimi modami w 0,09 dB od płaskiego, gdzie same te dzwony zostawiają 4,55; reszta w granicach `max_gain`, wygaszona do 0 na końcach i nieobecna powyżej `--fir-max-hz`; FIR silnika niesie zsumowane warstwę krzywej i resztę; konfiguracja Equalizer APO (dwie linie `GraphicEQ:`) odczytana przez `parse_eqapo` zgodna z modelem projektu do 0,02 dB; ponowne dopasowanie w trybie parametrycznym usuwające resztę; walidacja; CLI zapisujące projekt, konfigurację i preset |
 | Matematyka krzywej korekcji | `CurveGen/tests/test_flatten.py` | Płaskie wejście/zerowa korekcja, odwrócenie podbicia, samoznoszenie przy 1 kHz zmierzone na *dostarczonej* odpowiedzi (§6), obcinanie, znak automatycznego preampu, mieszanie z Harmanem, dowolna liczba pasm. Plus `TestCascadeSolver`: pomieszczenie w postaci zamkniętej (dwa filtry szczytowe w środkach pasm) skorygowane do <0,5 dB w najgorszym przypadku, stosunek reszt kaskadowej i punktowej, już płaskie pasmo nieuszkodzone przez dużą korekcję sąsiada, zgodność z ograniczeniami, zgodność z punktowym, gdy pasma są zbyt daleko, by się nakładać, zachowanie przy szerokopasmowym nachyleniu i ograniczenie rzadkich pasm. Kilka testów celowo sprawdza *błędne* odpowiedzi starego solvera, żeby defekt pozostał utrwalony. |
 | Serializacja presetów | `CurveGen/tests/test_export.py` | Przejście tam i z powrotem, błędy niezgodności schematu, tworzenie katalogów |
 | Rejestr loaderów pomiarów | `CurveGen/tests/test_loaders.py` | Autowykrywanie rozszerzenia (łącznie z wielkimi literami), jawne nadpisanie formatu, fallback `wav` dla nierozpoznanych rozszerzeń, kierowanie flagi `--ir`, komunikat błędu nieznanego formatu, semantyka rejestracji/nadpisania |

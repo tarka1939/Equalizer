@@ -117,7 +117,7 @@ Equalizer APO does run there.
 | L4 | **In-repo `Equalizer.dll` processes live audio** | agent, in the `eq-win` VM | ✅ pass in `eq-win` with the legacy `,5` key, 0.014 dB — after fixing F15–F17 (Run 4); composite key alone not loaded; ✅ **pass on the host DC04U, 0.014 dB** (Run 6) |
 | L5 | Linux daemon: first compile, then a live PipeWire graph | agent, in the `eq-linux` VM | ✅ pass — after fixing F8–F10 (`TEST_RESULTS.md` Run 3) |
 | L6 | GUI smoke on Windows | agent | ⏳ |
-| L7 | **eq-daemon on Windows** (WASAPI): transparency, a curve, a FIR, drift, recovery, the GUI flow | you (routing) → agent | ✅ L7.0-L7.4 passed on the laptop's Realtek output via VB-CABLE: within 0.1 dB, no glitch in 10 minutes (`TEST_RESULTS.md`, run 15); ⏳ L7.5, L7.6 |
+| L7 | **eq-daemon on Windows** (WASAPI): transparency, a curve, a FIR, drift, recovery, the GUI flow | you (routing) → agent | ✅ L7.0-L7.4 passed on the laptop's Realtek output via VB-CABLE: within 0.1 dB, no glitch in 10 minutes (`TEST_RESULTS.md`, run 15); ✅ L7.0-L7.3 again and L7.5 on an iBasso DC04U, after a fix (F27, run 16); ⏳ L7.6 |
 
 ---
 
@@ -521,7 +521,10 @@ Status: **L7.0-L7.4 passed** on 2026-12-04 (`TEST_RESULTS.md`, run 15:
 transparency 0.05 dB, a per-channel curve 0.10 dB, a FIR 0.05 dB, a
 wrong-rate FIR refused by both ends, no underrun or overrun in 10 minutes
 with the FIR on). The first runs found two faults in `loopback.py`'s take
-checks on a 16-bit endpoint (F25, F26), now fixed. L7.5 and L7.6 not run.
+checks on a 16-bit endpoint (F25, F26), now fixed. **L7.5 passed** on
+2026-12-10 on an iBasso DC04U (run 16), after its first try found the
+daemon silent for good once the DAC was unplugged (F27, fixed: a missing
+device is waited for). L7.6 not run.
 
 ---
 
