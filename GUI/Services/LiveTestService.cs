@@ -21,8 +21,16 @@ public sealed record ToolPaths(string Python, string CurveGenDir)
 
 /// <param name="Target">A target / house curve file ('Hz dB' lines), or null for flat (or Harman).
 /// CurveGen refuses it together with Harman, so a target wins and Harman is not passed.</param>
+/// <param name="Mode">"parametric" or "graphic" (eq-curvegen eqapo, any channels), or
+/// "hybrid", "fir", "inverse" (eq-curvegen autoeq: one curve, so one 'before' IR).</param>
+/// <param name="CorrectRange">--correct-range (Hz); null = the whole range.</param>
 public sealed record CurveOptions(string Mode, bool Harman, double MaxGainDb, bool MatchChannels,
-                                  string? Target = null);
+                                  string? Target = null, (double Lo, double Hi)? CorrectRange = null)
+{
+    /// <summary>The modes eq-curvegen autoeq builds (an FIR in them), not eqapo.</summary>
+    public static readonly string[] FirModes = { "hybrid", "fir", "inverse" };
+    public bool IsFirMode => Array.IndexOf(FirModes, Mode) >= 0;
+}
 
 /// <summary>How a capture excites the speaker: livetest.py --method / --noise / --mls-order / --noise-dur.
 /// MLS by default (2026-12-04, the thesis advisor's preference; livetest.py's default too).</summary>
@@ -165,14 +173,24 @@ public sealed class LiveTestService
     {
         if (beforeIrs.Count == 0)
             throw new InvalidOperationException("Measure 'before' first: there is nothing to correct.");
+        if (opt.IsFirMode && beforeIrs.Count != 1)
+            throw new InvalidOperationException(
+                $"The {opt.Mode} mode fits one curve: measure one channel (or 'all'), or use parametric / graphic for L and R.");
         var p = _paths();
         var dir = Store.CreateRunDir($"curve-{opt.Mode}");
         var config = Path.Combine(dir, "curve.txt");
         // The same correction as a version-2 preset too, for eq-daemon (DaemonPresetName).
-        var cg = new List<string> { "-m", "curvegen.cli", "eqapo", "--ir", "--output", config,
-                                    "--preset", Path.Combine(dir, CurvePresetName),
-                                    "--mode", opt.Mode, "--max-gain", F(opt.MaxGainDb) };
-        if (beforeIrs.Count == 1)
+        var tool = opt.IsFirMode ? "autoeq" : "eqapo";
+        var cg = opt.IsFirMode
+            ? new List<string> { "-m", "curvegen.cli", "autoeq", "--ir", beforeIrs.Values.First(),
+                                 "--project", Path.Combine(dir, LayersProjectName), "--eqapo", config,
+                                 "--preset", Path.Combine(dir, CurvePresetName),
+                                 "--mode", opt.Mode, "--max-gain", F(opt.MaxGainDb) }
+            : new List<string> { "-m", "curvegen.cli", "eqapo", "--ir", "--output", config,
+                                 "--preset", Path.Combine(dir, CurvePresetName),
+                                 "--mode", opt.Mode, "--max-gain", F(opt.MaxGainDb) };
+        if (opt.IsFirMode) { }
+        else if (beforeIrs.Count == 1)
             cg.AddRange(new[] { "--input", beforeIrs.Values.First() });
         else
         {
@@ -180,6 +198,7 @@ public sealed class LiveTestService
                 cg.AddRange(new[] { "--channel-input", $"{label}={path}" });
             if (opt.MatchChannels) cg.Add("--match-channels");
         }
+        if (opt.CorrectRange is { } cr) cg.AddRange(new[] { "--correct-range", F(cr.Lo), F(cr.Hi) });
         cg.AddRange(TargetArgs(opt.Target, opt.Harman));
         cg.AddRange(MinSnrArgs);
         if (!string.IsNullOrWhiteSpace(micCal)) cg.AddRange(new[] { "--mic-cal", micCal });
@@ -192,7 +211,7 @@ public sealed class LiveTestService
         {
             var why = !gen.Started ? gen.StartError!
                     : gen.Cancelled ? "Cancelled."
-                    : $"eq-curvegen eqapo failed (exit {gen.ExitCode}).";
+                    : $"eq-curvegen {tool} failed (exit {gen.ExitCode}).";
             var report = LiveTestReport.Error("predict", "Correction curve",
                 new[] { why }.Concat(Tail(gen.Stderr.Length > 0 ? gen.Stderr : gen.Stdout)));
             return Finish(dir, "predict", "Correction curve", started, cg.Prepend(p.Python), gen, report, log.ToString());

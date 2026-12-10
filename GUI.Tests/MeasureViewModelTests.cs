@@ -276,6 +276,42 @@ public class MeasureViewModelTests : IDisposable
     }
 
     [Fact]
+    public async Task GenerateCurve_FirModesRunAutoEq_WithTheRange_AndNeedOneChannel()
+    {
+        var vm = Vm();
+        Assert.Equal((20, 300), vm.CorrectRange.Value);
+        vm.BeforeIrs["L"] = "before_L_take1.wav";
+        await vm.GenerateCurveAsync();                      // parametric: eqapo, with the range
+        var call = Assert.Single(_runner.Calls);
+        Assert.Contains("eqapo", call.Arguments);
+        var i = call.Arguments.ToList().IndexOf("--correct-range");
+        Assert.Equal(new[] { "20", "300" }, call.Arguments.Skip(i + 1).Take(2));
+
+        foreach (var (index, mode) in new[] { (2, "hybrid"), (3, "fir"), (4, "inverse") })
+        {
+            _runner.Calls.Clear();
+            vm.ModeIndex = index;
+            Assert.Equal(mode, vm.Mode);
+            vm.CorrectRange.Whole();
+            await vm.GenerateCurveAsync();
+            call = _runner.Calls[0];
+            Assert.Contains("autoeq", call.Arguments);
+            Assert.Equal(mode, FakeRunner.Arg(call, "--mode"));
+            Assert.Equal("before_L_take1.wav", FakeRunner.Arg(call, "--ir"));
+            Assert.NotNull(FakeRunner.Arg(call, "--eqapo"));
+            Assert.NotNull(FakeRunner.Arg(call, "--preset"));
+            Assert.Equal("20", FakeRunner.Arg(call, "--correct-range"));
+        }
+
+        // L and R: one curve cannot hold two; nothing runs.
+        _runner.Calls.Clear();
+        vm.BeforeIrs["R"] = "before_R_take1.wav";
+        await vm.GenerateCurveAsync();
+        Assert.Empty(_runner.Calls);
+        Assert.Contains("fits one curve", vm.StatusLine);
+    }
+
+    [Fact]
     public async Task GenerateCurve_WithAMissingTargetFile_RunsNothing()
     {
         var vm = Vm();

@@ -264,9 +264,9 @@ public class EqLayersTests : IDisposable
     {
         var vm = Vm();
         vm.Eq.IrPath = Ir();
-        Assert.Equal(20, vm.Eq.CorrectLoHz);
-        Assert.Equal(300, vm.Eq.CorrectHiHz);
-        Assert.Equal("20 Hz - 300 Hz", vm.Eq.CorrectRangeText);
+        Assert.Equal(20, vm.Eq.CorrectRange.LoHz);
+        Assert.Equal(300, vm.Eq.CorrectRange.HiHz);
+        Assert.Equal("20 Hz - 300 Hz", vm.Eq.CorrectRange.Text);
         await vm.Eq.AutoEqAsync();
         var call = Assert.Single(_runner.Calls);
         var i = call.Arguments.ToList().IndexOf("--correct-range");
@@ -274,18 +274,18 @@ public class EqLayersTests : IDisposable
         Assert.Equal(new[] { "20", "300" }, call.Arguments.Skip(i + 1).Take(2));
 
         // The sliders are log10(Hz); the ends never cross (at least an octave apart).
-        vm.Eq.CorrectHiLog = 3.0;
-        Assert.Equal(1000, vm.Eq.CorrectHiHz);
-        Assert.Equal("20 Hz - 1 kHz", vm.Eq.CorrectRangeText);
-        vm.Eq.CorrectLoHz = 5000;
-        Assert.Equal(500, vm.Eq.CorrectLoHz);
-        vm.Eq.CorrectHiHz = 1;
-        Assert.Equal(1000, vm.Eq.CorrectHiHz);
+        vm.Eq.CorrectRange.HiLog = 3.0;
+        Assert.Equal(1000, vm.Eq.CorrectRange.HiHz);
+        Assert.Equal("20 Hz - 1 kHz", vm.Eq.CorrectRange.Text);
+        vm.Eq.CorrectRange.LoHz = 5000;
+        Assert.Equal(500, vm.Eq.CorrectRange.LoHz);
+        vm.Eq.CorrectRange.HiHz = 1;
+        Assert.Equal(1000, vm.Eq.CorrectRange.HiHz);
 
-        vm.Eq.CorrectWholeRangeCommand.Execute().Subscribe();
-        Assert.Equal((20, 20000), (vm.Eq.CorrectLoHz, vm.Eq.CorrectHiHz));
-        vm.Eq.ResetCorrectRangeCommand.Execute().Subscribe();
-        Assert.Equal((20, 300), (vm.Eq.CorrectLoHz, vm.Eq.CorrectHiHz));
+        vm.Eq.CorrectRange.WholeCommand.Execute().Subscribe();
+        Assert.Equal((20, 20000), (vm.Eq.CorrectRange.LoHz, vm.Eq.CorrectRange.HiHz));
+        vm.Eq.CorrectRange.ResetCommand.Execute().Subscribe();
+        Assert.Equal((20, 300), (vm.Eq.CorrectRange.LoHz, vm.Eq.CorrectRange.HiHz));
     }
 
     [Fact]
@@ -360,6 +360,7 @@ public class EqLayersTests : IDisposable
         _runner.Calls.Clear();
         vm.Eq.AutoModeIndex = 2;                                        // fir: notches left alone
         Assert.True(vm.Eq.AutoIsFirOnly);
+        Assert.Equal("Layer 1: Auto-EQ (FIR)", vm.Eq.AutoHeader);
         Assert.False(vm.Eq.AutoUsesFilters);
         Assert.Equal(6, vm.Eq.NotchDepthDb);
         await vm.Eq.AutoEqAsync();

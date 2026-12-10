@@ -69,7 +69,7 @@
 
                     <StackPanel Orientation="Horizontal" Spacing="8">
                         <CheckBox IsChecked="{Binding AutoEnabled}"/>
-                        <TextBlock Classes="Head" Text="Layer 1: Auto-EQ (best-fit parametric)"/>
+                        <TextBlock Classes="Head" Text="{Binding AutoHeader}"/>
                     </StackPanel>
                     <TextBlock Classes="Note" Text="Fitted to a measured impulse response. Nothing plays: it uses a WAV already recorded. Re-fitting replaces this layer only; max boost, Harman and the target curve come from the Measure &amp; Test tab."/>
                     <ComboBox ItemsSource="{Binding IrOptions}" SelectedItem="{Binding SelectedIr}" HorizontalAlignment="Stretch"
@@ -86,17 +86,22 @@
                         <ComboBox ItemsSource="{Binding FitSmoothingOptions}" SelectedIndex="{Binding FitSmoothingIndex}" Width="190"
                                   ToolTip.Tip="How finely the fit follows the measurement. Finer follows narrower dips and peaks (and the preamp grows with them). Mode default: parametric 1/3, hybrid and FIR 1/12, inverse 1/24 octave. Variable: 1/48 octave below 100 Hz to 1/3 above 10 kHz. None: the raw response, every FFT bin as it is."/>
                     </WrapPanel>
-                    <Grid ColumnDefinitions="Auto,*,*,Auto,Auto,Auto"
-                          ToolTip.Tip="Only this range is corrected; outside it the auto-EQ leaves the sound at 0 dB, and no filter spills past the edges. Default 20-300 Hz: below the room's transition region (Toole, Sound Reproduction 3rd ed. 12.2.3: 200-400 Hz in domestic rooms; 13.2.3: about 300-400 Hz), where a one-microphone measurement can be equalised. Above it a single point mixes the speaker with reflections that change with every step.">
-                        <TextBlock Text="Correct" VerticalAlignment="Center"/>
-                        <Slider Grid.Column="1" Margin="8,0,4,0" Minimum="{Binding CorrectLog10Min}" Maximum="{Binding CorrectLog10Max}"
-                                Value="{Binding CorrectLoLog}" SmallChange="0.025" LargeChange="0.1"/>
-                        <Slider Grid.Column="2" Margin="4,0,8,0" Minimum="{Binding CorrectLog10Min}" Maximum="{Binding CorrectLog10Max}"
-                                Value="{Binding CorrectHiLog}" SmallChange="0.025" LargeChange="0.1"/>
-                        <TextBlock Grid.Column="3" Classes="Mono" Text="{Binding CorrectRangeText}" MinWidth="140" VerticalAlignment="Center"/>
-                        <Button Grid.Column="4" Content="Default (20-300 Hz)" Command="{Binding ResetCorrectRangeCommand}"/>
-                        <Button Grid.Column="5" Margin="6,0,0,0" Content="Whole range" Command="{Binding CorrectWholeRangeCommand}"/>
-                    </Grid>
+                    <StackPanel Spacing="2" ToolTip.Tip="Only this range is corrected; outside it the auto-EQ leaves the sound at 0 dB, and no filter spills past the edges. Default 20-300 Hz: below the room's transition region (Toole, Sound Reproduction 3rd ed. 12.2.3: 200-400 Hz in domestic rooms; 13.2.3: about 300-400 Hz), where a one-microphone measurement can be equalised. Above it a single point mixes the speaker with reflections that change with every step.">
+                        <WrapPanel Classes="Opts">
+                            <TextBlock Text="Correct" VerticalAlignment="Center"/>
+                            <TextBlock Classes="Mono" Text="{Binding CorrectRange.Text}" MinWidth="140" VerticalAlignment="Center"/>
+                            <Button Content="Default (20-300 Hz)" Command="{Binding CorrectRange.ResetCommand}"/>
+                            <Button Content="Whole range" Command="{Binding CorrectRange.WholeCommand}"/>
+                        </WrapPanel>
+                        <Grid ColumnDefinitions="Auto,*,Auto,*">
+                            <TextBlock Text="from" VerticalAlignment="Center" Margin="0,0,6,0"/>
+                            <Slider Grid.Column="1" Minimum="{Binding CorrectRange.Log10Min}" Maximum="{Binding CorrectRange.Log10Max}"
+                                    Value="{Binding CorrectRange.LoLog}" SmallChange="0.025" LargeChange="0.1"/>
+                            <TextBlock Grid.Column="2" Text="to" VerticalAlignment="Center" Margin="10,0,6,0"/>
+                            <Slider Grid.Column="3" Minimum="{Binding CorrectRange.Log10Min}" Maximum="{Binding CorrectRange.Log10Max}"
+                                    Value="{Binding CorrectRange.HiLog}" SmallChange="0.025" LargeChange="0.1"/>
+                        </Grid>
+                    </StackPanel>
                     <WrapPanel Classes="Opts">
                         <TextBlock Text="Filters" VerticalAlignment="Center" IsEnabled="{Binding AutoUsesFilters}"/>
                         <NumericUpDown Value="{Binding AutoFilterCount}" Minimum="1" Maximum="30" Increment="1" FormatString="0" Width="110"
@@ -206,8 +211,11 @@
                     <ComboBox ItemsSource="{Binding BandSetNames}" SelectedIndex="{Binding BandSetIndex}" VerticalAlignment="Center"/>
                     <Button Content="Flat" Command="{Binding ResetGraphicCommand}" VerticalAlignment="Center"/>
                 </StackPanel>
-                <ScrollViewer Grid.Row="1" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled">
-                    <ItemsControl ItemsSource="{Binding Bands}">
+                <!-- The scrollbar (31 bands are wider than the panel) gets its own strip under
+                     the frequency labels instead of overlaying them. -->
+                <ScrollViewer Grid.Row="1" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled"
+                              AllowAutoHide="False">
+                    <ItemsControl ItemsSource="{Binding Bands}" Margin="0,0,0,16">
                         <ItemsControl.ItemsPanel>
                             <ItemsPanelTemplate>
                                 <StackPanel Orientation="Horizontal"/>

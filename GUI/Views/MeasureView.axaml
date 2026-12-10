@@ -148,7 +148,23 @@
                     <TextBlock Text="Mode " VerticalAlignment="Center"/>
                     <ComboBox Grid.Column="1" ItemsSource="{Binding Modes}" SelectedIndex="{Binding ModeIndex}" HorizontalAlignment="Stretch"/>
                 </Grid>
-                <TextBlock Classes="Note" Text="Auto-EQ picks each filter's frequency, Q and gain (Equalizer APO only). L3.4 compares it with a graphic run: generate, apply and measure a graphic curve once first if you want that criterion judged."/>
+                <TextBlock Classes="Note" Text="Auto-EQ picks each filter's frequency, Q and gain. Hybrid, FIR and Inverse put the correction in an FIR (as on the EQ tab) and fit one curve, so they need one 'before' channel. L3.4 compares with a graphic run: generate, apply and measure a graphic curve once first if you want that criterion judged."/>
+                <StackPanel Spacing="2" Margin="0,2" ToolTip.Tip="Only this range is corrected; outside it the sound stays at 0 dB, and no filter spills past the edges. Default 20-300 Hz: below the room's transition region (Toole, Sound Reproduction 3rd ed. 12.2.3: 200-400 Hz in domestic rooms; 13.2.3: about 300-400 Hz). L3's scores cover 125 Hz-16 kHz: use Whole range to judge a full-range correction.">
+                    <WrapPanel>
+                        <TextBlock Text="Correct" VerticalAlignment="Center" Margin="0,0,6,0"/>
+                        <TextBlock Classes="Mono" Text="{Binding CorrectRange.Text}" MinWidth="130" VerticalAlignment="Center"/>
+                        <Button Content="Default (20-300 Hz)" Command="{Binding CorrectRange.ResetCommand}" Margin="0,2,6,2"/>
+                        <Button Content="Whole range" Command="{Binding CorrectRange.WholeCommand}" Margin="0,2"/>
+                    </WrapPanel>
+                    <Grid ColumnDefinitions="Auto,*,Auto,*">
+                        <TextBlock Text="from" VerticalAlignment="Center" Margin="0,0,6,0"/>
+                        <Slider Grid.Column="1" Minimum="{Binding CorrectRange.Log10Min}" Maximum="{Binding CorrectRange.Log10Max}"
+                                Value="{Binding CorrectRange.LoLog}" SmallChange="0.025" LargeChange="0.1"/>
+                        <TextBlock Grid.Column="2" Text="to" VerticalAlignment="Center" Margin="10,0,6,0"/>
+                        <Slider Grid.Column="3" Minimum="{Binding CorrectRange.Log10Min}" Maximum="{Binding CorrectRange.Log10Max}"
+                                Value="{Binding CorrectRange.HiLog}" SmallChange="0.025" LargeChange="0.1"/>
+                    </Grid>
+                </StackPanel>
                 <Grid ColumnDefinitions="Auto,*" Margin="0,2">
                     <TextBlock Text="Max boost (dB) " VerticalAlignment="Center"/>
                     <NumericUpDown Grid.Column="1" Value="{Binding MaxGainDb}" Minimum="1" Maximum="20" Increment="1"/>

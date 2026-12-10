@@ -153,7 +153,7 @@ public sealed class CurvePointRow : ReactiveObject
 
 /// <summary>
 /// The EQ tab, Equalizer APO / REW style: four layers summed into one config.
-///   1. Auto-EQ -- the best-fit parametric filters from a measurement
+///   1. Auto-EQ -- the best-fit correction from a measurement (filters, an FIR or both)
 ///      (<c>eq-curvegen autoeq</c>), read-only, each switchable;
 ///   2. graphic EQ on ISO bands (10 / 15 / 31, default 31), +/-12 dB;
 ///   3. the user's own PK / LSC / HSC filters;
@@ -187,8 +187,6 @@ public sealed class EqLayersViewModel : ReactiveObject
         NewProjectCommand = ReactiveCommand.CreateFromTask(NewProjectAsync, idle);
         OpenProjectCommand = ReactiveCommand.CreateFromTask(OpenProjectAsync, idle);
         AutoEqCommand = ReactiveCommand.CreateFromTask(AutoEqAsync, idle);
-        ResetCorrectRangeCommand = ReactiveCommand.Create(ResetCorrectRange);
-        CorrectWholeRangeCommand = ReactiveCommand.Create(CorrectWholeRange);
         BrowseIrCommand = ReactiveCommand.CreateFromTask(async () =>
         {
             var p = await _host.Dialogs.PickFileAsync("Impulse response (WAV)", "*.wav");
@@ -313,8 +311,14 @@ public sealed class EqLayersViewModel : ReactiveObject
             this.RaisePropertyChanged(nameof(AutoUsesFilters));
             this.RaisePropertyChanged(nameof(AutoUsesFir));
             this.RaisePropertyChanged(nameof(AutoIsFirOnly));
+            this.RaisePropertyChanged(nameof(AutoHeader));
         }
     }
+    /// <summary>Layer 1's heading: what the chosen mode builds.</summary>
+    public string AutoHeader => "Layer 1: Auto-EQ (" + AutoModeHeads[_autoModeIndex] + ")";
+    private static readonly string[] AutoModeHeads =
+        { "parametric filters", "hybrid: wide filters + FIR", "FIR", "inverse FIR" };
+
     /// <summary>The fir and inverse modes: no filters, so notches can be skipped.</summary>
     public bool AutoIsFirOnly => _autoModeIndex >= 2;
 
@@ -349,49 +353,8 @@ public sealed class EqLayersViewModel : ReactiveObject
         set => this.RaiseAndSetIfChanged(ref _fitSmoothingIndex, Math.Clamp(value, 0, FitSmoothings.Length - 1));
     }
     public string? FitSmoothing => FitSmoothings[_fitSmoothingIndex];
-    /// <summary>The range the auto-EQ corrects (autoeq --correct-range); the rest stays at
-    /// 0 dB. The default, 20-300 Hz, is below the room's transition region, where a
-    /// one-microphone measurement can be equalised (Toole, Sound Reproduction 3rd ed.
-    /// 12.2.3: 200-400 Hz in domestic rooms; 13.2.3: about 300-400 Hz). Above it a
-    /// single point mixes the speaker with reflections that move with every step.
-    /// The sliders are log10(Hz), so a drag covers the octaves evenly.</summary>
-    public const double DefaultCorrectLoHz = 20, DefaultCorrectHiHz = 300;
-    public const double CorrectMinHz = 20, CorrectMaxHz = 20000;
-    public double CorrectLog10Min => Math.Log10(CorrectMinHz);
-    public double CorrectLog10Max => Math.Log10(CorrectMaxHz);
-    private double _correctLoHz = DefaultCorrectLoHz, _correctHiHz = DefaultCorrectHiHz;
-    public double CorrectLoHz
-    {
-        get => _correctLoHz;
-        set
-        {
-            var v = double.IsFinite(value) ? Math.Clamp(Math.Round(value), CorrectMinHz, _correctHiHz / 2) : DefaultCorrectLoHz;
-            if (v == _correctLoHz) return;
-            this.RaiseAndSetIfChanged(ref _correctLoHz, v);
-            this.RaisePropertyChanged(nameof(CorrectLoLog));
-            this.RaisePropertyChanged(nameof(CorrectRangeText));
-        }
-    }
-    public double CorrectHiHz
-    {
-        get => _correctHiHz;
-        set
-        {
-            var v = double.IsFinite(value) ? Math.Clamp(Math.Round(value), _correctLoHz * 2, CorrectMaxHz) : DefaultCorrectHiHz;
-            if (v == _correctHiHz) return;
-            this.RaiseAndSetIfChanged(ref _correctHiHz, v);
-            this.RaisePropertyChanged(nameof(CorrectHiLog));
-            this.RaisePropertyChanged(nameof(CorrectRangeText));
-        }
-    }
-    public double CorrectLoLog { get => Math.Log10(_correctLoHz); set => CorrectLoHz = Math.Pow(10, value); }
-    public double CorrectHiLog { get => Math.Log10(_correctHiHz); set => CorrectHiHz = Math.Pow(10, value); }
-    public string CorrectRangeText => $"{Hz(_correctLoHz)} - {Hz(_correctHiHz)}";
-    private static string Hz(double v) => v >= 1000
-        ? (v / 1000).ToString(v >= 10000 ? "0.#" : "0.##", System.Globalization.CultureInfo.InvariantCulture) + " kHz"
-        : v.ToString("0", System.Globalization.CultureInfo.InvariantCulture) + " Hz";
-    public void ResetCorrectRange() { CorrectHiHz = CorrectMaxHz; CorrectLoHz = DefaultCorrectLoHz; CorrectHiHz = DefaultCorrectHiHz; }
-    public void CorrectWholeRange() { CorrectLoHz = CorrectMinHz; CorrectHiHz = CorrectMaxHz; }
+    /// <summary>The range the auto-EQ corrects (autoeq --correct-range), default 20-300 Hz.</summary>
+    public FrequencyRange CorrectRange { get; } = new();
 
     /// <summary>Highest frequency the FIR part corrects; 0 = the whole fit range.</summary>
     private double _autoFirMaxHz;
@@ -427,7 +390,7 @@ public sealed class EqLayersViewModel : ReactiveObject
                                                   _host.MicCal, null, ct, _host.Target,
                                                   AutoMode, AutoFirMaxHz > 0 ? AutoFirMaxHz : null, FitSmoothing,
                                                   AutoIsFirOnly ? NotchDepthDb : null,
-                                                  (CorrectLoHz, CorrectHiHz));
+                                                  CorrectRange.Value);
         _host.AddRun(run);
         if (run.Report.IsError) { Show(run); return; }
         _project = EqProject.Load(path);
@@ -904,8 +867,6 @@ public sealed class EqLayersViewModel : ReactiveObject
     public ReactiveCommand<Unit, Unit> ApplyToApoCommand { get; }
     public ReactiveCommand<Unit, Unit> RemoveFromApoCommand { get; }
     public ReactiveCommand<Unit, Unit> NewProjectCommand { get; }
-    public ReactiveCommand<Unit, Unit> ResetCorrectRangeCommand { get; }
-    public ReactiveCommand<Unit, Unit> CorrectWholeRangeCommand { get; }
     public ReactiveCommand<Unit, Unit> OpenProjectCommand { get; }
     public ReactiveCommand<Unit, Unit> AutoEqCommand { get; }
     public ReactiveCommand<Unit, Unit> BrowseIrCommand { get; }
