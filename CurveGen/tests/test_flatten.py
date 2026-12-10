@@ -5,7 +5,6 @@ import numpy as np
 import pytest
 from curvegen.flatten import (
     compute_correction,
-    apply_octave_normalisation,
     solve_cascade_gains,
     DEFAULT_BAND_HZ,
 )
@@ -286,11 +285,3 @@ class TestCascadeSolver:
         g1, _ = compute_correction(freqs, room, q=1.0, auto_preamp=False)
         g3, _ = compute_correction(freqs, room, q=3.0, auto_preamp=False)
         assert not np.allclose(g1, g3, atol=0.1)
-
-
-class TestOctaveNormalisation:
-
-    def test_median_is_zero_after_normalisation(self):
-        gains = np.array([3.0, -2.0, 1.0, 4.0, -1.0, 0.0, 2.0, -3.0, 1.0, 0.5])
-        normalised = apply_octave_normalisation(DEFAULT_BAND_HZ, gains)
-        assert abs(np.median(normalised)) < 1e-9

@@ -187,11 +187,6 @@ ENGINE_TYPES = filters.ENGINE_TYPES
 FILTER_TYPES = filters.PROJECT_TYPES
 
 
-def _coeffs(ftype: str, fc: float, q: float, gain_db: float, sr: float):
-    """One engine biquad, normalised to a0 = 1 (curvegen.filters.coeffs)."""
-    return filters.coeffs(ftype, fc, q, gain_db, sr)
-
-
 def filter_response_db(freqs: Sequence[float], f: Dict, sr: float) -> np.ndarray:
     """Magnitude (dB) of one FILTER dict at `freqs`; 0 if it is disabled.
 

@@ -59,7 +59,7 @@ namespace DSP
 
     // RBJ cookbook coefficients for `spec` at `sampleRate`, in double. The
     // formulas are Equalizer APO's (BiQuad.cpp) and the ones
-    // curvegen/layers.py::_coeffs uses, so the engine, Equalizer APO and
+    // curvegen/filters.py::coeffs uses, so the engine, Equalizer APO and
     // CurveGen's prediction agree. Fc is clamped to [1 Hz, 0.99 * Nyquist]
     // and Q to >= 0.001, as Biquad::SetPeaking does. Returns false (and
     // leaves `out` untouched) if an argument or a result is non-finite or the
