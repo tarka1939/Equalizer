@@ -20,6 +20,11 @@ struct BackendOptions {
     std::string sink;
     /// Latency the clock-drift buffer holds, in ms.
     uint32_t latencyMs = 40;
+    /// An endpoint that is not there when the daemon starts: false, an error
+    /// (a misspelt name fails at once); true, wait for it (a USB DAC not yet
+    /// plugged in at sign-in). Once the streams have run, a missing endpoint
+    /// is always waited for: it was unplugged (L7.5).
+    bool waitForDevices = false;
 };
 
 /// Abstract interface for a platform audio backend.

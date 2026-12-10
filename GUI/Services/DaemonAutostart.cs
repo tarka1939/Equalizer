@@ -61,14 +61,16 @@ public static class DaemonAutostart
 
     /// <summary>
     /// The sign-in command: the daemon on <paramref name="launch"/>'s routing,
-    /// starting with <paramref name="presetPath"/>, logging to
+    /// starting with <paramref name="presetPath"/>, waiting for a device not
+    /// plugged in yet, logging to
     /// <paramref name="logPath"/>, without a console window.
     /// </summary>
     public static string CommandLine(DaemonLaunch launch, string presetPath, string logPath)
     {
         var args = new List<string> { launch.Exe };
         args.AddRange(launch.Arguments());
-        args.AddRange(new[] { "--preset", presetPath, "--log", logPath, "--detach" });
+        // --wait-for-devices: at sign-in a USB DAC may not be plugged in yet (L7.5).
+        args.AddRange(new[] { "--preset", presetPath, "--log", logPath, "--wait-for-devices", "--detach" });
         return string.Join(" ", args.Select(Quote));
     }
 

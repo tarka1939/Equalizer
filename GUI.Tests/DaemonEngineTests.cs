@@ -265,7 +265,7 @@ public sealed class DaemonEngineTests : IDisposable
         Assert.Contains($"--sink \"{_dac.Name}\"", cmd);
         Assert.Contains($"--preset {Quote(vm.DaemonPresetPath)}", cmd);
         Assert.Contains($"--log {Quote(vm.DaemonLogPath)}", cmd);
-        Assert.EndsWith("--detach", cmd);
+        Assert.EndsWith("--wait-for-devices --detach", cmd);
         Assert.Empty(_host.Launches);                         // nothing started now
         AssertApoUntouched();
 
