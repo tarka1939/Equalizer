@@ -215,10 +215,17 @@ nakłada je na siebie (`excitation.compare_responses`), rysuje różnicę każde
 od sweepu i, dla szumu, koherencję; nie ma progu zaliczenia (metody różnią
 się z założenia), tylko informacyjnie największą różnicę pasm powyżej
 100 Hz. Odtwarzaniem zajmuje się `capture.measure_take(method=...)`, analizą
-`capture.recover_ir`.
+`capture.recover_ir`. Podejście, które się przesterowało, którego cisza jest w
+3 dB od sygnału (głośne zdarzenie: powiadomienia Windows, TEST_RESULTS,
+przebieg 16) albo którego nagranie przeskakuje, jest odtwarzane ponownie, do
+3 razy (`attempts` w jego statystykach).
 Każdy inny krok jest offline. Werdykty idą za L3 z `LIVE_TEST_PLAN.md` i są
 liczone tak, jak liczył je przebieg 1 (wartości pasm 1/3 oktawy, odniesione
-do 1 kHz, RMS pasm powyżej 100 Hz). `--smoothing` zmienia tylko wykresy.
+do 1 kHz, RMS pasm powyżej 100 Hz). `compare` podaje też drugą, informacyjną
+ocenę (`dense` w danych, wiersz w podsumowaniu): charakterystykę wygładzoną do
+1/6 oktawy, co 1/6 oktawy od 100 Hz do górnej granicy pasma przenoszenia,
+względem jej średniego poziomu, która nie karze krzywej za wycięcie zostawione
+w jednym z ośmiu pasm. `--smoothing` zmienia tylko wykresy.
 `--mic-cal` przyjmuje zwykły plik kalibracji `Hz dB [faza]` i go odejmuje
 (`eq-curvegen measure/eqapo --mic-cal` robi to samo przed rozwiązywaniem).
 `predict` i `compare` przyjmują `--target PLIK` (ten sam format `Hz dB`,

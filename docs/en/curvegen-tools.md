@@ -202,10 +202,17 @@ python livetest.py compare-methods --out-dev DC04U --in-dev UMIK --amp 0.03 --ch
 plots each one's difference from the sweep and, for noise, the coherence; it
 has no pass mark (the methods differ by design), only the largest band
 difference above 100 Hz as information. `capture.measure_take(method=...)`
-does the playing, `capture.recover_ir` the analysis.
+does the playing, `capture.recover_ir` the analysis. A take that clips, whose
+silence is within 3 dB of its signal (a loud event: Windows notifications,
+TEST_RESULTS run 16) or whose recording jumps is played again, up to 3 times
+(`attempts` in its stats).
 Every other step is offline. The verdicts follow `LIVE_TEST_PLAN.md` L3 and
 are computed as Run 1 computed them (1/3-octave band values, referenced to
-1 kHz, RMS of the bands above 100 Hz). `--smoothing` changes only the plots.
+1 kHz, RMS of the bands above 100 Hz). `compare` also reports a second,
+informational score (`dense` in its data, a line in its summary): the
+1/6-octave response every 1/6 octave from 100 Hz to the top of the passband,
+relative to its mean level, which does not penalise a curve for a notch it
+leaves alone on one of the eight bands. `--smoothing` changes only the plots.
 `--mic-cal` takes the usual `Hz dB [phase]` calibration file and subtracts it
 (`eq-curvegen measure/eqapo --mic-cal` does the same before solving).
 `predict` and `compare` take `--target FILE` (the same `Hz dB` format, a
