@@ -113,10 +113,13 @@ charakterystyki zmienia dźwięk bezpośredni i może pogorszyć brzmienie dobre
 głośnika [@toole2018; @toole2013]. Projekt łagodzi ten problem na kilka
 sposobów: koryguje tylko w paśmie głośnika i w zakresie wiarygodnego pomiaru,
 domyślnie wygładza pomiar przed dopasowaniem, ogranicza liczbę filtrów i w
-trybie odwrotnym pomija wąskie dołki (rozdział 6). Opcjonalnie stosuje też
+trybie FIR pomija wąskie dołki (rozdział 6). Korekcję można też ograniczyć do
+wybranego zakresu częstotliwości; w interfejsie graficznym jest to domyślnie
+20-300 Hz, czyli zakres poniżej obszaru przejściowego (rozdział 6).
+Opcjonalnie stosuje też
 ograniczenie zależne od częstotliwości: powyżej podanej częstotliwości
 przejściowej dopuszcza tylko szerokie filtry o małym podbiciu, a w trybie
-parametrycznym może pomijać wąskie dołki tak jak w trybie odwrotnym. Oba
+parametrycznym może pomijać wąskie dołki tak jak w trybie FIR. Oba
 ograniczenia są domyślnie wyłączone (rozdział 6).
 
 Osobną kwestią jest **naturalny spadek charakterystyki głośnika** na krańcach
@@ -282,15 +285,19 @@ podrozdział 2.2.1), więc takie podbicia dzwonią. Szkodzi zatem nie sama
 długość filtru, lecz szczegółowość krzywej, którą ma odwzorować. Dlatego
 w projekcie rozdzielczość zależną od częstotliwości uzyskuje się na etapie
 wyznaczania krzywej: jest ona liczona z charakterystyki wygładzonej
-ułamkowooktawowo (domyślnie 1/12 oktawy w trybie FIR i 1/24 oktawy w trybie
-odwrotnym, opcjonalnie wygładzaniem zmiennym, podrozdział 2.3). Pasmo o stałej
+ułamkowooktawowo (domyślnie 1/12 oktawy w trybach hybrydowym i FIR oraz
+1/24 oktawy w trybie odwrotnym, opcjonalnie wygładzaniem zmiennym,
+podrozdział 2.3). Pasmo o stałej
 szerokości względnej jest w górze pasma szerokie w hercach (1/24 oktawy przy
 10 kHz to ok. 290 Hz), więc gęsta filtracja grzebieniowa zostaje uśredniona,
 a w basie wąskie (ok. 3 Hz przy 100 Hz), więc mody pozostają widoczne.
-Dodatkowo tryb odwrotny pomija wąskie, głębokie dołki i ogranicza podbicia
-(rozdział 6).
+Dodatkowo tryb FIR pomija wąskie, głębokie dołki, a wszystkie tryby
+ograniczają podbicia (rozdział 6). Tryb odwrotny wypełnia każdy dołek
+odpowiedzi wygładzonej do 1/24 oktawy, a po wyłączeniu wygładzania odwraca
+surową odpowiedź; ten ostatni wariant służy do pokazania, dlaczego
+pozostałe tryby wygładzają.
 
-Łączenie filtrów obu rodzajów jest dostępne jako tryb FIR solvera
+Łączenie filtrów obu rodzajów jest dostępne jako tryb hybrydowy solvera
 (rozdział 6): szerokie kształty realizują co najwyżej cztery filtry IIR o
 dobroci do 1,4, a szczegóły - filtr FIR. Rozważyć można też kilka filtrów FIR
 o różnych długościach dla różnych zakresów częstotliwości (długi dla basu,
@@ -387,6 +394,36 @@ każde podwojenie liczby uśrednionych okresów poprawia stosunek sygnału do sz
 3 dB. Wada związana ze zniekształceniami ma tu małe znaczenie, ponieważ
 pomiary odbywają się na niskim poziomie (od -30 dBFS), a w komorze
 bezechowej trzy metody zgodziły się w granicach 0,2 dB od 50 Hz do 20 kHz
+(rozdział 7).
+
+Wada związana z dryfem zegara ma natomiast znaczenie w każdym pomiarze, w
+którym sygnał odtwarza jedno urządzenie, a nagrywa drugie, np. zewnętrzny
+przetwornik cyfrowo-analogowy i mikrofon laptopa. Oba pracują z niezależnych
+zegarów, więc nagranie jest odtworzonym sygnałem rozciągniętym lub ściśniętym
+w czasie o stosunek ich częstotliwości. Korelacja kołowa zakłada, że każdy
+nagrany okres ma dokładnie $L$ próbek. Przy dryfie -70 ppm, zmierzonym w
+projekcie między przetwornikiem USB a mikrofonem laptopa, okres 65 535 próbek
+wraca krótszy o ok. 4,6 próbki, a odpowiedź impulsowa zostaje rozmyta na
+tylu próbkach, co działa jak filtr dolnoprzepustowy: w tym pomiarze MLS
+dawał od 4 do 16 kHz poziom o 16-23 dB niższy niż sweep. Estymator $H_1$
+traci w ten sam sposób (odcinki Welcha rozjeżdżają się z sygnałem
+odtworzonym), a sweep jedynie przesuwa się w częstotliwości o tę samą
+względną wartość, co jest pomijalne. Projekt mierzy więc dryf z samego
+nagrania i usuwa go przed analizą MLS i szumu (funkcje `excitation.timing` i
+`excitation.undrift`). W nagraniu wyszukuje się 32 okna po 8192 próbki
+sygnału odtworzonego, korelacją wzajemną z ważeniem PHAT; pierwsze okno
+szuka się tylko w obrębie jednego okresu MLS, bo krótsze od okresu okno
+pasuje do każdego z nich. Do opóźnień okien dopasowuje się prostą, której
+nachylenie jest szukanym stosunkiem zegarów: najpierw odporną metodą
+Theila-Sena (mediana nachyleń między parami okien), ponieważ wczesne odbicie
+bliskie siłą dźwiękowi bezpośredniemu może przerzucać maksimum korelacji
+między dwiema drogami, a następnie metodą najmniejszych kwadratów do
+maksimów wyszukanych ponownie w pobliżu tej prostej. Nagranie jest potem
+przepróbkowywane z powrotem do zegara odtwarzania dokładnie w zmierzonym
+stosunku, interpolacją sinc z oknem Kaisera. Okno odległe od prostej o
+więcej niż 64 próbki oznacza zgubiony lub powtórzony bufor, a nie dryf;
+takiego nagrania nie da się skorygować, więc pomiar jest powtarzany. Po
+korekcji MLS zgodził się ze sweepem w granicach 0,35 dB powyżej 100 Hz
 (rozdział 7).
 
 ### Dwukanałowy szum i estymator H1

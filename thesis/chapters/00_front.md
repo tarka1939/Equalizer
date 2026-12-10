@@ -13,14 +13,19 @@ współczynników), dwóch hostów czasu rzeczywistego (obiektu Audio Processing
 Object ładowanego przez silnik audio Windows oraz demona `eq-daemon` z backendami
 PipeWire i WASAPI, sterowanego protokołem JSON), narzędzia CurveGen w Pythonie
 (pomiar metodami sweepu wykładniczego, MLS i dwukanałowego szumu z estymatorem
-H1, solver korekcji graficznej i parametrycznej, eksport do Equalizer APO) oraz
-interfejsu graficznego w C#/Avalonia. Poprawność weryfikowano wielopoziomowo:
-około 800 testami automatycznymi, testami w jednorazowych maszynach wirtualnych
-oraz pomiarami na żywym silniku audio. Każda wygenerowana konfiguracja jest
-stosowana przez silniki z dokładnością co najmniej 0,1 dB względem modelu, a w
-rzeczywistym pomieszczeniu dwa przejścia pętli korekcji zmniejszyły odchylenie
-RMS charakterystyki powyżej 100 Hz z 4,19 dB do 0,90 dB. Praca opisuje również
-defekty wykryte dopiero przez pomiary na żywo i sposób ich usunięcia.
+H1, z kompensacją dryfu zegarów przetwornika i mikrofonu; automatyczna korekcja
+w trybach parametrycznym, hybrydowym, FIR i odwrotnym oraz korekcja graficzna,
+w wybranym zakresie częstotliwości; eksport do Equalizer APO) oraz interfejsu
+graficznego w C#/Avalonia. Poprawność weryfikowano wielopoziomowo: około 800
+testami automatycznymi, testami w jednorazowych maszynach wirtualnych oraz
+pomiarami na żywym silniku audio. Każda wygenerowana konfiguracja jest
+stosowana przez silniki z dokładnością co najmniej 0,1 dB względem modelu. W
+rzeczywistym pomieszczeniu, z korekcją nakładaną przez `eq-daemon` na
+przetworniku USB, dwa przejścia pętli korekcji parametrycznej zmniejszyły
+odchylenie RMS charakterystyki w pasmach 1/3 oktawy powyżej 100 Hz z 4,39 dB
+do 1,28 dB, a następnie do 0,84 dB (najgorsze pasmo 1,23 dB), a zmierzony
+wynik obu krzywych różnił się od przewidywanego najwyżej o 0,63 dB. Praca opisuje
+również defekty wykryte dopiero przez pomiary na żywo i sposób ich usunięcia.
 
 **Słowa kluczowe:** korekcja akustyki pomieszczenia, korektor systemowy, filtr
 dwukwadratowy, odpowiedź impulsowa, przetwarzanie w czasie rzeczywistym,
@@ -43,15 +48,19 @@ partitioned convolver for FIR filters of up to 65,536 taps), two real-time hosts
 (an Audio Processing Object loaded by the Windows audio engine and the
 `eq-daemon` process with PipeWire and WASAPI back ends, controlled over a JSON
 protocol), the CurveGen tool in Python (measurement by exponential sweep, MLS
-and two-channel noise with the H1 estimator, graphic and parametric correction
-solvers, export to Equalizer APO) and a C#/Avalonia graphical user interface.
+and two-channel noise with the H1 estimator, with the clock drift between the
+DAC and the microphone compensated; automatic correction in parametric, hybrid,
+FIR and inverse modes and a graphic correction, over a chosen frequency range;
+export to Equalizer APO) and a C#/Avalonia graphical user interface.
 Correctness was verified at several levels: about 800 automated tests, tests
 in disposable virtual machines and measurements on the live audio engine. Every
 generated configuration is applied by the engines to within 0.1 dB of the
-model, and in a real room two passes of the correction loop reduced the RMS
-deviation of the response above 100 Hz from 4.19 dB to 0.90 dB. The thesis also
-describes the defects that only the live measurements revealed and how they
-were removed.
+model. In a real room, with the correction applied by `eq-daemon` on a USB DAC,
+two passes of the parametric correction loop reduced the RMS deviation of the
+response in 1/3-octave bands above 100 Hz from 4.39 dB to 1.28 dB and then to
+0.84 dB (worst band 1.23 dB), and both curves measured within 0.63 dB of their
+prediction. The thesis also describes the defects that only the live
+measurements revealed and how they were removed.
 
 **Keywords:** room correction, system-wide equalizer, biquad filter, impulse
 response, real-time audio processing, Audio Processing Object, PipeWire.
@@ -89,6 +98,7 @@ response, real-time audio processing, Audio Processing Object, PipeWire.
 | FFT | szybka transformata Fouriera |
 | FIR | filtr o skończonej odpowiedzi impulsowej |
 | GUI | graficzny interfejs użytkownika |
+| H1 | estymator charakterystyki toru z widm wzajemnych wejścia i wyjścia |
 | HP, LP, BP | filtr górno-, dolno- i pasmowoprzepustowy |
 | IIR | filtr o nieskończonej odpowiedzi impulsowej |
 | IPC | komunikacja międzyprocesowa |
@@ -98,8 +108,11 @@ response, real-time audio processing, Audio Processing Object, PipeWire.
 | MLS | ciąg o maksymalnej długości (*maximum length sequence*) |
 | MVVM | wzorzec Model-View-ViewModel |
 | PK | filtr szczytowy (*peaking*) |
+| ppm | części na milion (*parts per million*), np. odchyłka częstotliwości zegara |
+| REW | Room EQ Wizard - program do pomiarów akustycznych |
 | RMS | wartość skuteczna (średniokwadratowa) |
 | RT | czas rzeczywisty (*real time*) |
 | SNR | stosunek sygnału do szumu |
+| USB | Universal Serial Bus |
 | VM | maszyna wirtualna |
 | WASAPI | Windows Audio Session API |

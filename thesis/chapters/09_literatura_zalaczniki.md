@@ -14,13 +14,13 @@
 | 5.2 | Pętla korekcji z akustycznym sprzężeniem zwrotnym |
 | 5.3 | Przekazywanie konfiguracji między wątkami i tor sygnału |
 | 6.1 | Demon jako most WASAPI |
-| 6.2 | Krzywa docelowa bez ograniczenia pasma i z wygaszeniem |
-| 6.3 | Pomieszczenie syntetyczne przed i po korekcji trzema solverami |
-| 6.4 | Ograniczenie powyżej częstotliwości przejściowej (model) |
+| 6.2 | Krzywa docelowa korekcji bez ograniczenia pasma i z wygaszeniem poza pasmem głośnika |
+| 6.3 | Charakterystyka pomieszczenia syntetycznego przed korekcją i po korekcji trzema solverami |
+| 6.4 | Ograniczenie powyżej częstotliwości przejściowej na pomieszczeniu syntetycznym (model) |
 | 6.5 | Karta Measure & Test: raport porównania metod pomiaru |
 | 6.6 | Karta EQ: warstwowy projekt korekcji |
-| 7.1 | Największy błąd silników względem modelu |
-| 7.2 | Pętla korekcji w pomieszczeniu rzeczywistym |
+| 7.1 | Największy błąd silników względem modelu CurveGen w testach cyfrowych |
+| 7.2 | Odchylenie RMS w pomieszczeniu rzeczywistym przed korekcją i po każdej krzywej (przebieg 16) |
 
 # WYKAZ TABEL {.unnumbered}
 
@@ -33,8 +33,8 @@
 | 6.2 | Warstwy projektu korekcji |
 | 7.1 | Poziomy weryfikacji |
 | 7.2 | Testy automatyczne |
-| 7.3 | Pętla korekcji w pomieszczeniu rzeczywistym |
-| 7.4 | Wybrane defekty wykryte w testach na żywo |
+| 7.3 | Pętla korekcji w pomieszczeniu rzeczywistym (przebieg 16, seria końcowa) |
+| 7.4 | Defekty wykryte w testach na żywo, do których odwołuje się praca |
 | 7.5 | Spełnienie wymagań |
 
 # Załącznik A: Protokół sterujący eq-daemon {#zalacznik-a .unnumbered}
@@ -132,9 +132,17 @@ ctest --test-dir build --output-on-failure
 cd CurveGen
 pip install -e ".[dev]"
 pytest tests/
-eq-curvegen eqapo --input pomiar_ir.wav --ir --output korekcja.txt
+eq-curvegen eqapo --input pomiar_ir.wav --ir --output korekcja.txt \
+    --preset korekcja_preset.json
 eq-curvegen send --preset korekcja_preset.json
+eq-curvegen autoeq --ir pomiar_ir.wav --mode fir --correct-range 20 300 \
+    --project eq.json --eqapo eq.txt --preset eq_preset.json
 ```
+
+`autoeq --mode` wybiera jeden z czterech trybów korekcji automatycznej
+(`parametric` - domyślny, `hybrid`, `fir`, `inverse`), a `--correct-range`
+ogranicza korekcję do podanego zakresu częstotliwości (poza nim 0 dB);
+ten sam argument przyjmuje `eqapo`.
 
 **Demon jako most WASAPI** (kabel wirtualny ustawiony jako domyślne wyjście
 systemu):
@@ -142,7 +150,14 @@ systemu):
 ```
 eq-daemon --list-devices
 eq-daemon --source "CABLE Input" --sink "Realtek" --latency-ms 40
+eq-daemon --source "CABLE Input" --sink "Realtek" --preset korekcja_preset.json \
+    --wait-for-devices
 ```
+
+Z `--wait-for-devices` demon czeka na źródło lub ujście, którego jeszcze
+nie ma (np. przetwornik USB podłączony po zalogowaniu), zamiast kończyć się
+błędem; na urządzenie odłączone w trakcie pracy czeka zawsze. Tak uruchamia
+go polecenie autostartu zapisywane przez GUI.
 
 Kod źródłowy, pełna dokumentacja (w językach polskim i angielskim) oraz zapisy
 wszystkich przebiegów testów znajdują się w repozytorium projektu.

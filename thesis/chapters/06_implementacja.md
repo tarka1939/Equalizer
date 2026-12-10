@@ -3,17 +3,17 @@
 Rozdział opisuje implementację modułów w kolejności od rdzenia przetwarzania
 do interfejsu użytkownika. Tabela 6.1 podaje rozmiar kodu źródłowego (wiersze
 wraz z komentarzami, bez dołączonej biblioteki KissFFT). Kod produkcyjny
-liczy ok. 20,6 tys. wierszy, testy automatyczne ok. 14,8 tys.,
-a narzędzia pomiarowe CurveGen ok. 2,4 tys.
+liczy ok. 21,1 tys. wierszy, testy automatyczne ok. 15,2 tys.,
+a narzędzia pomiarowe CurveGen ok. 2,5 tys.
 
 | Moduł | Kod produkcyjny | Testy | Narzędzia | Razem |
 |----|---:|---:|---:|---:|
 | rdzeń DSP (C++) | 2 892 | 2 359 | - | 5 251 |
-| demon (C++) | 3 266 | 1 596 | - | 4 862 |
+| demon (C++) | 3 307 | 1 638 | - | 4 945 |
 | APO (C++) | 1 612 | 1 538 | - | 3 150 |
-| GUI (C#, XAML) | 6 389 | 2 203 | - | 8 592 |
-| CurveGen (Python) | 6 482 | 7 059 | 2 423 | 15 964 |
-| **razem** | **20 641** | **14 755** | **2 423** | **37 819** |
+| GUI (C#, XAML) | 6 501 | 2 280 | - | 8 781 |
+| CurveGen (Python) | 6 809 | 7 336 | 2 507 | 16 652 |
+| **razem** | **21 121** | **15 151** | **2 507** | **38 779** |
 
 : Tabela 6.1. Liczba wierszy kodu źródłowego według modułów
 
@@ -273,6 +273,16 @@ któryś z nich zmienił się w jego trakcie - zakłócenie nie może więc sta�
 częścią krzywej. Strumień, który zawiedzie (odłączenie urządzenia, zmiana
 formatu), jest zamykany i otwierany ponownie po 1 s.
 
+Jeśli przy ponownym otwarciu urządzenia nie ma (przetwornik USB odłączony),
+demon czeka na nie, sprawdzając co 1 s, o ile strumienie już wcześniej
+działały; z opcją `--wait-for-devices` czeka także przy starcie, gdy
+urządzenie nie zostało jeszcze podłączone. Błędem krytycznym pozostaje tylko
+niejednoznaczna nazwa urządzenia. Wcześniej brak ujścia przy ponownym
+otwarciu był traktowany jako błąd krytyczny: pętla dźwięku kończyła się na
+dobre, a proces i jego potok IPC działały dalej, milcząc do ręcznego
+restartu (defekt F27, wykryty w teście L7.5 - odłączenie i ponowne
+podłączenie przetwornika; rozdział 7).
+
 ## CurveGen - pomiar i generowanie korekcji
 
 ### Pomiar
@@ -287,12 +297,40 @@ Przed użyciem każdą zweryfikowano offline: sygnał przepuszczano przez filtr 
 znanej odpowiedzi, a odzyskaną odpowiedź porównywano z wzorcem; trzy metody
 zgadzają się w granicach 0,5 dB w zakresie 40 Hz-16 kHz.
 
+Pomiar w rzeczywistym pomieszczeniu ujawnił problem, którego test offline nie
+miał: zegary przetwornika i mikrofonu różniły się o ok. -70 ppm. Przy
+pomiarze przemiataniem sinusoidalnym ma to znikomy wpływ, natomiast odpowiedź
+wyznaczona z MLS i z szumu ulega rozmyciu (MLS był zaniżony o 16-23 dB
+powyżej 4 kHz). Dlatego dla MLS i szumu dryf jest mierzony z samego
+nagrania (`excitation.timing`): 32 okna po 8192 próbki sygnału wzbudzenia są
+odnajdywane w nagraniu korelacją ważoną PHAT, a nachylenie prostej
+przechodzącej przez ich opóźnienia daje dryf. Prosta jest najpierw
+wyznaczana odpornie (estymator Theila-Sena), po czym każde okno jest
+wyszukiwane ponownie w odległości do 6 próbek od niej - bez tego wczesne
+odbicie o sile porównywalnej z dźwiękiem bezpośrednim przerzucało maksima
+korelacji między dwiema ścieżkami i zawyżało odczyt. Nagranie jest
+następnie przepróbkowywane w dokładnym stosunku zegarów filtrem sinc z oknem
+Kaisera (`undrift`). Po tej poprawce MLS zgadza się z przemiataniem w
+granicach 0,35 dB powyżej 100 Hz, a trzy kolejne pomiary MLS - w granicach
+0,16 dB (rozdział 7).
+
+Narzędzie pomiarowe odtwarza ponownie pomiar uszkodzony, łącznie najwyżej
+trzy razy: gdy któreś okno odbiega od prostej o więcej niż 64 próbki
+(zgubiony lub powtórzony bufor, a nie dryf), gdy wejście się przesteruje
+oraz gdy 2 s ciszy nagrywane przed pomiarem są w granicach 3 dB od sygnału
+(głośne zdarzenie w pomieszczeniu, np. dźwięk powiadomienia systemu).
+
 ### Pasmo korekcji
 
 Funkcja `flatten.passband` wyznacza zakres, w którym głośnik rzeczywiście gra:
 od mediany poziomu w paśmie 200 Hz-2 kHz idzie na zewnątrz, aż poziom
 wygładzony do 1/3 oktawy spadnie o 10 dB, a wewnątrz każdej krawędzi stosuje
-łagodne wygaszenie szerokie na 1/3 oktawy. Dodatkowo `measurement.snr_range`
+łagodne wygaszenie szerokie na 1/3 oktawy. Odcinek poniżej tego poziomu
+kończy pasmo jednak tylko wtedy, gdy trwa dłużej niż 1/3 oktawy albo sięga
+końca danych; krótszy jest dołkiem. Bez tego warunku wąski dołek przy
+4-5 kHz w pomiarze wygładzonym do 1/24 oktawy zakończył pasmo przy 3,8 kHz,
+więc powyżej 4,5 kHz nic nie było korygowane; z warunkiem ten sam pomiar
+daje 15,2 kHz. Dodatkowo `measurement.snr_range`
 ogranicza zakres do częstotliwości, w których pomiar jest co najmniej 10 dB
 ponad tłem. Reguła ta powstała po pierwszym pomiarze na żywo: głośnik mierzący
 -33 dB przy 20 Hz i -60 dB przy 20 kHz otrzymał dziesięć filtrów +12 dB na
@@ -362,8 +400,8 @@ jest słyszalny. Reguła ta pozostaje w napięciu z zasadą omijania dołków
 interferencyjnych (rozdział 2) [@toole2018]: solver parametryczny wypełnia
 dołek o głębokości od 1 dB, o ile mieszczą go ograniczenia wzmocnienia i
 dobroci, i nie odróżnia dołka interferencyjnego od modalnego. Dlatego
-wykrywanie wąskich wycięć, stałe w trybie odwrotnym, można włączyć także w
-trybie parametrycznym (`--notch-depth`, np. 6 dB): dołek co najmniej tak
+wykrywanie wąskich wycięć, domyślne w trybie FIR (podrozdział o warstwach),
+można włączyć także w trybie parametrycznym (`--notch-depth`, np. 6 dB): dołek co najmniej tak
 głęboki względem średniej z oktawy i nie szerszy niż 1/3 oktawy jest wtedy
 dla dopasowania zastąpiony tą średnią. Domyślnie opcja jest wyłączona.
 Solver próbuje też wariantu z półką dolną i górną (LSC, HSC)
@@ -432,11 +470,43 @@ i przekształcana w minimalnofazowy filtr FIR o 16 384 współczynnikach metodą
 składania cepstrum rzeczywistego na 16-krotnie nadpróbkowanej siatce; od
 20 Hz w górę odbiega od krzywej o mniej niż 0,016 dB przy 44,1 i 48 kHz.
 
-Poza trybem parametrycznym dostępne są dwa tryby automatyczne: **FIR**
-(najwyżej cztery szerokie filtry dla ogólnego kształtu i precyzyjna reszta jako
-FIR) oraz **odwrotność** (cała korekcja jako FIR, z pominięciem martwych stref
-i wąskich dołków interferencyjnych głębszych niż 6 dB, które podbicie tylko
-kosztowałoby zapas wysterowania).
+Warstwę `auto` można zbudować w czterech trybach (`--mode`); domyślny jest
+tryb parametryczny:
+
+- **tryb parametryczny** - cała korekcja jako filtry solvera parametrycznego
+  (najwyżej 20), dopasowane do pomiaru wygładzonego do 1/3 oktawy;
+- **tryb hybrydowy** (`hybrid`) - najwyżej cztery szerokie filtry
+  ($Q$ 0,4-1,4) dla ogólnego kształtu i precyzyjna reszta, wyznaczona z
+  pomiaru wygładzonego do 1/12 oktawy, jako FIR;
+- **tryb FIR** (`fir`) - bez filtrów: cała korekcja jako FIR dopasowany w
+  1/12 oktawy, z pominięciem wąskich dołków (domyślnie co najmniej 6 dB
+  głębokich i nie szerszych niż 1/3 oktawy), które są wypełniane tylko do
+  poziomu otoczenia, bo pełne podbicie kosztowałoby jedynie zapas
+  wysterowania;
+- **tryb odwrotny** (`inverse`) - bez filtrów: zmierzona odpowiedź odwrócona
+  względem celu, w 1/24 oktawy, z wypełnieniem każdego dołka; z wygładzaniem
+  `none` podąża za surową odpowiedzią, co pokazuje, dlaczego pozostałe tryby
+  wygładzają pomiar.
+
+Każdy tryb pomija martwe strefy (poza pasmem głośnika i poniżej progu
+szumu) i ogranicza podbicia do maksymalnego wzmocnienia; tryby bez filtrów
+ograniczają cięcia do 24 dB. Nazwy trybów zmieniono po pomiarach w
+rzeczywistym pomieszczeniu (rozdział 7), tak by każda mówiła, co tryb robi:
+wcześniejszy tryb „FIR” to obecny hybrydowy, a wcześniejszy „odwrotny” - obecny
+tryb FIR w rozdzielczości 1/24 oktawy.
+
+Niezależnie od trybu użytkownik może zawęzić **zakres korekcji**
+(`--correct-range LO HI` poleceń `autoeq` i `eqapo`). Zakres zawęża przedział
+wiarygodnego pomiaru, więc poza nim każdy tryb zostawia 0 dB, tak jak w
+martwej strefie, a dopasowanie jest nadal oceniane w całym paśmie - filtr nie
+może więc niepostrzeżenie wyjść poza krawędź zakresu (półka górna przy
+250 Hz zmieniłaby całe wysokie tony). Na pomiarze z rzeczywistego
+pomieszczenia przy zakresie 20-300 Hz tryby z FIR mają powyżej 300 Hz
+dokładnie 0 dB, a tryb parametryczny mieści się w 0,65 dB w paśmie
+300-400 Hz. W wierszu poleceń zakres domyślnie nie jest ograniczony; w GUI
+domyślnie wynosi 20-300 Hz, czyli leży poniżej obszaru przejściowego
+pomieszczenia, w którym korekcja na podstawie pomiaru jednym mikrofonem ma
+sens (rozdział 2).
 
 ### Eksport do Equalizer APO i import
 
@@ -486,10 +556,19 @@ Okno główne ma trzy karty:
   przeciąganie suwaka nie zalewało go poleceniami;
 - **Measure & Test** - prowadzi przez sesję testową: wybór urządzeń i silnika,
   kontrolę poziomu, pomiar, porównanie metod, generowanie krzywej z
-  przewidywaniem, zastosowanie, ponowny pomiar i porównanie;
-- **EQ** - edytor warstwowego projektu korekcji z wykresem charakterystyki
-  zmierzonej, sumy warstw i przewidywanej oraz przyciskami zastosowania krzywej
-  do demona, własnego APO lub Equalizer APO.
+  przewidywaniem (korektor graficzny lub jeden z czterech trybów
+  automatycznych; tryby z FIR dopasowują jedną krzywą, więc wymagają pomiaru
+  jednego kanału), zastosowanie, ponowny pomiar i porównanie;
+- **EQ** - edytor warstwowego projektu korekcji z wyborem trybu
+  automatycznego i wygładzania dopasowania (w tym `none`, surowa odpowiedź),
+  wykresem charakterystyki zmierzonej, sumy warstw i przewidywanej oraz
+  przyciskami zastosowania krzywej do demona, własnego APO lub Equalizer APO.
+
+Obie karty korzystające z automatycznej korekcji mają te same dwa suwaki
+zakresu korekcji (klasa `FrequencyRange`): w skali logarytmicznej
+częstotliwości, z końcami oddalonymi co najmniej o oktawę, domyślnie
+20-300 Hz, z przyciskami przywracającymi wartość domyślną i ustawiającymi
+całe pasmo 20 Hz-20 kHz.
 
 Rysunek 6.5 przedstawia kartę Measure & Test z otwartą sesją pomiarową: po
 lewej kolejne kroki sesji, po prawej lista przebiegów i raport wybranego z nich -
@@ -528,5 +607,6 @@ przetwornikiem jako wyjściem; zastosowanie krzywej wysyła preset w wersji 2
 i odczytuje stan zwrotnie. Każda zastosowana krzywa jest zapisywana jako
 `daemon_preset.json`, a opcja **Start eq-daemon at sign-in** zapisuje w kluczu
 `Run` rejestru użytkownika wiersz poleceń uruchamiający demona z tą krzywą przy
-logowaniu. Jeśli demon już działa, sesja przejmuje go po potwierdzeniu i
+logowaniu, z opcją `--wait-for-devices`, bo przetwornik USB może zostać
+podłączony dopiero po zalogowaniu. Jeśli demon już działa, sesja przejmuje go po potwierdzeniu i
 oddaje z zapisaną krzywą po zakończeniu.
