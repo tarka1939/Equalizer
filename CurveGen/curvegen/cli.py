@@ -57,7 +57,7 @@ def _load(args: argparse.Namespace, path: str, channel: int):
     """
     print(f"[curvegen] Loading {path} (channel {channel}) ...")
     # The solve that follows this load reads it (_solve_graphic / _parametric).
-    args._valid_hz = _valid_hz(args, path) if args.ir else None
+    args._valid_hz = _correct_range(args, _valid_hz(args, path) if args.ir else None)
     if args.ir:
         freqs, mag_db, sr = measurement.load_impulse_response(path, channel)
     else:
@@ -90,6 +90,30 @@ def _valid_hz(args: argparse.Namespace, ir_path: str):
     print(f"[curvegen] Above the noise ({min_snr:g} dB SNR): {lo:.0f} Hz - {hi:.0f} Hz; "
           "outside it nothing is corrected")
     return lo, hi
+
+
+def _correct_range(args: argparse.Namespace, valid):
+    """`valid` (lo, hi) narrowed to --correct-range, as layers.fit_auto does
+    with correct_hz: outside it nothing is corrected, while the fit is still
+    judged over the whole range."""
+    c = getattr(args, "correct_range", None)
+    if not c:
+        return valid
+    lo, hi = float(c[0]), float(c[1])
+    if not 0 < lo < hi:
+        raise SystemExit(f"--correct-range must be 0 < LO < HI, got {lo:g} {hi:g}")
+    v = valid or (0.0, float("inf"))
+    out = (max(v[0], lo), min(v[1], hi))
+    if not out[0] < out[1]:
+        raise SystemExit(f"--correct-range {lo:g} {hi:g} is outside the measured range {v[0]:.0f}-{v[1]:.0f} Hz")
+    print(f"[curvegen] Correcting only {out[0]:.0f} Hz - {out[1]:.0f} Hz (--correct-range)")
+    return out
+
+
+CORRECT_RANGE_HELP = ("Correct only from LO to HI Hz: the rest stays at 0 dB, as a dead zone does, "
+                      "and the fit is still judged everywhere so no filter spills past the edges "
+                      "(default: no limit; the GUI's default is 20 300, below the room's "
+                      "transition region)")
 
 
 MIN_SNR_HELP = ("Leave alone what the measurement did not hear above the background noise: "
@@ -855,6 +879,8 @@ def main(argv: "list[str] | None" = None) -> None:
     p_eqapo.add_argument("--min-dip", type=float, default=parametric.MIN_DIP_DB, metavar="DB",
                          help=MIN_DIP_HELP)
     _add_transition_args(p_eqapo)
+    p_eqapo.add_argument("--correct-range", type=float, nargs=2, default=None, metavar=("LO", "HI"),
+                          help=CORRECT_RANGE_HELP)
     p_eqapo.add_argument("--notch-depth", type=float, default=0.0, metavar="DB",
                          help="Parametric mode: leave alone a dip at least DB below its "
                               "surroundings and at most "
@@ -1013,10 +1039,7 @@ def main(argv: "list[str] | None" = None) -> None:
                              f"{layers.HYBRID_Q_RANGE[1]:g} with --mode hybrid)")
     p_auto.add_argument("--freq-range", type=float, nargs=2, default=list(parametric.DEFAULT_FREQ_RANGE))
     p_auto.add_argument("--correct-range", type=float, nargs=2, default=None, metavar=("LO", "HI"),
-                        help="Correct only from LO to HI Hz: the rest stays at 0 dB, as a dead "
-                             "zone does, and the fit is still judged everywhere so no filter "
-                             "spills past the edges (default: no limit; the GUI's default is "
-                             "20 300, below the room's transition region)")
+                        help=CORRECT_RANGE_HELP)
     p_auto.add_argument("--fir-max-hz", type=float, default=None,
                         help="--mode fir: highest frequency the precise part corrects (default: "
                              "the top of --freq-range). Above a room's transition frequency "

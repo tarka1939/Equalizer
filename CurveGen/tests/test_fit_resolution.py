@@ -390,3 +390,18 @@ def test_correct_range_on_the_cli(tmp_path):
          "--correct-range", "20", "300"])
     s = json.loads(proj.read_text())["auto"]["settings"]
     assert s["correct_hz"] == [20.0, 300.0] and s["valid_hz"][1] <= 300.0
+
+
+@pytest.mark.parametrize("mode", ["parametric", "graphic"])
+def test_eqapo_corrects_only_the_chosen_range(tmp_path, mode):
+    path = write(tmp_path, ir(RIPPLE + [("PK", 150, 4, 6), ("HSC", 6000, 0.7, -4)]))
+    out = tmp_path / "c.txt"
+    run(["eqapo", "--input", str(path), "--ir", "--output", str(out), "--mode", mode,
+         "--correct-range", "20", "300"])
+    chan = loopback.parse_eqapo(str(out))[0]
+    g = np.geomspace(20, 20000, 800)
+    corr = loopback.expected_db(chan, g, SR) - chan["preamp"]
+    above = np.abs(corr[g >= 600])
+    # graphic: the fixed 500 Hz band at 0 dB still has its neighbours' tails
+    assert np.max(above) < (1.0 if mode == "graphic" else 0.3), np.max(above)
+    assert np.min(corr[(g > 120) & (g < 190)]) < -2.0
