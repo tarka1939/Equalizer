@@ -257,3 +257,28 @@ def test_capture_plays_a_jumped_take_again(tmp_path, monkeypatch):
     assert stats["attempts"] == 2
     assert stats["jump_samples"] < 2
     assert stats["drift_ppm"] is not None and abs(stats["drift_ppm"]) < 0.5
+
+
+def test_capture_plays_a_take_drowned_by_a_loud_event_again(tmp_path, monkeypatch):
+    """TEST_RESULTS run 16: Windows notifications went to the daemon's
+    source and reached the microphone at +17 dBFS, in the silence before the
+    take. A clipped take, or one whose silence is as loud as its signal, is
+    played again; the kept one is the clean one."""
+    pytest.importorskip("sounddevice")
+    import capture
+    calls = []
+
+    def fake_playrec(play, samplerate, channels, device, dtype, extra_settings, blocking):
+        calls.append(1)
+        y = room(play[:, 0].astype(float), noise=1e-5)[: play.shape[0]]
+        if len(calls) == 1:
+            y[SR // 2: SR] += 7.0 * np.sin(2 * np.pi * 880 * np.arange(SR // 2) / SR)
+        return y[:, None].astype(np.float32)
+
+    monkeypatch.setattr(capture.sd, "playrec", fake_playrec)
+    monkeypatch.setattr(capture, "output_channels", lambda dev, n=None: 1)
+    _, stats = capture.measure_take(str(tmp_path / "t.wav"), amp=0.1, channel=None,
+                                    devices=("out", "in", SR, None), method="mls")
+    assert len(calls) == 2
+    assert stats["attempts"] == 2
+    assert not stats["clipped"] and stats["snr_db"] > 20

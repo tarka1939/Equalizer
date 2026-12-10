@@ -220,7 +220,8 @@ METHODS = ("sweep", "mls", "noise")
 MLS_ORDER = 16          # 65535 samples, 1.4 s at 48 kHz
 MLS_PERIODS = 4         # the first is warm-up and discarded
 NOISE_DUR = 10.0        # seconds
-TAKE_ATTEMPTS = 3       # plays of one take whose recording jumps (MLS / noise)
+TAKE_ATTEMPTS = 3       # plays of one take that jumps, clips or is drowned (below)
+RETAKE_SNR_DB = 3.0     # a take whose silence is within this of its signal is replayed
 
 
 def make_excitation(method, sr, dur=DUR, noise="pink", mls_order=MLS_ORDER,
@@ -363,26 +364,37 @@ def measure_take(out_wav, amp=0.10, pre=SILENCE_S, post=1.0, channel=None, out_c
     else:
         play[:, idx] = sig
 
-    # A take whose recording jumps (a buffer dropped or repeated on the way:
-    # excitation.timing) is played again, up to TAKE_ATTEMPTS times in all;
-    # the last one is kept either way and its jump is in the stats.
+    # A broken take is played again, up to TAKE_ATTEMPTS times in all; the
+    # last one is kept either way, and its numbers are in the stats:
+    #  * its recording jumps (a buffer dropped or repeated on the way:
+    #    excitation.timing);
+    #  * it clips, or the silence before it is about as loud as the signal
+    #    (SNR under RETAKE_SNR_DB): a loud event in the room. On the iBasso
+    #    rig (TEST_RESULTS run 16) Windows notifications went to the default
+    #    output, the daemon's source, and reached the microphone at +17 dBFS.
     for attempt in range(1, TAKE_ATTEMPTS + 1):
         rec = sd.playrec(play, samplerate=sr, channels=input_channels(in_dev),
                          device=(in_dev, out_dev), dtype='float32', extra_settings=extra,
                          blocking=True)
         r = mic(rec).astype(np.float64)
+        peak = float(np.max(np.abs(r)))
+        silence = r[int(SILENCE_SKIP_S * sr):int((pre - SILENCE_GUARD_S) * sr)]
+        during = r[int(pre * sr):int(pre * sr) + len(x)]
+        noise = float(np.sqrt(np.mean(silence ** 2))) + 1e-12
+        rms = float(np.sqrt(np.mean(during ** 2)))
         ir, more = recover_ir(e, r, sr, pre)
         jump = more.get("jump_samples")
-        if jump is None or jump <= exc.MAX_JUMP_SAMPLES or attempt == TAKE_ATTEMPTS:
+        snr = 20 * np.log10((rms + 1e-12) / noise)
+        why = None
+        if jump is not None and jump > exc.MAX_JUMP_SAMPLES:
+            why = f"the recording jumped {jump:.0f} samples (a dropped buffer)"
+        elif peak >= 0.999:
+            why = f"the input clipped (peak {20 * np.log10(peak):+.1f} dBFS)"
+        elif snr < RETAKE_SNR_DB:
+            why = f"the silence before it was as loud as the signal (SNR {snr:.1f} dB): a loud event"
+        if why is None or attempt == TAKE_ATTEMPTS:
             break
-        print(f"PROGRESS the recording jumped {jump:.0f} samples (a dropped buffer); "
-              f"playing the take again ({attempt + 1}/{TAKE_ATTEMPTS})", flush=True)
-
-    peak = float(np.max(np.abs(r)))
-    silence = r[int(SILENCE_SKIP_S * sr):int((pre - SILENCE_GUARD_S) * sr)]
-    during = r[int(pre * sr):int(pre * sr) + len(x)]
-    noise = float(np.sqrt(np.mean(silence ** 2))) + 1e-12
-    rms = float(np.sqrt(np.mean(during ** 2)))
+        print(f"PROGRESS {why}; playing the take again ({attempt + 1}/{TAKE_ATTEMPTS})", flush=True)
 
     wav.write(out_wav, sr, ir.astype(np.float32))
     played_file, recorded_file = write_signals(out_wav, play, mic(rec), sr)
@@ -408,7 +420,7 @@ def measure_take(out_wav, amp=0.10, pre=SILENCE_S, post=1.0, channel=None, out_c
     if "drift_ppm" in more:
         stats["drift_ppm"] = more["drift_ppm"]
         stats["jump_samples"] = more["jump_samples"]
-        stats["attempts"] = attempt
+    stats["attempts"] = attempt
     if method == "noise":
         stats["noise"] = noise
         stats["coherence_freqs"] = [float(v) for v in more["freqs"]]

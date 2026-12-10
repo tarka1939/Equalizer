@@ -815,3 +815,29 @@ def test_loopback_keeps_the_sweep_and_every_take(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     assert loopback.main(["--device", "DUT", "--takes", "1"]) == 0
     assert set(os.listdir(tmp_path)) == before
+
+
+def test_compare_also_scores_densely_against_the_mean_level(tmp_path):
+    """TEST_RESULTS run 16: the band score reads 8 points relative to 1 kHz,
+    so a response flat but for a narrow dip *at* 1 kHz reads high at every
+    other band. The second score samples every 1/6 octave relative to the
+    mean level and sees a flat line with one dip."""
+    before = write_ir(tmp_path / "before.wav", ROOM)
+    cfg = make_curve(tmp_path, before)
+    after = write_ir(tmp_path / "after.wav", [(1000.0, 8.0, -6.0)])
+    r = livetest.compare_report(cfg, [("L", before)], [("L", after)], mode="graphic")
+    d = r["data"]["L"]
+    lo, hi = d["dense"]["range_hz"]
+    assert lo == 100.0 and hi > 10000.0
+    assert d["dense"]["rms_after_db"] < 0.5 * d["rms_after_db"], (d["dense"], d["rms_after_db"])
+    assert d["dense"]["rms_before_db"] > 2.0          # the room itself still scores badly
+    assert any("every 1/6 octave" in line for line in r["summary"])
+
+
+def test_the_dense_score_of_an_exact_correction_matches_its_prediction(tmp_path):
+    before = write_ir(tmp_path / "before.wav", ROOM)
+    cfg = make_curve(tmp_path, before)
+    after = apply_config_to_ir(tmp_path, "after.wav", ROOM, cfg)
+    d = livetest.compare_report(cfg, [("L", before)], [("L", after)], mode="graphic")["data"]["L"]["dense"]
+    assert d["rms_after_db"] == pytest.approx(d["rms_predicted_db"], abs=0.05)
+    assert d["rms_after_db"] < d["rms_before_db"]
