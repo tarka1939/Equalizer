@@ -73,7 +73,7 @@ The GUI enforces these, and `GUI.Tests` pins them:
 | 4 | Session | **Start test session** | The status shows `live_test.txt: bypass`. |
 | 5 | L3.1 Before | Channel *L then R* (*L, R, RL, RR* on a 4-channel interface), takes 3, **Measure BEFORE** | Repeatability PASS: spread ≤ 0.1 dB above 100 Hz. Reposition the mic when asked. Each take starts with 2 s of silence (keep quiet): the report plots it against the signal, the signal-to-noise ratio per take, and the impulse response; below 10 dB SNR is a dead zone the auto-EQ leaves alone. **Silence (s)** and **Noise threshold (dB SNR)** above the button set both (0 = no dead zones); the threshold is also what Generate curve and the EQ tab's auto-EQ use. |
 | 6 | (optional) Methods | **Compare methods**: sweep / MLS / noise | Overlay, difference from the sweep, and coherence for noise. Information only: no pass mark. |
-| 7 | Curve | Mode **Auto-EQ** (the default), **Generate curve + predicted response** | Predicted plot and RMS. For L3.2 and L3.4, also run it once in **Graphic** mode. Optional: a **Target / house curve file** (`Hz dB` lines) instead of flat; the prediction, the EQ tab's auto-EQ and the AFTER comparison then measure the deviation from it, and Harman is ignored. |
+| 7 | Curve | Mode **Parametric filters** (the default), **Correct: Whole range**, **Generate curve + predicted response** | Predicted plot and RMS. For L3.2 and L3.4, also run it once in **Graphic** mode. **Correct** defaults to 20-300 Hz (below the room's transition region); L3's criteria score 125 Hz-16 kHz, so press **Whole range** for them. **Hybrid**, **FIR** and **Inverse** are the EQ tab's FIR modes (`autoeq`); they fit one curve, so they need one 'before' channel. Optional: a **Target / house curve file** (`Hz dB` lines) instead of flat; the prediction, the EQ tab's auto-EQ and the AFTER comparison then measure the deviation from it, and Harman is ignored. |
 | 8 | Apply | **Apply curve** | `live_test.txt: curve ...`. |
 | 9 | L2.2 check (optional) | **Generated curve** (loopback row) | Max error ≤ 0.25 dB: the curve really is in the audio path. |
 | 10 | L3.2–L3.5 After | **Measure AFTER + compare** | The criteria table. L3.4 compares against the last graphic result, so run step 7–10 in graphic mode first. |
@@ -135,24 +135,33 @@ plays nothing.
   - The filters are read-only. Each one has an on/off box.
   - Fitting again replaces only this layer.
   - **Mode** picks how the correction is built. **Parametric filters** is
-    the default. **Wide filters + precise FIR** fits at most four wide
-    bells and puts the room modes in an FIR. **Inverse** uses no filters:
-    the measured response flipped around the target, as one FIR, with the
-    speaker's dead zones left alone, boosts within the max gain and the
-    preamp taking the largest. In both FIR modes the FIR reaches up to
-    **FIR up to (Hz, 0 = all)**, and Equalizer APO gets it as a
-    `GraphicEQ` line. Neither has been measured in a room yet: measure
-    AFTER (step 10) with it and with the default fit before keeping it.
-  - **Skip notches (dB, 0 = off)**, inverse only: a dip at least this deep
-    below its surroundings and at most 1/3 octave wide (usually a
-    cancellation, which boost cannot fill) is left alone. Default 6.
+    the default. **Hybrid** fits at most four wide bells and puts the room
+    modes in an FIR. **FIR** uses no filters: the whole correction as one
+    FIR, fitted at 1/12 octave, narrow notches left alone. **Inverse** uses
+    no filters either: the measured response flipped around the target at
+    1/24 octave, every dip filled; with **Fit to: none (raw response)** it
+    follows the unsmoothed response, which shows why the others smooth.
+    Every mode leaves the speaker's dead zones alone, keeps boosts within
+    the max gain, and its preamp takes the largest. In the three FIR modes
+    the FIR reaches up to **FIR up to (Hz, 0 = all)**, and Equalizer APO
+    gets it as a `GraphicEQ` line. Measure AFTER (step 10) with a mode and
+    with the default fit before keeping it.
+  - **Correct**: two sliders (log frequency) for the only range the
+    auto-EQ corrects; outside it the sound stays at 0 dB and no filter
+    spills past the edges. Default 20-300 Hz, below the room's transition
+    region (Toole, 3rd ed. 12.2.3 / 13.2.3), where a one-microphone
+    measurement can be equalised; **Whole range** goes to 20 Hz-20 kHz.
+  - **Skip notches (dB, 0 = off)**, FIR and inverse modes: a dip at least
+    this deep below its surroundings and at most 1/3 octave wide (usually
+    a cancellation, which boost cannot fill) is left alone. Default 6 in
+    FIR mode, 0 in inverse mode.
   - The charts shade what the auto-EQ leaves alone: grey for the dead zones
     (the speaker's roll-off and where the measurement was below the noise
     threshold), amber for a skipped notch.
   - **Fit to** sets how finely the fit follows the measurement: 1/3 to
-    1/48 octave, or variable (1/48 in the bass, 1/3 above 10 kHz). Mode
-    default is 1/3 for parametric, 1/12 for wide + FIR and 1/24 for
-    inverse. Finer follows narrower dips and peaks; the preamp grows with
+    1/48 octave, variable (1/48 in the bass, 1/3 above 10 kHz), or none
+    (the raw response). Mode default is 1/3 for parametric, 1/12 for
+    hybrid and FIR, and 1/24 for inverse. Finer follows narrower dips and peaks; the preamp grows with
     what it boosts.
 - **Layer 2: Graphic EQ.**
   - ISO bands, 10, 15 or 31 of them (31 by default). Each slider covers

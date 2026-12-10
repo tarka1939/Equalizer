@@ -379,8 +379,17 @@ public sealed class MeasureViewModel : ReactiveObject
 
     // Auto-EQ (best-fit parametric: Fc, Q and gain per filter) is the default;
     // the 10-band graphic solver stays as an option, and is what L3.2 judges.
-    public IReadOnlyList<string> Modes { get; } = new[] { "Auto-EQ (best-fit parametric)", "Graphic (10-band)" };
-    private static readonly string[] ModeIds = { "parametric", "graphic" };
+    // The three FIR modes are the EQ tab's (eq-curvegen autoeq: one curve, so
+    // one 'before' measurement); the first two keep their indices.
+    public IReadOnlyList<string> Modes { get; } = new[]
+    {
+        "Parametric filters (best fit)", "Graphic (10-band)",
+        "Hybrid: wide filters + precise FIR", "FIR: one FIR, notches left alone",
+        "Inverse: the response flipped, every dip filled",
+    };
+    private static readonly string[] ModeIds = { "parametric", "graphic", "hybrid", "fir", "inverse" };
+    /// <summary>The range the curve corrects (--correct-range), default 20-300 Hz.</summary>
+    public FrequencyRange CorrectRange { get; } = new();
     private int _modeIndex;
     public int ModeIndex { get => _modeIndex; set => this.RaiseAndSetIfChanged(ref _modeIndex, value); }
     public string Mode => ModeIds[Math.Clamp(ModeIndex, 0, ModeIds.Length - 1)];
@@ -881,7 +890,13 @@ public sealed class MeasureViewModel : ReactiveObject
             return;
         }
         if (TargetOrNull is { } t && !File.Exists(t)) { StatusLine = $"Target file not found: {t}"; return; }
-        var opt = new CurveOptions(Mode, Harman, MaxGainDb, MatchChannels && BeforeIrs.Count > 1, TargetOrNull);
+        var opt = new CurveOptions(Mode, Harman, MaxGainDb, MatchChannels && BeforeIrs.Count > 1, TargetOrNull,
+                                   CorrectRange.Value);
+        if (opt.IsFirMode && BeforeIrs.Count != 1)
+        {
+            StatusLine = $"The {Mode} mode fits one curve: measure one channel (or 'all'), or use parametric / graphic for L and R.";
+            return;
+        }
         var run = await _service.GenerateCurveAsync(BeforeIrs, opt, MicCalOrNull, Smoothing, OnLine, ct);
         Add(run);
         if (!run.Report.IsError && run.Report.FilePath("config") is { } cfg)

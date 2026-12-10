@@ -122,7 +122,8 @@ std::vector<DeviceInfo> ListDevices() {
 }
 
 int MatchDevice(const std::vector<DeviceInfo>& devices, const std::string& part, bool render,
-                std::string* error) {
+                std::string* error, bool* missing) {
+    if (missing) *missing = false;
     const char* kind = render ? "output" : "input";
     std::vector<int> hits;
     int exact = -1, def = -1;
@@ -137,10 +138,12 @@ int MatchDevice(const std::vector<DeviceInfo>& devices, const std::string& part,
     }
     if (want.empty()) {
         if (def < 0 && error) *error = std::string("no default ") + kind + " device";
+        if (def < 0 && missing) *missing = true;
         return def;
     }
     if (exact >= 0) return exact;
     if (hits.size() == 1) return hits[0];
+    if (missing) *missing = hits.empty();
     if (error) {
         if (hits.empty()) {
             *error = std::string("no ") + kind + " device matches \"" + part + "\"";
@@ -177,7 +180,8 @@ void WasapiBackend::Close() {
     m_running.store(false);
     if (m_impl->wake) ::SetEvent(m_impl->wake);
     if (m_state) m_state->WakeWaiters();
-    if (m_control.joinable() && m_control.get_id() != std::this_thread::get_id())
+    // While Open() runs it joins the control thread itself (see m_inOpen).
+    if (!m_inOpen.load() && m_control.joinable() && m_control.get_id() != std::this_thread::get_id())
         m_control.join();
 }
 
@@ -250,25 +254,42 @@ bool WasapiBackend::Open() {
         std::cerr << "[WASAPI] CoInitializeEx failed\n";
         return false;
     }
+    m_inOpen.store(true);
     m_running.store(true);
     ::ResetEvent(m_impl->wake);
     m_control = std::thread(&WasapiBackend::ControlLoop, this);
 
-    bool everRan = false;
+    bool everRan = false, waiting = false;
     while (m_running.load()) {
-        bool fatal = false;
-        const bool ran = RunStreams(fatal);
+        bool fatal = false, missing = false;
+        std::string why;
+        const bool ran = RunStreams(fatal, missing, why);
         everRan = everRan || ran;
+        if (ran) waiting = false;
         m_state->running.store(false);
+        // An endpoint that is not there after the streams have run was
+        // unplugged: wait for it, as for one that comes back. Treating it as
+        // fatal ended the audio loop for good while the process and its pipe
+        // lived on, silent, until restarted by hand (L7.5, an iBasso DC04U
+        // unplugged and plugged back).
+        if (fatal && missing && (everRan || m_opt.waitForDevices)) {
+            if (!waiting)
+                std::cerr << "[WASAPI] " << why << "; waiting for it (checked every 1 s)\n";
+            waiting = true;
+            fatal = false;
+        } else if (!why.empty()) {
+            std::cerr << "[WASAPI] " << why << "\n";
+        }
         if (fatal) { m_running.store(false); break; }
         if (!m_running.load()) break;
-        std::cerr << "[WASAPI] Stream stopped; opening the devices again in 1 s\n";
+        if (!waiting) std::cerr << "[WASAPI] Stream stopped; opening the devices again in 1 s\n";
         ::WaitForSingleObject(m_impl->wake, 1000);
     }
     m_running.store(false);
     m_state->WakeWaiters();
     if (m_control.joinable()) m_control.join();
     ::CoUninitialize();
+    m_inOpen.store(false);
     return everRan;
 }
 
@@ -302,14 +323,14 @@ bool IsStreamGone(HRESULT hr) {
 }
 }  // namespace
 
-bool WasapiBackend::RunStreams(bool& fatal) {
+bool WasapiBackend::RunStreams(bool& fatal, bool& missing, std::string& why) {
     // ── the two endpoints ──
     std::vector<DeviceInfo> devices = ListDevices();
     std::string err;
-    const int src = MatchDevice(devices, m_opt.source, !m_opt.sourceIsCapture, &err);
-    if (src < 0) { std::cerr << "[WASAPI] Source: " << err << "\n"; fatal = true; return false; }
-    const int snk = MatchDevice(devices, m_opt.sink, true, &err);
-    if (snk < 0) { std::cerr << "[WASAPI] Sink: " << err << "\n"; fatal = true; return false; }
+    const int src = MatchDevice(devices, m_opt.source, !m_opt.sourceIsCapture, &err, &missing);
+    if (src < 0) { why = "Source: " + err; fatal = true; return false; }
+    const int snk = MatchDevice(devices, m_opt.sink, true, &err, &missing);
+    if (snk < 0) { why = "Sink: " + err; fatal = true; return false; }
     const DeviceInfo& srcDev = devices[static_cast<size_t>(src)];
     const DeviceInfo& snkDev = devices[static_cast<size_t>(snk)];
     if (!m_opt.sourceIsCapture && srcDev.id == snkDev.id) {

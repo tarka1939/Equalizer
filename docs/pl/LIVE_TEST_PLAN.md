@@ -124,7 +124,7 @@ jeszcze, że APO tam działa.
 | L4 | **Repozytoryjny `Equalizer.dll` przetwarza dźwięk na żywo** | agent, w VM `eq-win` | ✅ zaliczone w `eq-win` z przestarzałym kluczem `,5`, 0,014 dB — po naprawie F15–F17 (przebieg 4); sam klucz złożony — nie załadowane; ✅ **zaliczone na DC04U hosta, 0,014 dB** (przebieg 6) |
 | L5 | Demon linuksowy: pierwsza kompilacja, potem działający graf PipeWire | agent, w VM `eq-linux` | ✅ zaliczone — po naprawie F8–F10 (`TEST_RESULTS.md`, przebieg 3) |
 | L6 | Smoke test GUI na Windows | agent | ⏳ |
-| L7 | **eq-daemon na Windows** (WASAPI): przezroczystość, krzywa, FIR, dryf, powrót po awarii, przebieg w GUI | ty (trasa) → agent | ✅ L7.0-L7.4 zaliczone na wyjściu Realtek laptopa przez VB-CABLE: w 0,1 dB, bez zakłóceń przez 10 minut (`TEST_RESULTS.md`, przebieg 15); ⏳ L7.5, L7.6 |
+| L7 | **eq-daemon na Windows** (WASAPI): przezroczystość, krzywa, FIR, dryf, powrót po awarii, przebieg w GUI | ty (trasa) → agent | ✅ L7.0-L7.4 zaliczone na wyjściu Realtek laptopa przez VB-CABLE: w 0,1 dB, bez zakłóceń przez 10 minut (`TEST_RESULTS.md`, przebieg 15); ✅ L7.0-L7.3 ponownie i L7.5 na iBasso DC04U, po poprawce (F27, przebieg 16); ⏳ L7.6 |
 
 ---
 
@@ -550,7 +550,10 @@ przezroczystość 0,05 dB, krzywa per kanał 0,10 dB, FIR 0,05 dB, FIR dla
 złej częstotliwości odrzucony przez obie strony, żadnego niedopełnienia
 ani przepełnienia przez 10 minut z włączonym FIR). Pierwsze przebiegi
 znalazły dwa błędy w sprawdzaniu podejść w `loopback.py` na 16-bitowym
-urządzeniu (F25, F26), już naprawione. L7.5 i L7.6 nieuruchomione.
+urządzeniu (F25, F26), już naprawione. **L7.5 zaliczone** 2026-12-10 na
+iBasso DC04U (przebieg 16), po tym jak pierwsza próba zastała demona na
+dobre cichego po odłączeniu przetwornika (F27, naprawione: na brakujące
+urządzenie się czeka). L7.6 nieuruchomione.
 
 ---
 

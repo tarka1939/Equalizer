@@ -215,10 +215,17 @@ nakłada je na siebie (`excitation.compare_responses`), rysuje różnicę każde
 od sweepu i, dla szumu, koherencję; nie ma progu zaliczenia (metody różnią
 się z założenia), tylko informacyjnie największą różnicę pasm powyżej
 100 Hz. Odtwarzaniem zajmuje się `capture.measure_take(method=...)`, analizą
-`capture.recover_ir`.
+`capture.recover_ir`. Podejście, które się przesterowało, którego cisza jest w
+3 dB od sygnału (głośne zdarzenie: powiadomienia Windows, TEST_RESULTS,
+przebieg 16) albo którego nagranie przeskakuje, jest odtwarzane ponownie, do
+3 razy (`attempts` w jego statystykach).
 Każdy inny krok jest offline. Werdykty idą za L3 z `LIVE_TEST_PLAN.md` i są
 liczone tak, jak liczył je przebieg 1 (wartości pasm 1/3 oktawy, odniesione
-do 1 kHz, RMS pasm powyżej 100 Hz). `--smoothing` zmienia tylko wykresy.
+do 1 kHz, RMS pasm powyżej 100 Hz). `compare` podaje też drugą, informacyjną
+ocenę (`dense` w danych, wiersz w podsumowaniu): charakterystykę wygładzoną do
+1/6 oktawy, co 1/6 oktawy od 100 Hz do górnej granicy pasma przenoszenia,
+względem jej średniego poziomu, która nie karze krzywej za wycięcie zostawione
+w jednym z ośmiu pasm. `--smoothing` zmienia tylko wykresy.
 `--mic-cal` przyjmuje zwykły plik kalibracji `Hz dB [faza]` i go odejmuje
 (`eq-curvegen measure/eqapo --mic-cal` robi to samo przed rozwiązywaniem).
 `predict` i `compare` przyjmują `--target PLIK` (ten sam format `Hz dB`,
@@ -269,7 +276,7 @@ bez zmian, a trzy metody da się porównać na jednym wykresie
 | Metoda | Sygnał | Dekonwolucja | Uważaj na |
 |---|---|---|---|
 | Sweep | `sweep.make_sweep` | `sweep.deconvolve` (Farina) | -- (zniekształcenia są odseparowane) |
-| MLS | `excitation.make_mls(order)`, odtwarzane >= 2 okresy jeden po drugim | `excitation.mls_ir` (pierwszy okres = rozgrzewka) | Zniekształcenia i dryf zegara rozmazują się po całej IR; 3 dB więcej energii niż sweep przy tym samym szczycie (`pick_level`) |
+| MLS | `excitation.make_mls(order)`, odtwarzane >= 2 okresy jeden po drugim | `excitation.mls_ir` (pierwszy okres = rozgrzewka) | Zniekształcenia rozmazują się po całej IR; dryf zegara też by się rozmazał, ale `capture.py` najpierw go mierzy i usuwa (`excitation.timing` / `undrift`, także dla szumu; `drift_ppm` podejścia), a podejście, którego nagranie przeskakuje, odtwarza ponownie (`jump_samples`); 3 dB więcej energii niż sweep przy tym samym szczycie (`pick_level`) |
 | Szum | `excitation.make_noise("pink"\|"white", n, sr, seed)` | `excitation.h1_ir` (H1 = Gxy/Gxx, plus koherencja) | Potrzebuje dokładnie odtworzonego sygnału (zachowaj seed); segmenty Welcha krótsze niż wybrzmiewanie pomieszczenia zaniżają wynik -- mówi o tym niska koherencja |
 
 W odróżnieniu od `measurement.load_wav`, który ma tylko nagranie, H1 dzieli

@@ -113,6 +113,9 @@ def harman_target_db(freqs) -> np.ndarray:
 # roll-off, and is left alone (see passband). 10 dB rather than the -6 dB of a
 # speaker spec, so a room dip near the ends is still corrected.
 ROLLOFF_DB: float = 10.0
+#: A stretch below the roll-off level shorter than this, with the level back
+#: up after it, is a dip and does not end the passband (see passband).
+PASSBAND_MIN_RUN_OCT: float = 1 / 3
 # Inside a passband edge the correction fades in over this many octaves, so
 # the slope of the roll-off itself is not boosted either.
 ROLLOFF_TAPER_OCT: float = 1 / 3
@@ -195,6 +198,15 @@ def passband(freqs: np.ndarray, magnitude_db: np.ndarray,
     `rolloff_db` put the edge at 3 Hz, so the auto-EQ boosted the roll-off by
     12 dB. A dip inside the mid band never ends the passband.
 
+    Nor does a narrow dip outside it: the level must stay `rolloff_db` down
+    for more than PASSBAND_MIN_RUN_OCT (or to the end of the data) to end
+    the passband. On a 1/24-octave response (the inverse fit's) a narrow
+    4-5 kHz dip reached 10 dB below the mid band and ended the passband at
+    3.8 kHz, so nothing above 4.5 kHz was corrected, while the same take at
+    1/12 octave gave 16 kHz (TEST_RESULTS run 16, room5). Smoothing the
+    level to 1/3 octave instead blurred a real roll-off in the last third of
+    an octave before the data ends.
+
     `valid_hz` is where the measurement is above the background noise
     (measurement.snr_range, from the silence recorded before the take); the
     passband never reaches past it. `rolloff_db` None or 0 turns the level
@@ -229,11 +241,27 @@ def _level_passband(freqs, magnitude_db, rolloff_db) -> Tuple[float, float]:
             return float(grid[0]), float(grid[-1])
         return float(grid[inside[0]]), float(grid[inside[-1]])
     lo_i, hi_i = int(mid_idx[0]), int(mid_idx[-1])
-    while lo_i > 0 and ok_lvl[lo_i - 1]:
-        lo_i -= 1
-    while hi_i < grid.size - 1 and ok_lvl[hi_i + 1]:
-        hi_i += 1
-    return float(grid[lo_i]), float(grid[hi_i])
+    steps = np.log2(grid[-1] / grid[0]) / max(grid.size - 1, 1)     # octaves per grid step
+    run = max(1, int(round(PASSBAND_MIN_RUN_OCT / steps)))
+
+    def walk(i, d):
+        while 0 <= i + d < grid.size:
+            if ok_lvl[i + d]:
+                i += d
+                continue
+            # below: a dip if the level is back up within `run` steps
+            j = i + d
+            for _ in range(run):
+                j += d
+                if not 0 <= j < grid.size:
+                    return i                        # down to the end: a roll-off
+                if ok_lvl[j]:
+                    break
+            else:
+                return i                            # down for longer: a roll-off
+            i = j
+        return i
+    return float(grid[walk(lo_i, -1)]), float(grid[walk(hi_i, 1)])
 
 
 def passband_fit(at_hz: np.ndarray, freqs: np.ndarray, magnitude_db: np.ndarray,
@@ -545,14 +573,3 @@ def compute_correction(
             preamp_db = -peak_db
 
     return gains_db, preamp_db
-
-
-def apply_octave_normalisation(
-    band_hz: Sequence[float],
-    gains_db: np.ndarray,
-) -> np.ndarray:
-    """
-    Normalise so the median band gain is 0 dB (centres the curve).
-    Useful when you want perceptual levelling rather than absolute correction.
-    """
-    return gains_db - np.median(gains_db)

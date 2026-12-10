@@ -6,7 +6,7 @@ synthetic_ir.wav   TEST_PLAN.md 2.1: +8 dB at 125 Hz, -6 dB at 2 kHz
 room_L.wav         LIVE_TEST_PLAN.md L2.3: +8 dB at 125 Hz Q1, -6 dB at 2 kHz Q1
 room_R.wav         LIVE_TEST_PLAN.md L2.3: +6 dB at 80 Hz Q3, +4 dB at 5 kHz Q2
 room_modes.wav     LIVE_TEST_PLAN.md L2.5: a broad bass hump and presence dip
-                   plus three narrow modes (Q 6-10) -- what autoeq --mode fir
+                   plus three narrow modes (Q 6-10) -- what autoeq --mode hybrid
                    puts in its precise part (ARCHITECTURE.md 6.4 step 2)
 
 Each is a cascade of known peaking biquads, delayed 120 samples like a real

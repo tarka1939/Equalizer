@@ -153,7 +153,7 @@ public sealed class CurvePointRow : ReactiveObject
 
 /// <summary>
 /// The EQ tab, Equalizer APO / REW style: four layers summed into one config.
-///   1. Auto-EQ -- the best-fit parametric filters from a measurement
+///   1. Auto-EQ -- the best-fit correction from a measurement (filters, an FIR or both)
 ///      (<c>eq-curvegen autoeq</c>), read-only, each switchable;
 ///   2. graphic EQ on ISO bands (10 / 15 / 31, default 31), +/-12 dB;
 ///   3. the user's own PK / LSC / HSC filters;
@@ -279,21 +279,23 @@ public sealed class EqLayersViewModel : ReactiveObject
     public int AutoFilterCount { get => _autoFilterCount; set => this.RaiseAndSetIfChanged(ref _autoFilterCount, Math.Clamp(value, 1, 30)); }
 
     /// <summary>eq-curvegen autoeq --mode values, in <see cref="AutoModeOptions"/> order.</summary>
-    public static readonly string[] AutoModes = { "parametric", "fir", "inverse" };
+    public static readonly string[] AutoModes = { "parametric", "hybrid", "fir", "inverse" };
     public string[] AutoModeOptions { get; } =
     {
         "Parametric filters",
-        "Wide filters + precise FIR",
-        "Inverse: the response flipped, as one FIR",
+        "Hybrid: wide filters + precise FIR",
+        "FIR: one FIR, notches left alone",
+        "Inverse: the response flipped, every dip filled",
     };
 
     /// <summary>How the auto layer is realised (autoeq --mode). Parametric is
-    /// the default. "fir": a few wide bells and the precise rest as an FIR;
-    /// "inverse": no filters, the whole correction as an FIR (the measured
-    /// response flipped around the target, dead zones left alone). Neither
-    /// FIR mode has been measured in a room yet (ARCHITECTURE.md section 6.4).
-    /// Changing the mode moves the filter count to that mode's default
-    /// (15 / 4); inverse uses none.</summary>
+    /// the default. "hybrid": a few wide bells and the precise rest as an FIR;
+    /// "fir": no filters, the whole correction as an FIR fitted at 1/12 octave
+    /// with narrow notches left alone; "inverse": no filters, the measured
+    /// response flipped around the target, 1/24 octave, every dip filled (or
+    /// the raw response, with Fit to: none). Before 2026-12-10 "fir" was
+    /// today's hybrid. Changing the mode moves the filter count (20 / 4) and
+    /// the notch depth (6 / 0 dB) to that mode's default.</summary>
     private int _autoModeIndex;
     public int AutoModeIndex
     {
@@ -303,18 +305,26 @@ public sealed class EqLayersViewModel : ReactiveObject
             value = Math.Clamp(value, 0, AutoModes.Length - 1);
             if (value == _autoModeIndex) return;
             this.RaiseAndSetIfChanged(ref _autoModeIndex, value);
-            if (value != 2) AutoFilterCount = value == 1 ? 4 : DefaultAutoFilters;
-            this.RaisePropertyChanged(nameof(AutoFirMode));
+            if (value <= 1) AutoFilterCount = value == 1 ? 4 : DefaultAutoFilters;
+            if (value >= 2) NotchDepthDb = value == 2 ? DefaultNotchDepthDb : 0;
+            this.RaisePropertyChanged(nameof(AutoHybridMode));
             this.RaisePropertyChanged(nameof(AutoUsesFilters));
             this.RaisePropertyChanged(nameof(AutoUsesFir));
-            this.RaisePropertyChanged(nameof(AutoIsInverse));
+            this.RaisePropertyChanged(nameof(AutoIsFirOnly));
+            this.RaisePropertyChanged(nameof(AutoHeader));
         }
     }
-    public bool AutoIsInverse => _autoModeIndex == 2;
+    /// <summary>Layer 1's heading: what the chosen mode builds.</summary>
+    public string AutoHeader => "Layer 1: Auto-EQ (" + AutoModeHeads[_autoModeIndex] + ")";
+    private static readonly string[] AutoModeHeads =
+        { "parametric filters", "hybrid: wide filters + FIR", "FIR", "inverse FIR" };
 
-    /// <summary>Inverse mode: a dip at least this deep below its surroundings and at
-    /// most 1/3 octave wide is a notch (a cancellation) and is not filled
-    /// (autoeq --notch-depth); 0 = fill every dip.</summary>
+    /// <summary>The fir and inverse modes: no filters, so notches can be skipped.</summary>
+    public bool AutoIsFirOnly => _autoModeIndex >= 2;
+
+    /// <summary>FIR and inverse modes: a dip at least this deep below its surroundings and
+    /// at most 1/3 octave wide is a notch (a cancellation) and is not filled
+    /// (autoeq --notch-depth); 0 = fill every dip (the inverse mode's default).</summary>
     public const double DefaultNotchDepthDb = 6.0;
     private double _notchDepthDb = DefaultNotchDepthDb;
     public double NotchDepthDb
@@ -323,17 +333,19 @@ public sealed class EqLayersViewModel : ReactiveObject
         set => this.RaiseAndSetIfChanged(ref _notchDepthDb, double.IsFinite(value) ? Math.Clamp(value, 0, 40) : DefaultNotchDepthDb);
     }
     public string AutoMode => AutoModes[_autoModeIndex];
-    /// <summary>The "fir" mode (wide filters + precise FIR) on or off.</summary>
-    public bool AutoFirMode { get => _autoModeIndex == 1; set => AutoModeIndex = value ? 1 : 0; }
-    public bool AutoUsesFilters => _autoModeIndex != 2;
+    /// <summary>The "hybrid" mode (wide filters + precise FIR) on or off.</summary>
+    public bool AutoHybridMode { get => _autoModeIndex == 1; set => AutoModeIndex = value ? 1 : 0; }
+    public bool AutoUsesFilters => _autoModeIndex <= 1;
     public bool AutoUsesFir => _autoModeIndex != 0;
 
     /// <summary>The smoothing the fit sees (autoeq --fit-smoothing), in
     /// <see cref="FitSmoothingOptions"/> order; null = the mode's own default
-    /// (parametric 1/3, fir 1/12, inverse 1/24 octave).</summary>
-    public static readonly string?[] FitSmoothings = { null, "3", "6", "12", "24", "48", "var" };
+    /// (parametric 1/3, hybrid and fir 1/12, inverse 1/24 octave). "none" is the
+    /// raw response: there to show why every fit smooths.</summary>
+    public static readonly string?[] FitSmoothings = { null, "3", "6", "12", "24", "48", "var", "none" };
     public string[] FitSmoothingOptions { get; } =
-        { "mode default", "1/3 octave", "1/6 octave", "1/12 octave", "1/24 octave", "1/48 octave", "variable (fine bass)" };
+        { "mode default", "1/3 octave", "1/6 octave", "1/12 octave", "1/24 octave", "1/48 octave", "variable (fine bass)",
+          "none (raw response)" };
     private int _fitSmoothingIndex;
     public int FitSmoothingIndex
     {
@@ -341,6 +353,9 @@ public sealed class EqLayersViewModel : ReactiveObject
         set => this.RaiseAndSetIfChanged(ref _fitSmoothingIndex, Math.Clamp(value, 0, FitSmoothings.Length - 1));
     }
     public string? FitSmoothing => FitSmoothings[_fitSmoothingIndex];
+    /// <summary>The range the auto-EQ corrects (autoeq --correct-range), default 20-300 Hz.</summary>
+    public FrequencyRange CorrectRange { get; } = new();
+
     /// <summary>Highest frequency the FIR part corrects; 0 = the whole fit range.</summary>
     private double _autoFirMaxHz;
     public double AutoFirMaxHz { get => _autoFirMaxHz; set => this.RaiseAndSetIfChanged(ref _autoFirMaxHz, Math.Clamp(value, 0, 20000)); }
@@ -374,7 +389,8 @@ public sealed class EqLayersViewModel : ReactiveObject
         var run = await _host.Service.AutoEqAsync(ir, path, BandSet, AutoFilterCount, _host.MaxGainDb, _host.Harman,
                                                   _host.MicCal, null, ct, _host.Target,
                                                   AutoMode, AutoFirMaxHz > 0 ? AutoFirMaxHz : null, FitSmoothing,
-                                                  AutoIsInverse ? NotchDepthDb : null);
+                                                  AutoIsFirOnly ? NotchDepthDb : null,
+                                                  CorrectRange.Value);
         _host.AddRun(run);
         if (run.Report.IsError) { Show(run); return; }
         _project = EqProject.Load(path);

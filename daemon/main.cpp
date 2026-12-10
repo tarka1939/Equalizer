@@ -4,6 +4,7 @@
  * Usage:
  *   eq-daemon [--no-audio] [--ipc ENDPOINT] [--preset FILE] [--log FILE] [--detach]
  *             [--source NAME] [--source-input] [--sink NAME] [--latency-ms N]
+ *             [--wait-for-devices]
  *   eq-daemon --list-devices
  *
  *   --no-audio       Start the IPC server only (no audio device is touched).
@@ -27,6 +28,9 @@
  *   --sink NAME      The output the processed audio goes to (default: the
  *                    default output).
  *   --latency-ms N   The clock-drift buffer between the two (default 40).
+ *   --wait-for-devices  A source or sink that is not there yet is waited for
+ *                    (a USB DAC plugged in after sign-in) instead of an error.
+ *                    One unplugged after the streams ran is always waited for.
  *   --list-devices   Print the endpoints those names are matched against.
  */
 #include "audio_backend.h"
@@ -86,6 +90,7 @@ static int Usage(const char* bad) {
     std::cerr << "eq-daemon: unknown or incomplete option " << bad << "\n"
                  "usage: eq-daemon [--no-audio] [--ipc ENDPOINT] [--preset FILE] [--log FILE] [--detach]\n"
                  "                 [--source NAME] [--source-input] [--sink NAME] [--latency-ms N]\n"
+                 "                 [--wait-for-devices]\n"
                  "       eq-daemon --list-devices\n";
     return 2;
 }
@@ -143,6 +148,7 @@ int main(int argc, char* argv[]) {
         else if (a == "--detach") detach = true;
         else if (a == "--source" && hasValue) options.source = argv[++i];
         else if (a == "--source-input") options.sourceIsCapture = true;
+        else if (a == "--wait-for-devices") options.waitForDevices = true;
         else if (a == "--sink" && hasValue) options.sink = argv[++i];
         else if (a == "--latency-ms" && hasValue) {
             const long ms = std::strtol(argv[++i], nullptr, 10);

@@ -1250,6 +1250,146 @@ mieszczą się w 40-milisekundowym buforze.
 
 ---
 
+## Przebieg 16 — 2026-12-10, na żywo: znów rzeczywiste pomieszczenie (rozdział 7 pracy) i L7.5, na iBasso DC04U
+
+**Układ:** iBasso DC04U (przetwornik USB, wyjście „Głośniki (DC04U)”,
+48 kHz, pętla zwrotna 32-bit float) zasila głośniki; własny zestaw
+mikrofonów laptopa („Zestaw mikrofonów (Realtek(R) Audio)”, kanał 1, bez
+kalibracji) w miejscu odsłuchu, jak w przebiegu 1; cel płaski. Silnikiem
+jest eq-daemon: `--source "CABLE Input" --sink DC04U --latency-ms 40
+--wait-for-devices` (kompilacja z drzewa roboczego, `2965f96`). Każde
+podejście gra do CABLE Input, więc „przed” to demon w obejściu, a „po” to
+krzywa nałożona przez demona. Equalizer APO jest też na DC04U, ale każda
+linia jego `config.txt` jest zakomentowana (L7.1 zmierzył przez niego
+0,001 dB). Poziom -20 dBFS szczytu (`--amp 0.1`, poziom przebiegu 1 dla
+„przed” i przejścia 1; wzmacniacz podkręcony ręcznie przed serią końcową), MLS (rząd 16, 4 okresy; domyślny od 2026-12-04),
+jeśli nie napisano inaczej, 2 s ciszy przed każdym podejściem. **Kod:**
+gałąź `claude/l7-recovery` (`2965f96` demon, `ed102e3` dryf). **Pliki:**
+`Documents\SystemEqualizer\LiveTests\20261210-L7-ibasso\` (L7.0-L7.5) i
+`...\20261210-room4\` (końcowa seria w pomieszczeniu; `20261210-room` do
+`-room3` to wcześniejsze, wiersz 6: każde podejście z odtworzonym i
+nagranym WAV-em, raporty; w `curves\` konfiguracje, presety i projekty).
+
+### Wyniki
+
+| # | Test | Werdykt | Liczby |
+|---|---|---|---|
+| 1 | L7.0-L7.3 na DC04U (cyfrowa pętla zwrotna) | ✅ ZALICZONE | obejście, krzywa per kanał i FIR 16384 współczynników, każde w **0,001 dB**; FIR dla 44,1 kHz odrzucony przez `send` i przez demona |
+| 2 | L7.5 odłączony przetwornik, pierwsza próba (kompilacja `5d0719e`) | ❌ NIEZALICZONE (F27) | po 682 s: `Render: 0x88890004`, potem `Sink: no output device matches "DC04U"`; pętla dźwięku się skończyła, proces i jego potok działały dalej, `running` false aż do ręcznego restartu |
+| 3 | L7.5 po poprawce | ✅ ZALICZONE | uruchomiony bez przetwornika: „waiting for it (checked every 1 s)”; po podłączeniu strumień się otworzył (CABLE Input -> DC04U, 48 kHz, 2 kan., 40 ms), a wysłana w międzyczasie krzywa z FIR nadal działała |
+| 4 | Porównanie sweep, MLS, szum różowy, pierwsza próba | ❌ NIEZALICZONE (F28) | względem sweepu powyżej 100 Hz: MLS maks. **22,73 dB** (RMS 11,37), szum 13,34 dB (9,05) |
+| 5 | To samo po poprawce | ✅ MLS, ⚠️ szum | MLS maks. **0,35 dB** (RMS 0,19); szum różowy w 0,4 dB od 62 Hz do 4 kHz, ale -2,3 dB przy 8 kHz i -9,2 dB przy 16 kHz (RMS 3,37); dryf -68,6 / -64,0 ppm |
+| 6 | Pomieszczenie, trzy serie, które się nie liczą | ❌ | pierwsza (`20261210-room`, wzmacniacz ciszej: szczyt mikrofonu -14 dBFS) była czysta, ale powtórzono ją przy głośniejszym ustawieniu; w dwóch kolejnych podejścia różniły się do 2,7 i 8,5 dB powyżej 100 Hz, a cztery podejścia przesterowały się przy **+17 dBFS**, z ciszą przed nimi na +5 dBFS: powiadomienia Windows (F30) |
+| 7 | Powtarzalność, seria końcowa (`20261210-room4`, włączone „Nie przeszkadzać”): 3 podejścia MLS, demon w obejściu | ✅ (0,27 dB przy progu narzędzia 0,1 dB) | rozrzut powyżej 100 Hz maks. **0,27 dB**, średnio **0,10 dB**; szczyt mikrofonu -6,6 dBFS, SNR 20-32 dB; dryf -72,1 / -68,6 / -68,4 ppm; dwa podejścia powtórzone po głośnym zdarzeniu (sprawdzenie z F30) |
+| 8 | Cztery tryby auto-EQ i drugie przejście, każde nałożone przez demona i zmierzone (po 2 podejścia) | niżej | dwa podejścia po każdej krzywej zgadzają się w 0,2-0,4 dB powyżej 100 Hz (głośniejsze podejście 2 trybu fir, SNR 9 dB: 1,1 dB przy 125 Hz) |
+
+Każdą krzywą wyznaczono z podejścia 1 z wiersza 7 i oceniono
+`livetest.py compare` względem niego. Dwie oceny: **pasma**, jak w
+przebiegu 1 i L3: RMS i najgorsze pasmo w pasmach 1/3 oktawy powyżej
+100 Hz (8 punktów co oktawę, 125 Hz - 16 kHz), względem 1 kHz; „błąd
+modelu” to największe |po - przewidywane| wśród nich. **Gęsta**, dodana w
+tym przebiegu: charakterystyka wygładzona do 1/6 oktawy, co 1/6 oktawy od
+100 Hz do górnej granicy pasma przenoszenia, którą znajduje auto-EQ (tu
+16,1 kHz), względem jej średniego poziomu (dlaczego: zob. ustalenia).
+
+| Krzywa | Filtry | Pasma: RMS po (przewidywane) | Pasma: najgorsze | Błąd modelu | Gęsta: RMS po (przewidywane) | Gęsta: najgorsze |
+|---|---|---|---|---|---|---|
+| brak (przed) | -- | **4,39 dB** | 10,75 dB przy 62 Hz; 7,55 dB przy 8 kHz powyżej 100 Hz | -- | **4,54 dB** | 10,58 dB |
+| graficzna, 10 pasm Q 1 (`eqapo --mode graphic`, rodzaj solvera z przebiegu 1) | 10 | 2,36 dB (2,44) | 4,13 dB | 0,53 dB | 2,75 dB (2,89) | 8,30 dB |
+| parametryczna (`autoeq`, domyślna) | 19 | 1,28 dB (1,27) | 2,51 dB | 0,48 dB | 1,81 dB (1,81) | 5,76 dB |
+| fir (najwyżej 4 dzwony + FIR 16384 współczynników) | 4 + FIR | 1,80 dB (1,70) | 4,49 dB | 1,86 dB | **0,90 dB** (0,86) | **3,68 dB** |
+| inverse (sam FIR) | FIR | 3,20 dB (3,29) | 6,75 dB | 0,63 dB | 2,09 dB (2,19) | 8,55 dB |
+| **parametryczna, przejście 1 + przejście 2** | 19 + 17 | **0,84 dB** (0,97) | **1,23 dB** | 0,63 dB | 1,47 dB (1,46) | 4,37 dB |
+
+- Przebieg 1 (to samo pomieszczenie i tor, stary solver 10 pasm, sweep):
+  4,19 -> 1,61 -> 0,90 dB, najgorsze pasmo 8,70 -> 3,16 -> 1,78 dB. Według
+  tej samej oceny parametryczne auto-EQ tego przebiegu daje 4,39 -> 1,28 ->
+  0,84 dB, najgorsze pasmo 2,51 -> 1,23 dB.
+- Każda krzywa zmierzyła się tak, jak przewidywano: błąd modelu w pasmach
+  to 0,5-0,6 dB poza trybem fir (1,86 dB przy 125 Hz, w zostawionym
+  wycięciu), a gęste pary po/przewidywane zgadzają się w 0,15 dB.
+- Oceny nie zgadzają się, która krzywa jest najbardziej płaska. Tryb fir
+  mieści się na wykresie w około +-0,5 dB wokół 0 od 250 Hz do 13 kHz i
+  wygrywa w ocenie gęstej, ale jego pasma 1 kHz i 125 / 250 Hz wypadają w
+  wycięciach, które zostawia, więc ocena pasmowa daje mu czwarte miejsce.
+  Inverse jest płaski w około +-1 dB od 300 Hz do 12 kHz, a w pasmach
+  dostaje 3,20 dB z tego samego powodu. Drugie przejście parametryczne
+  (17 filtrów, 12 z Q 4-12) wygrywa w pasmach i jest drugie w ocenie gęstej.
+- Przedwzmocnienia krzywych (-2,5 do -12 dB) obniżają poziom przy tych
+  samych -20 dBFS, więc podejścia po nich miały SNR 9-25 dB wobec 20-32
+  przed.
+- Wykresy, po jednym na krzywą, na tych samych osiach: `20261210-room4\plots\`.
+- Krzywe jako profile Equalizer APO: `Documents\SystemEqualizer\Profiles\20261210-room4\`.
+- Demon naliczył w czasie serii jeszcze 1 niedopełnienie (2 w całej sesji),
+  zanim nałożono pierwszą krzywą; 0 przepełnień.
+
+### Ustalenia
+
+- **F27 — urządzenie odłączone po uruchomieniu strumieni na dobre
+  zatrzymywało dźwięk demona.** Ponowne otwarcie nie znajdowało urządzenia
+  pasującego do `--sink`; `RunStreams` uznawał to za błąd krytyczny,
+  `Open()` wracał, a proces działał dalej z odpowiadającym potokiem i bez
+  pętli dźwięku: cisza aż do ręcznego restartu. `MatchDevice` odróżnia teraz
+  *brak* (nic nie pasuje) od *niejednoznaczności* (nadal krytyczna), a
+  `Open()` czeka na brakujące urządzenie, gdy strumienie już działały, albo
+  od początku z `--wait-for-devices` (jeden wpis w logu, sprawdzanie co
+  1 s). Polecenie autostartu z GUI je przekazuje, bo przetwornik może zostać
+  podłączony po zalogowaniu. Test ujawnił też przerwanie przy zamykaniu
+  (`Open()` i `Close()` oba czekały na wątek sterujący); teraz należy on do
+  `Open()`. Naprawione w `2965f96`, z testami.
+- **F28 — MLS i szum były rozmywane przez dryf zegara między przetwornikiem
+  a mikrofonem.** Dwa urządzenia, dwa zegary: tu -70 ppm. Korelacja
+  kołowa zakłada, że każdy nagrany okres MLS ma dokładnie 65535 próbek;
+  krótszy o 4,6 próbki rozmywa IR na tylu próbkach, co działa jak filtr
+  dolnoprzepustowy: 16-23 dB za nisko od 4 do 16 kHz i 20,6 dB rozrzutu
+  między trzema podejściami. Szum H1 traci tak samo w segmentach Welcha.
+  Sweep jedynie przesuwa się w częstotliwości. `excitation.timing`
+  dopasowuje prostą do opóźnień 32 okien po 8192 próbki z ważeniem PHAT
+  (pierwsze szukane w obrębie jednego okresu MLS, bo okno pasuje do każdego
+  okresu), a `excitation.undrift` przepróbkowuje nagranie dokładnie o ten
+  stosunek oknowanym sinc (przepróbkowanie FFT zmienia się skokami 1/długość,
+  ok. 2 ppm, a 0,35 ppm kosztuje H1 już 1,4 dB przy 15 kHz). `capture.py`
+  robi oba kroki dla MLS i szumu i podaje `drift_ppm`. Naprawione w
+  `ed102e3`, z testami przy +255 i -180 ppm.
+- **F29 — zgubiony bufor w strumieniu pomiarowym.** Jedno podejście wróciło
+  w połowie krótsze o 480 próbek (10 ms, jeden bufor); dopasowanie dryfu
+  odczytało to jako +1939 ppm, a IR była o 5 dB błędna przy 500 Hz.
+  Liczniki demona się nie zmieniły: przerwa była we własnym strumieniu
+  narzędzia pomiarowego. Okno odległe o ponad 16 próbek od dopasowanej
+  prostej oznacza teraz zepsute podejście (`jump_samples`), a
+  `capture.measure_take` odtwarza je ponownie, do 3 razy. Naprawione w
+  `ed102e3`, z testem na podstawionym urządzeniu.
+
+- **F30 — powiadomienia Windows trafiały do pomiaru przez mostek.**
+  Domyślnym wyjściem Windows jest CABLE Input, źródło demona, więc każdy
+  dźwięk powiadomienia mieszał się z sygnałem testowym i grały go głośniki,
+  w pełnej skali wobec -20 dBFS testu: cztery podejścia przesterowały się
+  przy +17 dBFS (wejście zmiennoprzecinkowe), z ciszą przed nimi na +5 dBFS.
+  Wyciszenie dźwięków samego przetwornika nie pomaga; „Nie przeszkadzać”
+  pomogło. `capture.measure_take` powtarza teraz także podejście, które się
+  przesterowało albo którego cisza jest w 3 dB od sygnału (`RETAKE_SNR_DB`),
+  tak jak przy zgubionym buforze; w czystej serii zadziałało cztery razy.
+  Naprawione w `615c018`, z testem.
+- **Ocena pasmowa źle ocenia krzywe, które zostawiają wąskie wycięcia.**
+  Czyta 8 punktów co oktawę względem 1 kHz i obejmuje spadek przy 16 kHz,
+  którego żadna krzywa nie rusza, więc wycięcie w jednym z 8 punktów (albo
+  przy 1 kHz, co przesuwa wszystkie) waży jedną ósmą oceny. `compare`
+  podaje teraz obok niej ocenę gęstą (`data.<etykieta>.dense`); ocena
+  pasmowa pozostaje główna. W `615c018`, z testami.
+
+### Nie uruchomiono
+
+- L7.6 (przebieg w GUI z mikrofonem) i prawdziwy test autostartu przy
+  logowaniu.
+- Szum różowy jest nadal o 2,3 / 9,2 dB za nisko przy 8 / 16 kHz względem
+  sweepu (mało energii w tym zakresie i oszacowanie dryfu o 4,6 ppm różne od
+  sąsiedniego podejścia MLS). To nie jest metoda domyślna; nie badano dalej.
+- Bez kalibracji mikrofonu; sweepu nie powtórzono jako metody pomiaru
+  pomieszczenia (porównanie metod, wiersze 4-5, pochodzi z pierwszej serii w
+  pomieszczeniu).
+
+---
+
 ## Załącznik — narzędzia przechwytywania
 
 Napisane na potrzeby tego przebiegu i **teraz część repozytorium**, w

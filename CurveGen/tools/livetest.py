@@ -52,7 +52,7 @@ sys.path.insert(1, os.path.join(HERE, ".."))
 from report import make_report, write_json_report  # noqa: E402
 from curvegen import measurement  # noqa: E402
 from curvegen.target import deviation_db, load_target  # noqa: E402
-from curvegen.flatten import DEFAULT_BAND_HZ  # noqa: E402
+from curvegen.flatten import DEFAULT_BAND_HZ, passband  # noqa: E402
 from curvegen.response import evaluate_eq_response_db  # noqa: E402
 
 # Hard cap for anything played into a speaker: -6 dBFS. The GUI caps lower
@@ -120,6 +120,41 @@ def rms_above(bands, values, min_hz=CRITERIA_MIN_HZ):
 def worst_above(bands, values, min_hz=CRITERIA_MIN_HZ):
     v = np.array([abs(x) for b, x in zip(bands, values) if b > min_hz])
     return float(np.max(v)) if len(v) else float("nan")
+
+
+# The second score (TEST_RESULTS run 16). The band score above reads 8
+# points above 100 Hz, an octave apart, relative to 1 kHz, and includes
+# 16 kHz: a curve whose 1 kHz falls in a narrow dip it leaves alone reads
+# high everywhere, a dip on one of the 8 points counts as an eighth of the
+# score and one between them as nothing, and the speaker's own treble
+# roll-off, which every curve leaves alone on purpose, is scored as an error.
+# On a real room the inverse curve, flat within about 1 dB from 300 Hz to
+# 12 kHz, scored 3.20 dB RMS that way. This one samples the 1/6-octave
+# smoothed response every 1/6 octave from 100 Hz to the top of the passband
+# the auto-EQ itself finds on the before measurement, relative to the mean
+# level over that range. The band score stays the headline: it is what
+# run 1 and LIVE_TEST_PLAN L3 use.
+DENSE_FRACTION = 1 / 6
+DENSE_STEPS_PER_OCTAVE = 6
+
+
+def dense_range(freqs, mag):
+    """(100 Hz, the top of the passband the auto-EQ finds) on a measurement."""
+    _, hi = passband(freqs, smoothed(freqs, mag, BAND_SMOOTHING))
+    return CRITERIA_MIN_HZ, float(hi)
+
+
+def dense_score(freqs, mag, lo, hi, target=None):
+    """(rms, worst) of the 1/6-octave response, every 1/6 octave over
+    lo..hi, relative to its mean level there (and to `target`, if given)."""
+    if hi <= lo * 2 ** (1 / DENSE_STEPS_PER_OCTAVE):
+        return float("nan"), float("nan")
+    n = int(np.floor(np.log2(hi / lo) * DENSE_STEPS_PER_OCTAVE)) + 1
+    grid = lo * 2.0 ** (np.arange(n) / DENSE_STEPS_PER_OCTAVE)
+    v = at_hz(freqs, smoothed(freqs, mag, DENSE_FRACTION), grid)
+    v = np.asarray(deviation_db(grid, v, target), dtype=float)
+    v = v - v.mean()
+    return float(np.sqrt(np.mean(v ** 2))), float(np.max(np.abs(v)))
 
 
 class Measured:
@@ -413,6 +448,13 @@ def compare_report(config, before, after, calibration=None, smoothing=6, mode="p
         rb, ra = rms_above(bands, dev_b), rms_above(bands, dev_a)
         worst = worst_above(bands, dev_a)
         model = worst_above(bands, np.asarray(a.band_db) - pred_band)
+        lo, hi = dense_range(b.freqs, b.mag)
+        extra = np.zeros(len(b.freqs))
+        pos = b.freqs > 0
+        extra[pos] = correction_db(chan, b.freqs[pos], b.sr)
+        d_b = dense_score(b.freqs, b.mag, lo, hi, tgt)
+        d_p = dense_score(b.freqs, b.mag + extra, lo, hi, tgt)
+        d_a = dense_score(a.freqs, a.mag, lo, hi, tgt)
         grid = b.grid
         plots.append({"title": f"{label}: before / predicted / measured after (ref. 1 kHz)",
                       "x_label": "Frequency (Hz)", "y_label": "dB re 1 kHz", "log_x": True,
@@ -450,13 +492,20 @@ def compare_report(config, before, after, calibration=None, smoothing=6, mode="p
                        f"predicted {rms_above(bands, deviation_db(bands, pred_band, tgt)):.2f} dB; "
                        f"worst band {worst:.2f} "
                        f"dB; model error {model:.2f} dB")
+        summary.append(f"[{label}] every 1/6 octave, {lo:.0f} Hz - {hi / 1000:.1f} kHz, ref. its mean: "
+                       f"RMS before {d_b[0]:.2f} dB, after {d_a[0]:.2f} dB, predicted {d_p[0]:.2f} dB; "
+                       f"worst {d_a[1]:.2f} dB")
         summary.append("Band (Hz)  " + " ".join(f"{x:>7.0f}" for x in bands))
         summary.append("before     " + " ".join(f"{v:>+7.2f}" for v in b.band_db))
         summary.append("predicted  " + " ".join(f"{v:>+7.2f}" for v in pred_band))
         summary.append("after      " + " ".join(f"{v:>+7.2f}" for v in a.band_db))
         data[label] = {"rms_before_db": rb, "rms_after_db": ra, "worst_band_db": worst,
                        "model_error_db": model, "bands_hz": bands, "band_before_db": b.band_db,
-                       "band_after_db": a.band_db, "band_predicted_db": pred_band}
+                       "band_after_db": a.band_db, "band_predicted_db": pred_band,
+                       "dense": {"range_hz": [lo, hi], "fraction": DENSE_FRACTION,
+                                 "rms_before_db": d_b[0], "rms_after_db": d_a[0],
+                                 "rms_predicted_db": d_p[0], "worst_before_db": d_b[1],
+                                 "worst_after_db": d_a[1], "worst_predicted_db": d_p[1]}}
     judged = [c["pass"] for c in criteria if c["pass"] is not None]
     verdict = "pass" if judged and all(judged) else "fail"
     files = {"config": config}

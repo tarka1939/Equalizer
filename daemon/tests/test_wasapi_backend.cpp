@@ -18,8 +18,12 @@
 #include <windows.h>
 #include <objbase.h>
 
+#include <atomic>
+#include <chrono>
 #include <cstdio>
 #include <string>
+#include <thread>
+#include <vector>
 
 namespace {
 int g_checks = 0, g_failures = 0;
@@ -81,6 +85,42 @@ void TestOpenOnAMissingDeviceFailsWithoutPlaying() {
     b.Close();                                       // twice is fine
 }
 
+// L7.5: an endpoint that is not there is waited for (with waitForDevices, as
+// at sign-in; after the streams ran, always): Open() keeps trying until
+// Close(), instead of returning and leaving a daemon with no audio loop.
+void TestAMissingDeviceIsWaitedFor_UntilClose() {
+    g_test = "wait for devices";
+    eq::EqState state;
+    eq::WasapiBackend b(&state);
+    eq::BackendOptions o;
+    o.source = "no endpoint has this name 7f3a";
+    o.sink = "nor this one 7f3a";
+    o.waitForDevices = true;
+    b.Configure(o);
+    std::atomic<bool> returned{false};
+    std::thread t([&] { b.Open(); returned.store(true); });
+    std::this_thread::sleep_for(std::chrono::milliseconds(1500));   // past one retry
+    CHECK(!returned.load());
+    CHECK(!state.running.load());
+    b.Close();
+    t.join();
+    CHECK(returned.load());
+}
+
+void TestAnAmbiguousNameIsNeverWaitedFor() {
+    g_test = "ambiguous";
+    std::vector<eq::DeviceInfo> devs = {
+        {L"a", "Speakers (DAC one)", true, false}, {L"b", "Speakers (DAC two)", true, false}};
+    std::string err;
+    bool missing = true;
+    CHECK(eq::MatchDevice(devs, "Speakers", true, &err, &missing) < 0);
+    CHECK(!missing);
+    CHECK(eq::MatchDevice(devs, "iBasso", true, &err, &missing) < 0);
+    CHECK(missing);
+    CHECK(eq::MatchDevice(devs, "DAC two", true, &err, &missing) == 1);
+    CHECK(!missing);
+}
+
 void TestCloseWithoutOpen() {
     g_test = "close without open";
     eq::EqState state;
@@ -94,6 +134,8 @@ int main() {
     TestMatching();
     TestListDevicesRuns();
     TestOpenOnAMissingDeviceFailsWithoutPlaying();
+    TestAMissingDeviceIsWaitedFor_UntilClose();
+    TestAnAmbiguousNameIsNeverWaitedFor();
     TestCloseWithoutOpen();
     std::printf("%d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;

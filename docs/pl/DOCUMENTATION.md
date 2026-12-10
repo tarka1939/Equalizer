@@ -300,7 +300,7 @@ odrzuca w całości plik, którego nie da się pomieścić (`ARCHITECTURE.md` §
 |---|---|
 | `eq-curvegen measure` | WAV z pomiaru → 10-pasmowy preset JSON (graficzny) |
 | `eq-curvegen eqapo` | pomiar → konfiguracja Equalizer APO (domyślnie parametryczna; `--mode graphic`) |
-| `eq-curvegen autoeq` | IR → warstwa auto projektu EQ (`--project`); `--mode fir`: szerokie dzwony + precyzyjna reszta jako FIR |
+| `eq-curvegen autoeq` | IR → warstwa auto projektu EQ (`--project`); `--mode hybrid`: szerokie dzwony + precyzyjna reszta jako FIR; `fir` / `inverse`: całość jako FIR; `--correct-range LO HI` |
 | `eq-curvegen layers` | projekt EQ → konfiguracja Equalizer APO, wykres, zmiana zestawu pasm (`--bands`) |
 | `eq-curvegen import` | konfiguracja Equalizer APO / eksport filtrów z REW → warstwy user i curve projektu EQ |
 | `eq-curvegen visualize` | 4-etapowy raport: zmierzone, krzywa, przewidywane, zmierzone po |
