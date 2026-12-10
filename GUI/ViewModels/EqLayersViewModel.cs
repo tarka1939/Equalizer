@@ -390,7 +390,7 @@ public sealed class EqLayersViewModel : ReactiveObject
                                                   _host.MicCal, null, ct, _host.Target,
                                                   AutoMode, AutoFirMaxHz > 0 ? AutoFirMaxHz : null, FitSmoothing,
                                                   AutoIsFirOnly ? NotchDepthDb : null,
-                                                  CorrectRange.Value);
+                                                  CorrectRange.Value, _host.HarmanBlend);
         _host.AddRun(run);
         if (run.Report.IsError) { Show(run); return; }
         _project = EqProject.Load(path);

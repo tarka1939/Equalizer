@@ -24,8 +24,10 @@ public sealed record ToolPaths(string Python, string CurveGenDir)
 /// <param name="Mode">"parametric" or "graphic" (eq-curvegen eqapo, any channels), or
 /// "hybrid", "fir", "inverse" (eq-curvegen autoeq: one curve, so one 'before' IR).</param>
 /// <param name="CorrectRange">--correct-range (Hz); null = the whole range.</param>
+/// <param name="HarmanBlend">--harman-blend with Harman: 0 = flat, 1 = the full Harman curve.</param>
 public sealed record CurveOptions(string Mode, bool Harman, double MaxGainDb, bool MatchChannels,
-                                  string? Target = null, (double Lo, double Hi)? CorrectRange = null)
+                                  string? Target = null, (double Lo, double Hi)? CorrectRange = null,
+                                  double HarmanBlend = LiveTestService.DefaultHarmanBlend)
 {
     /// <summary>The modes eq-curvegen autoeq builds (an FIR in them), not eqapo.</summary>
     public static readonly string[] FirModes = { "hybrid", "fir", "inverse" };
@@ -95,11 +97,22 @@ public sealed class LiveTestService
 
     private static string F(double v) => v.ToString("0.#####", CultureInfo.InvariantCulture);
 
-    /// <summary>--target FILE, or --harman, or nothing (flat). Never both: CurveGen refuses that.</summary>
-    public static IEnumerable<string> TargetArgs(string? target, bool harman)
+    /// <summary>The GUI's Harman blend: the full curve. eq-curvegen's own default
+    /// (--harman alone) is 0.5, halfway to flat, which the GUI used to send
+    /// without showing it.</summary>
+    public const double DefaultHarmanBlend = 1.0;
+
+    /// <summary>--target FILE, or --harman --harman-blend B, or nothing (flat). Never both:
+    /// CurveGen refuses that.</summary>
+    public static IEnumerable<string> TargetArgs(string? target, bool harman, double harmanBlend = DefaultHarmanBlend)
     {
         if (!string.IsNullOrWhiteSpace(target)) { yield return "--target"; yield return target; }
-        else if (harman) yield return "--harman";
+        else if (harman)
+        {
+            yield return "--harman";
+            yield return "--harman-blend";
+            yield return F(Math.Clamp(harmanBlend, 0, 1));
+        }
     }
 
     private static IEnumerable<string> CalArgs(string? micCal, int smoothing)
@@ -199,7 +212,7 @@ public sealed class LiveTestService
             if (opt.MatchChannels) cg.Add("--match-channels");
         }
         if (opt.CorrectRange is { } cr) cg.AddRange(new[] { "--correct-range", F(cr.Lo), F(cr.Hi) });
-        cg.AddRange(TargetArgs(opt.Target, opt.Harman));
+        cg.AddRange(TargetArgs(opt.Target, opt.Harman, opt.HarmanBlend));
         cg.AddRange(MinSnrArgs);
         if (!string.IsNullOrWhiteSpace(micCal)) cg.AddRange(new[] { "--mic-cal", micCal });
 
@@ -315,7 +328,8 @@ public sealed class LiveTestService
                                             bool harman, string? micCal, Action<string>? onLine, CancellationToken ct,
                                             string? target = null, string mode = "parametric", double? firMaxHz = null,
                                             string? fitSmoothing = null, double? notchDepthDb = null,
-                                            (double Lo, double Hi)? correctRange = null)
+                                            (double Lo, double Hi)? correctRange = null,
+                                            double harmanBlend = DefaultHarmanBlend)
     {
         var p = _paths();
         var dir = Store.CreateRunDir("autoeq");
@@ -333,7 +347,7 @@ public sealed class LiveTestService
         if (mode is "fir" or "inverse" && notchDepthDb is { } nd) args.AddRange(new[] { "--notch-depth", F(nd) });
         if (correctRange is { } cr) args.AddRange(new[] { "--correct-range", F(cr.Lo), F(cr.Hi) });
         args.AddRange(MinSnrArgs);
-        args.AddRange(TargetArgs(target, harman));
+        args.AddRange(TargetArgs(target, harman, harmanBlend));
         if (!string.IsNullOrWhiteSpace(micCal)) args.AddRange(new[] { "--mic-cal", micCal });
         var run = await RunInDirAsync(dir, "autoeq", "Auto-EQ", p.Python, args, p.CurveGenDir, onLine, ct);
         return WithLayerFiles(run, project);

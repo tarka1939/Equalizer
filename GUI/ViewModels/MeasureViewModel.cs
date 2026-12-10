@@ -187,7 +187,7 @@ public sealed class MeasureViewModel : ReactiveObject
         set { this.RaiseAndSetIfChanged(ref _targetPath, value); this.RaisePropertyChanged(nameof(TargetStatus)); }
     }
     public string TargetStatus => string.IsNullOrWhiteSpace(TargetPath)
-        ? (Harman ? "Target: Harman 2018 (blend 0.5)" : "Target: flat")
+        ? (Harman ? $"Target: Harman in-room curve (Olive et al. 2013), blend {HarmanBlend:0.00} ({HarmanBlendText})" : "Target: flat")
         : File.Exists(TargetPath) ? $"Target: {Path.GetFileName(TargetPath)} (Harman is ignored while a target file is set)"
         : $"Target file not found: {TargetPath}";
 
@@ -400,6 +400,21 @@ public sealed class MeasureViewModel : ReactiveObject
         get => _harman;
         set { this.RaiseAndSetIfChanged(ref _harman, value); this.RaisePropertyChanged(nameof(TargetStatus)); }
     }
+    private double _harmanBlend = LiveTestService.DefaultHarmanBlend;
+    /// <summary>How far toward the Harman curve the target goes (--harman-blend): 0 = flat,
+    /// 1 = the full curve (the default, as the room profiles of TEST_RESULTS run 16 used).</summary>
+    public double HarmanBlend
+    {
+        get => _harmanBlend;
+        set
+        {
+            var v = double.IsFinite(value) ? Math.Round(Math.Clamp(value, 0, 1), 2) : LiveTestService.DefaultHarmanBlend;
+            this.RaiseAndSetIfChanged(ref _harmanBlend, v);
+            this.RaisePropertyChanged(nameof(HarmanBlendText));
+            this.RaisePropertyChanged(nameof(TargetStatus));
+        }
+    }
+    public string HarmanBlendText => _harmanBlend >= 1 ? "full Harman" : _harmanBlend <= 0 ? "flat" : $"{_harmanBlend * 100:0}% of the way to Harman";
     private double _maxGainDb = 12.0;
     public double MaxGainDb { get => _maxGainDb; set => this.RaiseAndSetIfChanged(ref _maxGainDb, Math.Clamp(value, 1, 20)); }
     private bool _matchChannels;
@@ -891,7 +906,7 @@ public sealed class MeasureViewModel : ReactiveObject
         }
         if (TargetOrNull is { } t && !File.Exists(t)) { StatusLine = $"Target file not found: {t}"; return; }
         var opt = new CurveOptions(Mode, Harman, MaxGainDb, MatchChannels && BeforeIrs.Count > 1, TargetOrNull,
-                                   CorrectRange.Value);
+                                   CorrectRange.Value, HarmanBlend);
         if (opt.IsFirMode && BeforeIrs.Count != 1)
         {
             StatusLine = $"The {Mode} mode fits one curve: measure one channel (or 'all'), or use parametric / graphic for L and R.";
