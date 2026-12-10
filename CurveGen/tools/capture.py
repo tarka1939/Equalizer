@@ -220,6 +220,7 @@ METHODS = ("sweep", "mls", "noise")
 MLS_ORDER = 16          # 65535 samples, 1.4 s at 48 kHz
 MLS_PERIODS = 4         # the first is warm-up and discarded
 NOISE_DUR = 10.0        # seconds
+TAKE_ATTEMPTS = 3       # plays of one take whose recording jumps (MLS / noise)
 
 
 def make_excitation(method, sr, dur=DUR, noise="pink", mls_order=MLS_ORDER,
@@ -298,19 +299,28 @@ def recover_ir(e, recorded, sr, pre):
 
     `recorded` includes the `pre` seconds of silence before playback started.
     Returns (ir, extra); extra holds the noise method's coherence (freqs,
-    coherence) and is empty otherwise.
+    coherence) and, for MLS and noise, `drift_ppm`: the recording's clock
+    against the player's, measured from the take and taken out before the
+    analysis (excitation.clock_drift / undrift; None if not measurable).
+    The sweep is analysed as recorded: drift only shifts it in frequency.
     """
     if e["method"] == "sweep":
         ir, _ = deconvolve(recorded, e["inv"], sr)
         return ir, {}
     start = int(pre * sr)
+    rec = recorded[start:]
+    tm = exc.timing(e["signal"], rec,
+                    max_lag=e["seq"].size if e["method"] == "mls" else None)
+    ppm = tm["ppm"]
+    rec = exc.undrift(rec, ppm)
+    more = {"drift_ppm": ppm, "jump_samples": tm["jump"]}
     if e["method"] == "mls":
-        ir, _ = exc.mls_ir(recorded[start:], e["seq"], e["periods"])
-        return ir, {}
+        ir, _ = exc.mls_ir(rec, e["seq"], e["periods"])
+        return ir, more
     # The played reference is the scaled signal, but H1 divides by its own
     # spectrum, so its scale only sets the IR's level, which is normalised.
-    res = exc.h1_ir(e["signal"], recorded[start:], sr)
-    return res["ir"], {"freqs": res["freqs"], "coherence": res["coherence"]}
+    res = exc.h1_ir(e["signal"], rec, sr)
+    return res["ir"], dict(more, freqs=res["freqs"], coherence=res["coherence"])
 
 
 def measure_take(out_wav, amp=0.10, pre=SILENCE_S, post=1.0, channel=None, out_channels=OUT_CHANNELS,
@@ -353,10 +363,20 @@ def measure_take(out_wav, amp=0.10, pre=SILENCE_S, post=1.0, channel=None, out_c
     else:
         play[:, idx] = sig
 
-    rec = sd.playrec(play, samplerate=sr, channels=input_channels(in_dev),
-                     device=(in_dev, out_dev), dtype='float32', extra_settings=extra,
-                     blocking=True)
-    r = mic(rec).astype(np.float64)
+    # A take whose recording jumps (a buffer dropped or repeated on the way:
+    # excitation.timing) is played again, up to TAKE_ATTEMPTS times in all;
+    # the last one is kept either way and its jump is in the stats.
+    for attempt in range(1, TAKE_ATTEMPTS + 1):
+        rec = sd.playrec(play, samplerate=sr, channels=input_channels(in_dev),
+                         device=(in_dev, out_dev), dtype='float32', extra_settings=extra,
+                         blocking=True)
+        r = mic(rec).astype(np.float64)
+        ir, more = recover_ir(e, r, sr, pre)
+        jump = more.get("jump_samples")
+        if jump is None or jump <= exc.MAX_JUMP_SAMPLES or attempt == TAKE_ATTEMPTS:
+            break
+        print(f"PROGRESS the recording jumped {jump:.0f} samples (a dropped buffer); "
+              f"playing the take again ({attempt + 1}/{TAKE_ATTEMPTS})", flush=True)
 
     peak = float(np.max(np.abs(r)))
     silence = r[int(SILENCE_SKIP_S * sr):int((pre - SILENCE_GUARD_S) * sr)]
@@ -364,7 +384,6 @@ def measure_take(out_wav, amp=0.10, pre=SILENCE_S, post=1.0, channel=None, out_c
     noise = float(np.sqrt(np.mean(silence ** 2))) + 1e-12
     rms = float(np.sqrt(np.mean(during ** 2)))
 
-    ir, more = recover_ir(e, r, sr, pre)
     wav.write(out_wav, sr, ir.astype(np.float32))
     played_file, recorded_file = write_signals(out_wav, play, mic(rec), sr)
     spectra = exc_measurement.noise_spectra(silence, during, sr)
@@ -386,6 +405,10 @@ def measure_take(out_wav, amp=0.10, pre=SILENCE_S, post=1.0, channel=None, out_c
              "snr_db_curve": [float(v) for v in spectra["snr_db"]]}
     if pre_eq:
         stats["pre_eq_rescale_db"] = pre_eq_db
+    if "drift_ppm" in more:
+        stats["drift_ppm"] = more["drift_ppm"]
+        stats["jump_samples"] = more["jump_samples"]
+        stats["attempts"] = attempt
     if method == "noise":
         stats["noise"] = noise
         stats["coherence_freqs"] = [float(v) for v in more["freqs"]]

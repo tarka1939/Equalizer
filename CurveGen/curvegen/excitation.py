@@ -41,6 +41,22 @@ Same as the sweep path: ``recorded`` starts at the moment playback started
 to be shorter than one period; for H1 the delay is found by cross-correlation
 and removed before the spectra are taken, so that Welch segments line up.
 
+Clock drift
+-----------
+When the output and the microphone are two devices, they run on two clocks,
+and the recording is the played signal stretched by their ratio. A few
+hundred ppm is normal: an iBasso DC04U into a laptop's own microphone array
+measured -70 ppm (TEST_RESULTS run 16). The sweep hardly notices (a
+frequency shift of the same ppm). MLS does: circular correlation assumes each
+recorded period is exactly L samples, and at -70 ppm a 65535-sample period
+comes back 4.6 samples short, which smears the IR over those samples -- a
+low-pass. In that room MLS read 16-23 dB low from 4 to 16 kHz against the
+sweep, and H1 noise 6-13 dB (its Welch segments are misaligned the same
+way); compensated, MLS agreed with the sweep to 0.47 dB above 100 Hz.
+`clock_drift` measures the ratio from the take
+itself and `undrift` stretches the recording back, band-limited, before
+either method's analysis; tools/capture.py does both and reports the ppm.
+
 Nothing here plays or records audio; that is tools/capture.py's and
 tools/livetest.py's job. All of it is tested on synthetic systems in
 tests/test_excitation.py.
@@ -196,6 +212,193 @@ def h1_ir(reference: np.ndarray, recorded: np.ndarray, sr: int,
         "coherence": coh,
         "delay": int(shift),
     }
+
+
+# -- Clock drift -------------------------------------------------------------
+
+DRIFT_WINDOW = 8192         # samples per window: a longer one is stretched by the
+                            # drift itself (4 samples per 16384 at 255 ppm), which
+                            # biased the estimate 0.7 ppm; 4096 lost the real room
+DRIFT_WINDOWS = 32          # windows across the take, fitted with a line
+DRIFT_SEARCH = 4096         # how far a window's lag may stray from the first's
+MAX_DRIFT_PPM = 1000.0      # beyond this the estimate is not a clock (refused)
+MIN_DRIFT_PPM = 0.05        # below this the recording is left as it is
+MAX_JUMP_SAMPLES = 16.0     # a window this far off the fitted line is a
+                            # dropped or repeated buffer, not drift
+
+
+def _lag_of(window: np.ndarray, recorded: np.ndarray, lo: int, hi: int,
+            phat: bool = True) -> Optional[float]:
+    """Sub-sample lag of `window` in `recorded`, searched in [lo, hi). The
+    sub-sample part is a parabola through the signed correlation around its
+    peak (the magnitude's parabola is biased by a band-limited peak's shape)."""
+    lo, hi = max(0, int(lo)), min(int(hi), recorded.size - window.size)
+    if hi <= lo:
+        return None
+    seg = recorded[lo: hi + window.size]
+    n = 1
+    while n < seg.size + window.size:
+        n *= 2
+    # PHAT weighting (the cross-spectrum's magnitude divided out): a pink
+    # noise window correlates into a peak broad as its bass, which stood only
+    # 9x above the median in a real room; whitened, every colour gives a
+    # sharp one.
+    cross = np.fft.rfft(seg, n) * np.conj(np.fft.rfft(window, n))
+    if phat:
+        cross /= np.abs(cross) + 1e-12 * np.max(np.abs(cross))
+    xc = np.fft.irfft(cross, n)[: hi - lo]
+    a = np.abs(xc)
+    k = int(np.argmax(a))
+    # A real match stands far out of the correlation's own spread.
+    if a[k] < 8.0 * (np.median(a) + 1e-30):
+        return None
+    frac = 0.0
+    if 0 < k < xc.size - 1:
+        y0, y1, y2 = np.sign(xc[k]) * xc[k - 1: k + 2]
+        den = y0 - 2 * y1 + y2
+        frac = 0.5 * (y0 - y2) / den if den != 0 else 0.0
+    return lo + k + frac
+
+
+def _drift_once(x: np.ndarray, y: np.ndarray, max_lag: Optional[int] = None):
+    """clock_drift's fit: (ppm, jump) -- the slope of the lags and the
+    largest distance of a window from the fitted line, in samples -- or
+    None."""
+    w = min(DRIFT_WINDOW, x.size // 8)
+    if w < 1024:
+        return None
+    starts = np.linspace(w, x.size - 2 * w, DRIFT_WINDOWS).astype(int)
+    # The bulk delay, from the first window. A window shorter than an MLS
+    # period matches every period equally, so it is searched only over lags
+    # 0..max_lag (the period: mls_ir already assumes the latency is shorter),
+    # where there is exactly one. Both obvious alternatives failed on real
+    # takes: the earliest strong match was three periods late on a 12 dB
+    # SNR take, and the whole excitation's correlation one period late (the
+    # laptop microphone's processing weakens the first period).
+    s0 = int(starts[0])
+    hi = s0 + (int(max_lag) if max_lag else y.size)
+    first = _lag_of(x[s0: s0 + w], y, s0, hi)
+    if first is None:
+        return None
+    lag0 = first - s0
+    pos, lags = [], []
+    for s0 in starts:
+        got = _lag_of(x[s0: s0 + w], y, s0 + lag0 - DRIFT_SEARCH, s0 + lag0 + DRIFT_SEARCH)
+        if got is not None:
+            pos.append(s0)
+            lags.append(got - s0)
+    if len(pos) < max(3, DRIFT_WINDOWS // 2):
+        return None
+    pos, lags = np.asarray(pos, float), np.asarray(lags, float)
+    fit = np.polyfit(pos, lags, 1)
+    jump = float(np.max(np.abs(lags - np.polyval(fit, pos))))
+    return float(fit[0] * 1e6), jump
+
+
+def timing(reference: np.ndarray, recorded: np.ndarray,
+           max_lag: Optional[int] = None) -> Dict:
+    """clock_drift plus the check that the recording is continuous.
+
+    Returns {"ppm": float or None, "jump": samples or None}. `jump` is the
+    largest distance of a window's lag from the fitted line. A dropped or
+    repeated buffer anywhere in the recording or playback shows as a step
+    in the lags: 480 samples (one 10 ms buffer) half way through a real MLS
+    take (TEST_RESULTS run 16), which the line fit read as +1939 ppm and
+    the IR came out 5 dB wrong at 500 Hz. Over MAX_JUMP_SAMPLES the take is
+    broken (ppm None): retake it, there is nothing to correct.
+    """
+    x = np.asarray(reference, dtype=np.float64)
+    y = np.asarray(recorded, dtype=np.float64)
+    if y.ndim > 1:
+        y = y[:, 0]
+    got = _drift_once(x, y, max_lag)
+    if got is None:
+        return {"ppm": None, "jump": None}
+    ppm, jump = got
+    if jump > MAX_JUMP_SAMPLES or abs(ppm) > MAX_DRIFT_PPM:
+        return {"ppm": None, "jump": jump}
+    return {"ppm": ppm, "jump": jump}
+
+
+def clock_drift(reference: np.ndarray, recorded: np.ndarray,
+                max_lag: Optional[int] = None) -> Optional[float]:
+    """The recording's clock against the player's, in ppm (positive: the
+    recording is longer), or None if it cannot be measured.
+
+    DRIFT_WINDOWS windows spread over `reference` (the played excitation,
+    from the sample playback started) are found in `recorded`: the first at
+    a lag of 0..`max_lag` (give the MLS period; None = anywhere, for a
+    signal that does not repeat), each other one only within DRIFT_SEARCH of
+    where the first puts it. That restriction is what makes it work for
+    MLS, whose periods repeat: another period correlates as well, but lies
+    a whole period away. The ppm is the slope of a line fitted through
+    the lags. H1 needs the precision: 0.35 ppm off cost it 1.4 dB at 15 kHz
+    on a 10 s synthetic take; this is within 0.1 ppm there.
+    """
+    # One pass, deliberately. Measuring the residual again on the recording
+    # undrifted by this estimate looked like a refinement but was not: on a
+    # real MLS take the residual swung between -17 and +13 ppm for
+    # corrections 3 ppm apart (reflections compete with the direct peak once
+    # the lags hardly move), while one pass agreed with the pink noise take
+    # to 1 ppm (-70.7 / -69.7, TEST_RESULTS run 16). None also when the
+    # recording jumps (see timing).
+    return timing(reference, recorded, max_lag)["ppm"]
+
+
+UNDRIFT_HALF = 64            # windowed-sinc half length, samples
+UNDRIFT_BETA = 9.0           # its Kaiser window
+UNDRIFT_CHUNK = 32768        # output samples interpolated per block
+
+
+def undrift(recorded: np.ndarray, ppm: Optional[float]) -> np.ndarray:
+    """`recorded` resampled back onto the player's clock: output sample k is
+    the recording at time k * (1 + ppm/1e6), interpolated by a Kaiser-windowed
+    sinc (128 taps; flat within 0.01 dB to 0.42 fs, where linear or spline
+    interpolation would cost several dB near 16 kHz). The ratio is exact. An
+    FFT resample (scipy.signal.resample) can only map a whole length to a
+    whole length, a ratio step of 1/len -- 2 ppm on a 10 s take at 48 kHz,
+    against the 0.35 ppm that already costs H1 1.4 dB at 15 kHz. Unchanged
+    when `ppm` is None or below MIN_DRIFT_PPM."""
+    y = np.asarray(recorded, dtype=np.float64)
+    if y.ndim > 1:
+        y = y[:, 0]
+    if ppm is None or abs(ppm) < MIN_DRIFT_PPM:
+        return y
+    r = 1.0 + ppm * 1e-6
+    n_out = int(np.floor((y.size - 1) / r)) + 1
+    H = UNDRIFT_HALF
+    pad = np.concatenate([np.zeros(H), y, np.zeros(H + 1)])
+    offs = np.arange(-H + 1, H + 1)
+    table = _undrift_table()
+    P = table.shape[0] - 1
+    out = np.empty(n_out)
+    for a in range(0, n_out, UNDRIFT_CHUNK):
+        t = np.arange(a, min(n_out, a + UNDRIFT_CHUNK)) * r
+        i0 = np.floor(t).astype(np.int64)
+        ph = (t - i0) * P
+        k = np.minimum(ph.astype(np.int64), P - 1)
+        w = (ph - k)[:, None]
+        h = table[k] * (1.0 - w) + table[k + 1] * w
+        out[a: a + t.size] = np.einsum("ij,ij->i", h, pad[i0[:, None] + offs[None, :] + H])
+    return out
+
+
+_TABLE: Optional[np.ndarray] = None
+
+
+def _undrift_table(phases: int = 1024) -> np.ndarray:
+    """The windowed sinc at `phases` + 1 fractional delays 0..1, each row
+    normalised to unity at DC; undrift interpolates linearly between rows
+    (the error is below 1e-6 of full scale at 1024 phases)."""
+    global _TABLE
+    if _TABLE is None:
+        H = UNDRIFT_HALF
+        offs = np.arange(-H + 1, H + 1)
+        d = (np.arange(phases + 1) / phases)[:, None] - offs[None, :]
+        win = np.i0(UNDRIFT_BETA * np.sqrt(np.clip(1.0 - (d / H) ** 2, 0.0, None))) / np.i0(UNDRIFT_BETA)
+        h = np.sinc(d) * win
+        _TABLE = h / h.sum(axis=1, keepdims=True)
+    return _TABLE
 
 
 # -- Levels ------------------------------------------------------------------
