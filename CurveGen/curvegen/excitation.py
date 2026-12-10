@@ -223,12 +223,17 @@ DRIFT_WINDOWS = 32          # windows across the take, fitted with a line
 DRIFT_SEARCH = 4096         # how far a window's lag may stray from the first's
 MAX_DRIFT_PPM = 1000.0      # beyond this the estimate is not a clock (refused)
 MIN_DRIFT_PPM = 0.05        # below this the recording is left as it is
-MAX_JUMP_SAMPLES = 16.0     # a window this far off the fitted line is a
-                            # dropped or repeated buffer, not drift
+MAX_JUMP_SAMPLES = 64.0     # a window this far off the (robust) line is a
+                            # dropped or repeated buffer (480 samples on the
+                            # rig), not drift; an early reflection competing
+                            # with the direct sound moves a window 15-20
+                            # (TEST_RESULTS run 16, the room5 series)
+DRIFT_TRACK = 6             # second pass: each window re-found within this
+                            # many samples of the robust line
 
 
 def _lag_of(window: np.ndarray, recorded: np.ndarray, lo: int, hi: int,
-            phat: bool = True) -> Optional[float]:
+            phat: bool = True, check: bool = True) -> Optional[float]:
     """Sub-sample lag of `window` in `recorded`, searched in [lo, hi). The
     sub-sample part is a parabola through the signed correlation around its
     peak (the magnitude's parabola is biased by a band-limited peak's shape)."""
@@ -250,7 +255,7 @@ def _lag_of(window: np.ndarray, recorded: np.ndarray, lo: int, hi: int,
     a = np.abs(xc)
     k = int(np.argmax(a))
     # A real match stands far out of the correlation's own spread.
-    if a[k] < 8.0 * (np.median(a) + 1e-30):
+    if check and a[k] < 8.0 * (np.median(a) + 1e-30):
         return None
     frac = 0.0
     if 0 < k < xc.size - 1:
@@ -290,9 +295,29 @@ def _drift_once(x: np.ndarray, y: np.ndarray, max_lag: Optional[int] = None):
     if len(pos) < max(3, DRIFT_WINDOWS // 2):
         return None
     pos, lags = np.asarray(pos, float), np.asarray(lags, float)
-    fit = np.polyfit(pos, lags, 1)
-    jump = float(np.max(np.abs(lags - np.polyval(fit, pos))))
-    return float(fit[0] * 1e6), jump
+    # A robust line first (Theil-Sen: the median of the slopes between every
+    # pair of windows). With the laptop in a new place an early reflection
+    # about 16 samples behind the direct sound was as strong as it, and the
+    # windows' peaks flipped between the two paths; a least-squares line
+    # through them read -78 to -83 ppm instead of -70, and the IR came out
+    # up to 15 dB wrong at 16 kHz. `jump` is measured from this line, so a
+    # dropped buffer (half the windows a whole buffer off) still shows.
+    i, j = np.triu_indices(pos.size, 1)
+    slope = float(np.median((lags[j] - lags[i]) / (pos[j] - pos[i])))
+    icpt = float(np.median(lags - slope * pos))
+    jump = float(np.max(np.abs(lags - (icpt + slope * pos))))
+    # Then every window again, only within DRIFT_TRACK of that line, so all
+    # follow the same path, and the slope from a least-squares fit of those.
+    tp, tl = [], []
+    for s0 in pos.astype(int):
+        mid = int(round(s0 + icpt + slope * s0))
+        got = _lag_of(x[s0: s0 + w], y, mid - DRIFT_TRACK, mid + DRIFT_TRACK + 1, check=False)
+        if got is not None:
+            tp.append(s0)
+            tl.append(got - s0)
+    if len(tp) < max(3, DRIFT_WINDOWS // 2):
+        return slope * 1e6, jump
+    return float(np.polyfit(np.asarray(tp, float), np.asarray(tl, float), 1)[0] * 1e6), jump
 
 
 def timing(reference: np.ndarray, recorded: np.ndarray,

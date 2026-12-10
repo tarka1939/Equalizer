@@ -282,3 +282,24 @@ def test_capture_plays_a_take_drowned_by_a_loud_event_again(tmp_path, monkeypatc
     assert len(calls) == 2
     assert stats["attempts"] == 2
     assert not stats["clipped"] and stats["snr_db"] > 20
+
+
+def test_drift_follows_one_path_when_a_reflection_competes_with_the_direct_sound():
+    """TEST_RESULTS run 16 (room5): with the laptop moved, an early
+    reflection 16 samples behind the direct sound was as strong as it, the
+    windows' peaks flipped between the two paths and a least-squares line
+    read -78 to -83 ppm instead of -70. The robust line and the second,
+    tracked pass keep to one path."""
+    seq = excitation.make_mls(16)
+    periods = 4
+    played = np.tile(seq, periods) * 0.1
+    y = room(played)
+    refl = np.zeros_like(y)
+    refl[16:] = y[:-16]
+    # the reflection's strength wanders between 0.8 and 1.2 of the direct sound,
+    # so the stronger peak changes from window to window
+    gain = 1.0 + 0.2 * np.sign(np.sin(2 * np.pi * np.arange(y.size) / 9000.0))
+    rec, ppm = _drifted(y + gain * refl, -70.0)
+    t = excitation.timing(played, rec, max_lag=seq.size)
+    assert t["ppm"] == pytest.approx(ppm, abs=0.7), t
+    assert t["jump"] < excitation.MAX_JUMP_SAMPLES
