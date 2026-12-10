@@ -1479,6 +1479,24 @@ default. Moving towards the intended default, in order:
    listening position, it is right for one seat only, and its delay is
    audible with video. Exported the same way: a longer daemon FIR and a
    `Convolution:` WAV.
+4. **Spatially averaged measurement.** *An idea, not started.* Every
+   command takes one measurement, from one mic position, so the
+   correction fits that point's fine detail too. Run 16 showed how much of
+   it there is: the laptop moved a few centimetres between two series of
+   the same room (room4, room5) and the bare response changed by about
+   3 dB RMS, up to 10 dB at single frequencies (a -22 dB notch at 250 Hz
+   gone), while the takes within each series agreed to 0.3 dB. The remedy
+   is the usual one: measure 5-9 positions spread over 30-50 cm around the
+   listening position, average them (power average of the magnitudes,
+   after each is referenced to its own mid-band level) and fit the
+   correction to the average, so dips that move between positions average
+   out and only what the listening area shares is corrected. The capture
+   tools would take a list of takes per position, `autoeq` / `eqapo` /
+   `measure` several `--ir` files, and the spread between positions could
+   weight the fit (a frequency where the positions disagree corrected
+   less). Measuring each speaker on its own (`--channel-input L=... R=...`)
+   belongs with it: both speakers playing at once add their own
+   position-dependent interference.
 
 ## 7. Known issues and discrepancies
 

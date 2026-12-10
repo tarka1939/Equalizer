@@ -1572,6 +1572,25 @@ jeszcze nie domyślny. Kroki w stronę zamierzonego ustawienia, po kolei:
    pomiaru w miejscu odsłuchu, jest właściwa tylko dla jednego miejsca, a
    jej opóźnienie słychać przy wideo. Eksport tak samo: dłuższy FIR demona i
    plik WAV dla `Convolution:`.
+4. **Pomiar uśredniony przestrzennie.** *Pomysł, nierozpoczęty.* Każde
+   polecenie bierze jeden pomiar z jednej pozycji mikrofonu, więc korekcja
+   dopasowuje także drobne szczegóły tego jednego punktu. Przebieg 16
+   pokazał, ile ich jest: laptop przesunął się o kilka centymetrów między
+   dwiema seriami w tym samym pomieszczeniu (room4, room5) i odpowiedź bez
+   korekcji zmieniła się o około 3 dB RMS, do 10 dB na pojedynczych
+   częstotliwościach (zniknęło wcięcie -22 dB przy 250 Hz), podczas gdy
+   pomiary w obrębie każdej serii zgadzały się do 0,3 dB. Rozwiązanie jest
+   typowe: zmierzyć 5-9 pozycji rozłożonych w promieniu 30-50 cm wokół
+   miejsca odsłuchu, uśrednić je (średnia mocy modułów, po odniesieniu
+   każdego do jego własnego poziomu w środku pasma) i dopasować korekcję do
+   średniej, tak aby spadki przesuwające się między pozycjami uśredniły się,
+   a korygowane było tylko to, co wspólne dla obszaru odsłuchu. Narzędzia
+   pomiarowe przyjmowałyby listę pomiarów na pozycję, `autoeq` / `eqapo` /
+   `measure` kilka plików `--ir`, a rozrzut między pozycjami mógłby ważyć
+   dopasowanie (częstotliwość, na której pozycje się nie zgadzają,
+   korygowana słabiej). Należy do tego pomiar każdego głośnika osobno
+   (`--channel-input L=... R=...`): dwa głośniki grające naraz dodają
+   własną, zależną od pozycji interferencję.
 
 ## 7. Znane problemy i rozbieżności
 
