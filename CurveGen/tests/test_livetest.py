@@ -684,7 +684,7 @@ def test_layered_config_is_parsed_off_filters_apply_nothing(tmp_path):
 
 
 def test_compare_predicts_a_layered_config_with_shelves(tmp_path):
-    from curvegen.layers import _coeffs
+    from curvegen.filters import coeffs
     p = tmp_path / "layers.txt"
     p.write_text(LAYERED)
     before = write_ir(tmp_path / "before.wav", ROOM)
@@ -695,7 +695,7 @@ def test_compare_predicts_a_layered_config_with_shelves(tmp_path):
     ir[0] = 1.0
     ir = filt(ir, ROOM)
     for f in chan["filters"]:
-        b0, b1, b2, a1, a2 = _coeffs(f.type, f[0], f[2], f[1], SR)
+        b0, b1, b2, a1, a2 = coeffs(f.type, f[0], f[2], f[1], SR)
         ir = sg.lfilter([b0, b1, b2], [1.0, a1, a2], ir)
     after = str(tmp_path / "after.wav")
     wav.write(after, SR, np.concatenate([np.zeros(120), ir])[:16384].astype(np.float32))
