@@ -176,7 +176,8 @@ def _smoothing_arg(v: str) -> str:
 
 
 SMOOTHING_HELP = ("Smoothing the measurement is fitted to: N for 1/N octave (3, 6, 12, 24, 48) "
-                  "or var (1/48 octave below 100 Hz to 1/3 above 10 kHz). Finer follows "
+                  "var (1/48 octave below 100 Hz to 1/3 above 10 kHz) or none (the raw "
+                  "response, to show why the others smooth). Finer follows "
                   "narrower dips and peaks; ")
 TRANSITION_HELP = ("Above this frequency (the room's transition frequency, about "
                    f"{parametric.TRANSITION_HZ:g} Hz in a living room) allow only broad filters "
@@ -654,7 +655,7 @@ def cmd_autoeq(args: argparse.Namespace) -> int:
         project["sample_rate"] = int(sr)
     else:
         project = layers.new_project(sr, args.bands or layers.DEFAULT_ISO_BANDS)
-    fir_mode = args.mode in ("fir", "inverse")
+    fir_mode = args.mode in ("hybrid",) + layers.FIR_ONLY_MODES
     smoothing = args.fit_smoothing or layers.MODE_SMOOTHING[args.mode]
     freqs, sm = layers.attach_measurement(project, args.ir, args.channel, args.mic_cal,
                                           smoothing=smoothing, min_snr_db=args.min_snr)
@@ -670,7 +671,8 @@ def cmd_autoeq(args: argparse.Namespace) -> int:
                     harman=args.harman, harman_blend=args.harman_blend,
                     target=_target(args),
                     q_range=list(args.q_range) if args.q_range else None,
-                    freq_range=list(args.freq_range), fir_max_hz=args.fir_max_hz)
+                    freq_range=list(args.freq_range), fir_max_hz=args.fir_max_hz,
+                    correct_hz=list(args.correct_range) if args.correct_range else None)
     print()
     print("  Filter   Fc (Hz)        Q   Gain (dB)")
     print("  ------   -------   ------   ---------")
@@ -969,22 +971,25 @@ def main(argv: "list[str] | None" = None) -> None:
     p_auto.add_argument("--bands", type=int, choices=sorted(layers.ISO_BANDS), default=None,
                         help=f"Graphic band set of a new project (default: {layers.DEFAULT_ISO_BANDS})")
     p_auto.add_argument("--mode", choices=layers.AUTO_MODES, default="parametric",
-                        help="parametric (default): every correction a biquad. fir: a few "
+                        help="parametric (default): every correction a biquad. hybrid: a few "
                              "wide bells (Q <= 1.4) for the broad shape and the precise rest "
                              "as an FIR (this engine) / a GraphicEQ line (Equalizer APO), "
-                             "fitted to a 1/12-octave smoothed measurement. inverse: no "
-                             "filters; the measured response flipped around the target as one "
-                             "FIR / GraphicEQ line (variable smoothing, the speaker's dead zones "
-                             "left alone, boosts within --max-gain, the preamp takes the largest)")
+                             "fitted to a 1/12-octave smoothed measurement. fir: no filters, "
+                             "the whole correction as that FIR, 1/12 octave, narrow notches "
+                             "left alone (--notch-depth). inverse: no filters, the measured "
+                             "response flipped around the target, 1/24 octave, every dip "
+                             "filled (--fit-smoothing none: the raw response). Every mode "
+                             "leaves the speaker's dead zones alone, keeps boosts within "
+                             "--max-gain, and its preamp takes the largest boost")
     p_auto.add_argument("--filters", type=int, default=None,
                         help=f"Most filters (default: {parametric.DEFAULT_FILTERS}; "
-                             f"{layers.FIR_MODE_FILTERS} with --mode fir)")
+                             f"{layers.HYBRID_FILTERS} with --mode hybrid; none with fir / inverse)")
     p_auto.add_argument("--max-gain", type=float, default=parametric.MAX_GAIN_DB)
     p_auto.add_argument("--max-cut", type=float, default=None, metavar="DB",
-                        help=f"inverse mode: deepest cut (default {layers.INVERSE_MAX_CUT_DB:g} dB; "
+                        help=f"fir / inverse modes: deepest cut (default {layers.INVERSE_MAX_CUT_DB:g} dB; "
                              "boosts stay within --max-gain)")
     p_auto.add_argument("--notch-depth", type=float, default=None, metavar="DB",
-                        help=f"inverse and parametric modes: leave alone a dip at least DB below "
+                        help=f"parametric, fir and inverse modes: leave alone a dip at least DB below "
                              f"its surroundings and at most 1/{round(1 / layers.NOTCH_MAX_WIDTH_OCT)} "
                              "octave wide (a cancellation boost cannot fill); default "
                              + ", ".join(f"{k} {v:g}" for k, v in layers.MODE_NOTCH_DEPTH.items())
@@ -1004,9 +1009,14 @@ def main(argv: "list[str] | None" = None) -> None:
                              "the project. Not with --harman.")
     p_auto.add_argument("--q-range", type=float, nargs=2, default=None,
                         help=f"Q bounds (default: {parametric.DEFAULT_Q_RANGE[0]:g} "
-                             f"{parametric.DEFAULT_Q_RANGE[1]:g}; {layers.FIR_MODE_Q_RANGE[0]:g} "
-                             f"{layers.FIR_MODE_Q_RANGE[1]:g} with --mode fir)")
+                             f"{parametric.DEFAULT_Q_RANGE[1]:g}; {layers.HYBRID_Q_RANGE[0]:g} "
+                             f"{layers.HYBRID_Q_RANGE[1]:g} with --mode hybrid)")
     p_auto.add_argument("--freq-range", type=float, nargs=2, default=list(parametric.DEFAULT_FREQ_RANGE))
+    p_auto.add_argument("--correct-range", type=float, nargs=2, default=None, metavar=("LO", "HI"),
+                        help="Correct only from LO to HI Hz: the rest stays at 0 dB, as a dead "
+                             "zone does, and the fit is still judged everywhere so no filter "
+                             "spills past the edges (default: no limit; the GUI's default is "
+                             "20 300, below the room's transition region)")
     p_auto.add_argument("--fir-max-hz", type=float, default=None,
                         help="--mode fir: highest frequency the precise part corrects (default: "
                              "the top of --freq-range). Above a room's transition frequency "

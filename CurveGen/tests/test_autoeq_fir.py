@@ -1,5 +1,5 @@
 """
-tests/test_autoeq_fir.py -- the auto layer's "fir" mode (ARCHITECTURE.md
+tests/test_autoeq_fir.py -- the auto layer's "hybrid" mode ("fir" until 2026-12-10; ARCHITECTURE.md
 section 6.4, step 2): a few wide biquads for the broad shape, the precise rest
 as curve points the engine runs as an FIR and Equalizer APO as GraphicEQ.
 
@@ -61,12 +61,12 @@ def flatness(project, lo, hi):
 
 
 def test_fir_mode_is_a_few_wide_bells_plus_a_residual():
-    p = fitted("fir")
+    p = fitted("hybrid")
     s = p["auto"]["settings"]
-    assert s["mode"] == "fir" and s["filters"] == layers.FIR_MODE_FILTERS
+    assert s["mode"] == "hybrid" and s["filters"] == layers.HYBRID_FILTERS
     flt = p["auto"]["filters"]
-    assert 1 <= len(flt) <= layers.FIR_MODE_FILTERS
-    assert all(layers.FIR_MODE_Q_RANGE[0] - 1e-9 <= f["q"] <= layers.FIR_MODE_Q_RANGE[1] + 1e-9
+    assert 1 <= len(flt) <= layers.HYBRID_FILTERS
+    assert all(layers.HYBRID_Q_RANGE[0] - 1e-9 <= f["q"] <= layers.HYBRID_Q_RANGE[1] + 1e-9
                for f in flt)
     pts = layers.auto_residual_points(p)
     lo, hi = s["freq_range"]
@@ -79,9 +79,9 @@ def test_fir_mode_is_a_few_wide_bells_plus_a_residual():
 def test_fir_mode_corrects_the_modes_the_wide_bells_cannot():
     """Through the engine (filters, then the FIR) the narrow modes are gone:
     the same four wide bells alone leave several dB."""
-    fir_rms, fir_worst = flatness(fitted("fir"), 30.0, 10000.0)
-    bells = fitted("parametric", filters=layers.FIR_MODE_FILTERS,
-                   q_range=list(layers.FIR_MODE_Q_RANGE))
+    fir_rms, fir_worst = flatness(fitted("hybrid"), 30.0, 10000.0)
+    bells = fitted("parametric", filters=layers.HYBRID_FILTERS,
+                   q_range=list(layers.HYBRID_Q_RANGE))
     bells_rms, bells_worst = flatness(bells, 30.0, 10000.0)
     print(f"fir mode: rms {fir_rms:.3f} worst {fir_worst:.3f}; "
           f"4 wide bells: rms {bells_rms:.3f} worst {bells_worst:.3f}")
@@ -90,13 +90,13 @@ def test_fir_mode_corrects_the_modes_the_wide_bells_cannot():
 
 
 def test_fir_mode_is_at_least_as_flat_as_the_default_parametric_fit():
-    fir_rms, _ = flatness(fitted("fir"), 30.0, 10000.0)
+    fir_rms, _ = flatness(fitted("hybrid"), 30.0, 10000.0)
     par_rms, _ = flatness(fitted("parametric"), 30.0, 10000.0)
     assert fir_rms <= par_rms + 0.05
 
 
 def test_residual_is_limited_tapered_and_zero_outside_its_range():
-    p = fitted("fir", max_gain=4.0, fir_max_hz=300.0)
+    p = fitted("hybrid", max_gain=4.0, fir_max_hz=300.0)
     pts = layers.auto_residual_points(p)
     hz = np.array([q[0] for q in pts])
     db = np.array([q[1] for q in pts])
@@ -108,7 +108,7 @@ def test_residual_is_limited_tapered_and_zero_outside_its_range():
 
 
 def test_the_project_model_includes_the_residual():
-    p = fitted("fir")
+    p = fitted("hybrid")
     g = np.geomspace(20.0, 16000.0, 300)
     want = sum(layers.filter_response_db(g, f, SR) for f in p["auto"]["filters"]) \
         + fir.curve_db(layers.auto_residual_points(p), g)
@@ -118,7 +118,7 @@ def test_the_project_model_includes_the_residual():
 
 
 def test_engine_fir_carries_curve_layer_and_residual_summed():
-    p = fitted("fir")
+    p = fitted("hybrid")
     p["curve"]["points"] = [[100.0, 0.0], [1000.0, 3.0], [4000.0, 0.0]]
     pts = layers.fir_points(p)
     g = np.geomspace(20.0, 16000.0, 400)
@@ -133,7 +133,7 @@ def test_engine_fir_carries_curve_layer_and_residual_summed():
 def test_equalizer_apo_config_matches_the_model(tmp_path):
     """Equalizer APO gets the residual as a second GraphicEQ line; L2's parser
     models the whole config as the project does."""
-    p = fitted("fir")
+    p = fitted("hybrid")
     p["curve"]["points"] = [[200.0, 0.0], [2000.0, -2.0]]
     cfg = tmp_path / "config.txt"
     layers.write_eqapo(p, str(cfg))
@@ -146,7 +146,7 @@ def test_equalizer_apo_config_matches_the_model(tmp_path):
 
 
 def test_refit_in_parametric_mode_drops_the_residual():
-    p = fitted("fir")
+    p = fitted("hybrid")
     layers.fit_auto(p, FREQS, room_db(), mode="parametric")
     assert "residual" not in p["auto"] and p["auto"]["settings"]["mode"] == "parametric"
 
@@ -157,7 +157,7 @@ def test_refit_in_parametric_mode_drops_the_residual():
     (lambda p: p["auto"].__setitem__("residual", {"points": [[100.0, 99.0]]}), "auto.residual"),
 ])
 def test_validation_rejects(mutate, match):
-    p = fitted("fir")
+    p = fitted("hybrid")
     mutate(p)
     with pytest.raises(ValueError, match=match):
         layers.validate(p)
@@ -169,7 +169,7 @@ def test_fit_auto_refuses_an_unknown_mode():
 
 
 def test_round_trip(tmp_path):
-    p = fitted("fir")
+    p = fitted("hybrid")
     path = tmp_path / "p.json"
     layers.save_project(p, str(path))
     q = layers.load_project(str(path))
@@ -197,14 +197,14 @@ def run(argv):
 def test_autoeq_mode_fir_writes_project_config_and_preset(tmp_path, capsys):
     ir = write_ir(tmp_path / "room.wav")
     proj, cfg, pre = tmp_path / "p.json", tmp_path / "c.txt", tmp_path / "p_preset.json"
-    assert run(["autoeq", "--ir", ir, "--project", str(proj), "--mode", "fir",
+    assert run(["autoeq", "--ir", ir, "--project", str(proj), "--mode", "hybrid",
                 "--fir-max-hz", "500", "--eqapo", str(cfg), "--preset", str(pre)]) == 0
     out = capsys.readouterr().out
     assert "Precise part (FIR)" in out
     out.encode("ascii")                         # cli output stays ASCII (cp1252 pipes)
     p = layers.load_project(str(proj))
-    assert p["auto"]["settings"]["mode"] == "fir" and p["auto"]["settings"]["fir_max_hz"] == 500.0
-    assert len(p["auto"]["filters"]) <= layers.FIR_MODE_FILTERS
+    assert p["auto"]["settings"]["mode"] == "hybrid" and p["auto"]["settings"]["fir_max_hz"] == 500.0
+    assert len(p["auto"]["filters"]) <= layers.HYBRID_FILTERS
     assert layers.auto_residual_points(p)[-1][0] == pytest.approx(500.0, rel=1e-3)
     preset = json.loads(pre.read_text())
     assert preset["fir"]["sample_rate"] == SR and len(preset["fir"]["taps"]) == fir.DEFAULT_FIR_TAPS
@@ -217,7 +217,7 @@ def test_autoeq_mode_fir_from_a_wav_corrects_the_modes(tmp_path):
     mode room: the engine's delivered response, judged against the true room."""
     ir = write_ir(tmp_path / "room.wav")
     proj = tmp_path / "p.json"
-    assert run(["autoeq", "--ir", ir, "--project", str(proj), "--mode", "fir",
+    assert run(["autoeq", "--ir", ir, "--project", str(proj), "--mode", "hybrid",
                 "--fir-max-hz", "500"]) == 0
     p = layers.load_project(str(proj))
     rms, worst = flatness(p, 30.0, 400.0)
@@ -231,7 +231,7 @@ def test_autoeq_mode_fir_bells_do_not_cancel_on_a_short_ir(tmp_path):
     is where the bells, fitted to the 1/12-octave data, became the pair."""
     ir = write_ir(tmp_path / "room.wav", n=16384)
     proj = tmp_path / "p.json"
-    assert run(["autoeq", "--ir", ir, "--project", str(proj), "--mode", "fir",
+    assert run(["autoeq", "--ir", ir, "--project", str(proj), "--mode", "hybrid",
                 "--fir-max-hz", "500"]) == 0
     assert_no_cancelling_bells(layers.load_project(str(proj))["auto"]["filters"])
 

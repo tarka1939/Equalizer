@@ -8,11 +8,13 @@ magnitude -- cascaded filters add in dB -- but it is the order shown):
   1. ``auto``    -- the best-fit correction from a measurement:
                     parametric.compute_parametric_correction, free Fc, Q and
                     gain per filter. Filters can be switched off one by one.
-                    In ``"fir"`` mode (``settings.mode``) the filters are only
-                    a few wide bells, and the precise rest of the correction
-                    is ``auto.residual``: log-f points like the curve layer's,
-                    realised the same way (an FIR in the engine, a
-                    ``GraphicEQ:`` line in Equalizer APO). See ``fit_auto``.
+                    In ``"hybrid"`` mode (``settings.mode``) the filters are
+                    only a few wide bells, and the precise rest of the
+                    correction is ``auto.residual``: log-f points like the
+                    curve layer's, realised the same way (an FIR in the
+                    engine, a ``GraphicEQ:`` line in Equalizer APO). In
+                    ``"fir"`` and ``"inverse"`` modes there are no filters and
+                    the whole correction is the residual. See ``fit_auto``.
   2. ``graphic`` -- an ISO graphic EQ for broad tonal taste: 10 (1/1-octave),
                     15 (2/3-octave) or 31 (1/3-octave) bands, ISO 266 nominal
                     centres, one peaking filter per band at the constant-Q
@@ -57,7 +59,7 @@ Project file (JSON, ``"format": "curvegen-eq-project"``, ``"version": 1``)
         "valid_hz": [lo, hi]                    # IR's noise sidecar, and where it is
       },                                        # above min_snr_db (else null)
       "auto":    {"enabled": true,
-                  "settings": {"mode": "parametric",   # or "fir"
+                  "settings": {"mode": "parametric",   # or "hybrid", "fir", "inverse"
                                "filters": 10, "max_gain": 12.0, "harman": false,
                                "harman_blend": 0.5, "q_range": [0.5, 10],
                                "freq_range": [20, 16000],
@@ -108,10 +110,22 @@ ISO_BANDS: Dict[int, List[float]] = {
 }
 _BANDWIDTH_OCT = {10: 1.0, 15: 2.0 / 3.0, 31: 1.0 / 3.0}
 
-#: How the auto layer is realised: all biquads, wide biquads + an FIR, or
-#: the whole correction as an FIR ("inverse": the measured response flipped
-#: around the target, within the speaker's range and the gain limits).
-AUTO_MODES = ("parametric", "fir", "inverse")
+#: How the auto layer is realised (renamed 2026-12-10; before it, "fir" was
+#: today's "hybrid" and "inverse" today's "fir" at 1/24 octave):
+#:   parametric -- every correction a biquad;
+#:   hybrid     -- a few wide bells for the broad shape, the precise rest as
+#:                 an FIR;
+#:   fir        -- no filters, the whole correction as one FIR, fitted to a
+#:                 1/12-octave response with narrow notches left alone (the
+#:                 broad level there, so the dip is partly filled);
+#:   inverse    -- no filters, the measured response itself flipped around
+#:                 the target as one FIR: 1/24 octave by default, every dip
+#:                 filled, or with smoothing "none" the raw response, which
+#:                 shows why the others smooth. Like every mode it stays
+#:                 within the speaker's range and the gain limits.
+AUTO_MODES = ("parametric", "hybrid", "fir", "inverse")
+#: The modes whose whole correction is the residual (no filters).
+FIR_ONLY_MODES = ("fir", "inverse")
 #: The smoothing each mode fits to by default (measurement.parse_smoothing).
 #: "inverse" fits at 1/24: on the 2026-11-30 anechoic runs it came within
 #: 0.10 dB RMS of flat at 1/24 octave, where "var" (1/3 octave by 10 kHz)
@@ -127,26 +141,26 @@ AUTO_MODES = ("parametric", "fir", "inverse")
 #: others); with --transition-hz 300 it did not (0.87), and the seat itself
 #: kept most of the gain below 300 Hz (0.89 -> 0.66). That pairing is the
 #: candidate default, once a live room correction (L3) has measured it.
-MODE_SMOOTHING = {"parametric": "3", "fir": "12", "inverse": "24"}
-#: "inverse" mode cuts peaks down to this (boosts stay within max_gain): a
+MODE_SMOOTHING = {"parametric": "3", "hybrid": "12", "fir": "12", "inverse": "24"}
+#: The FIR-only modes cut peaks down to this (boosts stay within max_gain): a
 #: peak can be cut in full without costing headroom.
 INVERSE_MAX_CUT_DB = 24.0
-#: "inverse" mode leaves narrow notches alone (flatten.find_notches), and
-#: "parametric" mode does too when asked (`notch_depth`): the depth each
-#: mode uses by default, 0 = fill every dip.
-MODE_NOTCH_DEPTH = {"parametric": 0.0, "inverse": NOTCH_DEPTH_DB}
-#: "fir" mode's IIR part: a few wide bells. Q 1.4 is about an octave wide.
-FIR_MODE_FILTERS = 4
-FIR_MODE_Q_RANGE = (0.4, 1.4)
-#: Smoothing the "fir" mode fits to: a precise FIR fitted to a 1/3-octave
+#: "fir" mode leaves narrow notches alone (flatten.find_notches), and
+#: "parametric" and "inverse" do too when asked (`notch_depth`): the depth
+#: each mode uses by default, 0 = fill every dip. "hybrid" fits as it is.
+MODE_NOTCH_DEPTH = {"parametric": 0.0, "fir": NOTCH_DEPTH_DB, "inverse": 0.0}
+#: "hybrid" mode's IIR part: a few wide bells. Q 1.4 is about an octave wide.
+HYBRID_FILTERS = 4
+HYBRID_Q_RANGE = (0.4, 1.4)
+#: Smoothing the "hybrid" mode fits to: a precise FIR fitted to a 1/3-octave
 #: smoothed measurement could only be as precise as the smoothing.
-FIR_MODE_SMOOTHING = 1 / 12
-#: What the wide bells are fitted to in "fir" mode: that measurement smoothed
+HYBRID_SMOOTHING = 1 / 12
+#: What the wide bells are fitted to in "hybrid" mode: that measurement smoothed
 #: again to 1/3 octave. Fitted to the 1/12-octave data they chase the narrow
 #: modes the FIR is there for, as opposing pairs (a -11 dB and a +12 dB bell
 #: at the same 120 Hz on test_autoeq_fir's room), spending headroom on
 #: nothing.
-FIR_MODE_BROAD_SMOOTHING = 1 / 3
+HYBRID_BROAD_SMOOTHING = 1 / 3
 #: Spacing of the residual's points, and the log-f taper (octaves) that
 #: brings it to 0 dB at the ends of its range so nothing is held past them.
 RESIDUAL_POINTS_PER_OCTAVE = 48
@@ -378,7 +392,7 @@ def curve_points(project: Dict) -> List[List[float]]:
 
 
 def auto_residual_points(project: Dict) -> List[List[float]]:
-    """The auto layer's precise part ("fir" mode), or [] when off / absent."""
+    """The auto layer's FIR part (hybrid, fir and inverse modes), or [] when off / absent."""
     a = project.get("auto") or {}
     if not a.get("enabled", True):
         return []
@@ -456,10 +470,11 @@ def fit_auto(project: Dict, freqs: np.ndarray, magnitude_db: np.ndarray, **setti
     fit aims for; it is stored in the project's auto settings, points
     included, so the project still plots against it without the file.
 
-    `mode` is "parametric" (the default: every correction is a biquad) or
-    "fir": the filters are a few wide bells (FIR_MODE_FILTERS, Q within
-    FIR_MODE_Q_RANGE unless `filters` / `q_range` say otherwise) fitted to
-    the response smoothed again to FIR_MODE_BROAD_SMOOTHING, the broad
+    `mode` is "parametric" (the default: every correction is a biquad),
+    "fir" / "inverse" (no filters: _fit_fir_only) or
+    "hybrid": the filters are a few wide bells (HYBRID_FILTERS, Q within
+    HYBRID_Q_RANGE unless `filters` / `q_range` say otherwise) fitted to
+    the response smoothed again to HYBRID_BROAD_SMOOTHING, the broad
     shape, and what they leave of the unsmoothed one -- the wanted correction minus their
     response, level removed, limited to +/-max_gain, tapered to 0 dB at the
     ends of `freq_range` (or of `fir_max_hz`, when lower) -- becomes
@@ -472,11 +487,20 @@ def fit_auto(project: Dict, freqs: np.ndarray, magnitude_db: np.ndarray, **setti
     it from the IR's noise sidecar), None = no limit. Outside it every mode
     treats the response as a dead zone, like the speaker's roll-off.
 
+    `correct_hz` (lo, hi; None = no limit) is the range the user wants
+    corrected: it narrows `valid_hz`, so every mode leaves the rest at 0 dB
+    exactly as it leaves a dead zone, and the fit is still judged over the
+    whole range, so a filter cannot spill past the edges unnoticed (a high
+    shelf at 250 Hz would change all of the treble). The GUI's default is
+    20-300 Hz: below the transition region, where a single-point
+    measurement can be equalised (Toole, 3rd ed. 12.2.3: 200-400 Hz in
+    domestic rooms, 13.2.3: about 300-400 Hz; thesis/literatura_analiza.md).
+
     `transition_hz` (None or 0 = off) limits the filters above the room's
     transition frequency to Q <= `above_max_q` and `above_max_boost` dB of
     boost (parametric.solve_parametric_filters). `notch_depth` (parametric
     mode; MODE_NOTCH_DEPTH, off by default) leaves narrow dips alone as the
-    inverse mode does; they are listed in ``auto.notches``.
+    fir mode does; they are listed in ``auto.notches``.
     """
     target = settings.pop("target", None)
     mode = settings.pop("mode", None) or "parametric"
@@ -486,22 +510,33 @@ def fit_auto(project: Dict, freqs: np.ndarray, magnitude_db: np.ndarray, **setti
     if valid == "project":
         valid = (project.get("measurement") or {}).get("valid_hz")
     valid = [float(valid[0]), float(valid[1])] if valid else None
-    if mode == "inverse":
-        return _fit_inverse(project, freqs, magnitude_db, target, settings, valid)
+    correct = settings.pop("correct_hz", None)
+    correct = [float(correct[0]), float(correct[1])] if correct else None
+    if correct:
+        if not 0 < correct[0] < correct[1]:
+            raise ValueError(f"correct_hz must be 0 < lo < hi, got {correct}")
+        v = valid or [0.0, float("inf")]
+        valid = [max(v[0], correct[0]), min(v[1], correct[1])]
+        if not valid[0] < valid[1]:
+            raise ValueError(f"correct_hz {correct} is outside the measured range {v}")
+    settings["correct_hz"] = correct
+    if mode in FIR_ONLY_MODES:
+        return _fit_fir_only(project, mode, freqs, magnitude_db, target, settings, valid)
     project["auto"].pop("notches", None)
-    fir_mode = mode == "fir"
+    fir_mode = mode == "hybrid"
     if fir_mode:
         settings.pop("notch_depth", None)     # the residual is fitted as it is
     s = {"mode": mode,
-         "filters": FIR_MODE_FILTERS if fir_mode else parametric.DEFAULT_FILTERS,
+         "filters": HYBRID_FILTERS if fir_mode else parametric.DEFAULT_FILTERS,
          "max_gain": parametric.MAX_GAIN_DB,
          "harman": False, "harman_blend": 0.5,
-         "q_range": list(FIR_MODE_Q_RANGE if fir_mode else parametric.DEFAULT_Q_RANGE),
+         "q_range": list(HYBRID_Q_RANGE if fir_mode else parametric.DEFAULT_Q_RANGE),
          "freq_range": list(parametric.DEFAULT_FREQ_RANGE),
          "fir_max_hz": None, "smoothing": MODE_SMOOTHING[mode],
          "min_dip": parametric.MIN_DIP_DB,
          "transition_hz": None, "above_max_q": parametric.ABOVE_TRANSITION_MAX_Q,
-         "above_max_boost": parametric.ABOVE_TRANSITION_MAX_BOOST_DB}
+         "above_max_boost": parametric.ABOVE_TRANSITION_MAX_BOOST_DB,
+         "correct_hz": None}
     if not fir_mode:
         s["notch_depth"] = MODE_NOTCH_DEPTH[mode]
     s.update({k: v for k, v in settings.items() if v is not None})
@@ -511,7 +546,7 @@ def fit_auto(project: Dict, freqs: np.ndarray, magnitude_db: np.ndarray, **setti
     if fir_mode:
         _, broad_db = measurement.smooth_octave(np.asarray(freqs, dtype=float),
                                                 np.asarray(magnitude_db, dtype=float),
-                                                fraction=FIR_MODE_BROAD_SMOOTHING)
+                                                fraction=HYBRID_BROAD_SMOOTHING)
     curve = parametric.compute_parametric_correction(
         freqs, broad_db, n_filters=int(s["filters"]),
         q_range=tuple(s["q_range"]), freq_range=tuple(s["freq_range"]),
@@ -538,28 +573,32 @@ def fit_auto(project: Dict, freqs: np.ndarray, magnitude_db: np.ndarray, **setti
     return project
 
 
-def _fit_inverse(project: Dict, freqs: np.ndarray, magnitude_db: np.ndarray,
-                 target: Optional[TargetCurve], settings: Dict,
-                 valid: Optional[List[float]] = None) -> Dict:
-    """The "inverse" auto layer: no filters, the whole correction as the
-    residual (an FIR in the engine, a GraphicEQ line in Equalizer APO).
+def _fit_fir_only(project: Dict, mode: str, freqs: np.ndarray, magnitude_db: np.ndarray,
+                  target: Optional[TargetCurve], settings: Dict,
+                  valid: Optional[List[float]] = None) -> Dict:
+    """The "fir" and "inverse" auto layers: no filters, the whole correction
+    as the residual (an FIR in the engine, a GraphicEQ line in Equalizer APO).
 
-    It is the measured response (smoothed as `smoothing` says, 1/24 octave
-    by default) flipped around the target: what `_target_curve` wants, which is
+    It is the measured response (smoothed as `smoothing` says: 1/12 octave
+    for "fir", 1/24 for "inverse", or "none", the raw response, which only
+    makes sense to show why the others smooth) flipped around the target:
+    what `_target_curve` wants, which is
     already faded to 0 outside the speaker's range (flatten.passband) so a
     roll-off or a dead zone is never boosted, with boosts limited to
     `max_gain` and cuts to INVERSE_MAX_CUT_DB. The preamp (layers.preamp_db)
     then takes the largest boost, so nothing clips.
 
-    Narrow notches (find_notches, `notch_depth` dB deep, NOTCH_DEPTH_DB by
-    default, 0 = off) are not filled: the fit sees the broad level there.
+    Narrow notches (find_notches, `notch_depth` dB deep: NOTCH_DEPTH_DB for
+    "fir", 0 = off for "inverse") are not filled: the fit sees the broad
+    level there, so the dip is filled only as far as its surroundings ask.
     They are listed in ``auto.notches`` as [lo_hz, hi_hz, depth_db].
     """
-    s = {"mode": "inverse", "filters": 0, "max_gain": parametric.MAX_GAIN_DB,
+    s = {"mode": mode, "filters": 0, "max_gain": parametric.MAX_GAIN_DB,
          "max_cut": INVERSE_MAX_CUT_DB, "harman": False, "harman_blend": 0.5,
          "q_range": list(parametric.DEFAULT_Q_RANGE),
          "freq_range": list(parametric.DEFAULT_FREQ_RANGE), "fir_max_hz": None,
-         "smoothing": MODE_SMOOTHING["inverse"], "notch_depth": NOTCH_DEPTH_DB}
+         "smoothing": MODE_SMOOTHING[mode], "notch_depth": MODE_NOTCH_DEPTH[mode],
+         "correct_hz": None}
     s.update({k: v for k, v in settings.items() if v is not None and k in s})
     s["target"] = target.to_dict() if target is not None else None
     s["valid_hz"] = valid
@@ -605,7 +644,16 @@ def _residual_points(broad: List[Dict], freqs: np.ndarray, magnitude_db: np.ndar
     mean = np.mean(r[inside]) if np.any(inside) else np.mean(r)
     # ... and blended out over RESIDUAL_TAPER_OCT past each edge, so a dead
     # zone keeps the 0 dB its target has instead of a step of -mean.
-    past = np.maximum(np.log2(p_lo / grid), np.log2(grid / p_hi))
+    # At an edge the user chose (correct_hz) the blend runs inside it instead,
+    # so nothing outside the chosen range changes, not even the level.
+    e_lo, e_hi = p_lo, p_hi
+    c = s.get("correct_hz")
+    if c:
+        if p_lo <= float(c[0]) * 1.0001:
+            e_lo = p_lo * 2 ** RESIDUAL_TAPER_OCT
+        if p_hi >= float(c[1]) * 0.9999:
+            e_hi = p_hi / 2 ** RESIDUAL_TAPER_OCT
+    past = np.maximum(np.log2(e_lo / grid), np.log2(grid / e_hi))
     r -= mean * np.clip(1.0 - np.maximum(past, 0.0) / RESIDUAL_TAPER_OCT, 0.0, 1.0)
     m = float(s["max_gain"])
     r = np.clip(r, -(m if max_cut is None else float(max_cut)), m)

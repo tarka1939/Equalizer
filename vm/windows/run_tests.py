@@ -53,7 +53,7 @@ SUITES = {
         # Equalizer APO's interpolation; the steep one is informational until
         # it has been seen to hold.
         ("eqapo", "graphiceq", False), ("eqapo", "graphiceq_steep", True),
-        # L2.5: autoeq --mode fir (wide bells + a dense GraphicEQ line, plus a
+        # L2.5: autoeq --mode hybrid ("fir" before 2026-12-10; wide bells + a dense GraphicEQ line, plus a
         # curve layer's line); informational until it has been seen to hold.
         ("eqapo", "autoeq_fir", True),
     ],
