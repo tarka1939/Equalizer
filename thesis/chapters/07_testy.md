@@ -188,8 +188,8 @@ szerokie filtry i FIR o 16 384 współczynnikach), a krzywa odwrotna to
 pominięte - z którego wywodzi się dzisiejszy tryb FIR (z wygładzeniem 1/12
 oktawy).
 
-| Krzywa | Filtry | Pasma: RMS po (przewidywane) | Pasma: najgorsze | Błąd modelu | Gęsta: RMS po (przewidywane) | Gęsta: najgorsze |
-|---|---|---|---|---|---|---|
+| Krzywa | Filtry | Pasma: RMS po (model) | Pasma: najgorsze | Błąd modelu | Gęsta: RMS po (model) | Gęsta: najgorsze |
+|------------|-----|--------|----------|-------|--------|-------|
 | brak (przed) | - | **4,39 dB** | 10,75 dB przy 62 Hz; powyżej 100 Hz 7,55 dB przy 8 kHz | - | **4,54 dB** | 10,58 dB |
 | graficzna, 10 pasm, Q 1 | 10 | 2,36 dB (2,44) | 4,13 dB | 0,53 dB | 2,75 dB (2,89) | 8,30 dB |
 | parametryczna (domyślna) | 19 | 1,28 dB (1,27) | 2,51 dB | 0,48 dB | 1,81 dB (1,81) | 5,76 dB |
@@ -197,7 +197,7 @@ oktawy).
 | odwrotna (sam FIR) | FIR | 3,20 dB (3,29) | 6,75 dB | 0,63 dB | 2,09 dB (2,19) | 8,55 dB |
 | **parametryczna, przejście 1 + przejście 2** | 19 + 17 | **0,84 dB** (0,97) | **1,23 dB** | 0,63 dB | 1,47 dB (1,46) | 4,37 dB |
 
-: Tabela 7.3. Pętla korekcji w pomieszczeniu rzeczywistym (przebieg 16, seria końcowa); „błąd modelu” to największa różnica między zmierzonym a przewidzianym poziomem w ocenie pasmowej
+: Tabela 7.3. Pętla korekcji w pomieszczeniu rzeczywistym (przebieg 16, seria końcowa); w nawiasach wartości przewidziane przez model; „błąd modelu” to największa różnica między zmierzonym a przewidzianym poziomem w ocenie pasmowej
 
 ![Rys. 7.2. Odchylenie RMS w pomieszczeniu rzeczywistym przed korekcją i po każdej krzywej, w obu ocenach; kreski - przewidywanie modelu (przebieg 16)](figures/out/rys_przebieg16.png){width=100%}
 
