@@ -135,24 +135,33 @@ plays nothing.
   - The filters are read-only. Each one has an on/off box.
   - Fitting again replaces only this layer.
   - **Mode** picks how the correction is built. **Parametric filters** is
-    the default. **Wide filters + precise FIR** fits at most four wide
-    bells and puts the room modes in an FIR. **Inverse** uses no filters:
-    the measured response flipped around the target, as one FIR, with the
-    speaker's dead zones left alone, boosts within the max gain and the
-    preamp taking the largest. In both FIR modes the FIR reaches up to
-    **FIR up to (Hz, 0 = all)**, and Equalizer APO gets it as a
-    `GraphicEQ` line. Neither has been measured in a room yet: measure
-    AFTER (step 10) with it and with the default fit before keeping it.
-  - **Skip notches (dB, 0 = off)**, inverse only: a dip at least this deep
-    below its surroundings and at most 1/3 octave wide (usually a
-    cancellation, which boost cannot fill) is left alone. Default 6.
+    the default. **Hybrid** fits at most four wide bells and puts the room
+    modes in an FIR. **FIR** uses no filters: the whole correction as one
+    FIR, fitted at 1/12 octave, narrow notches left alone. **Inverse** uses
+    no filters either: the measured response flipped around the target at
+    1/24 octave, every dip filled; with **Fit to: none (raw response)** it
+    follows the unsmoothed response, which shows why the others smooth.
+    Every mode leaves the speaker's dead zones alone, keeps boosts within
+    the max gain, and its preamp takes the largest. In the three FIR modes
+    the FIR reaches up to **FIR up to (Hz, 0 = all)**, and Equalizer APO
+    gets it as a `GraphicEQ` line. Measure AFTER (step 10) with a mode and
+    with the default fit before keeping it.
+  - **Correct**: two sliders (log frequency) for the only range the
+    auto-EQ corrects; outside it the sound stays at 0 dB and no filter
+    spills past the edges. Default 20-300 Hz, below the room's transition
+    region (Toole, 3rd ed. 12.2.3 / 13.2.3), where a one-microphone
+    measurement can be equalised; **Whole range** goes to 20 Hz-20 kHz.
+  - **Skip notches (dB, 0 = off)**, FIR and inverse modes: a dip at least
+    this deep below its surroundings and at most 1/3 octave wide (usually
+    a cancellation, which boost cannot fill) is left alone. Default 6 in
+    FIR mode, 0 in inverse mode.
   - The charts shade what the auto-EQ leaves alone: grey for the dead zones
     (the speaker's roll-off and where the measurement was below the noise
     threshold), amber for a skipped notch.
   - **Fit to** sets how finely the fit follows the measurement: 1/3 to
-    1/48 octave, or variable (1/48 in the bass, 1/3 above 10 kHz). Mode
-    default is 1/3 for parametric, 1/12 for wide + FIR and 1/24 for
-    inverse. Finer follows narrower dips and peaks; the preamp grows with
+    1/48 octave, variable (1/48 in the bass, 1/3 above 10 kHz), or none
+    (the raw response). Mode default is 1/3 for parametric, 1/12 for
+    hybrid and FIR, and 1/24 for inverse. Finer follows narrower dips and peaks; the preamp grows with
     what it boosts.
 - **Layer 2: Graphic EQ.**
   - ISO bands, 10, 15 or 31 of them (31 by default). Each slider covers

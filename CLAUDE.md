@@ -462,22 +462,32 @@ English paths below; every file has a Polish twin under `docs/pl/`.
   "too many biquads cause phase error" is not a reason to switch. The real
   differences are bass resolution (FIR length), latency (linear/mixed
   phase) and excess-phase correction. The user's intended default is a
-  precise FIR plus IIR for shelves and wide bells. `autoeq --mode fir` is
-  that (at most 4 bells, Q <= 1.4; the rest as `auto.residual.points`, which
+  precise FIR plus IIR for shelves and wide bells. `autoeq --mode hybrid`
+  is that (called `fir` until 2026-12-10, when the modes were renamed to
+  do what they say; at most 4 bells, Q <= 1.4; the rest as `auto.residual.points`, which
   `layers.fir_points` sums with the curve layer into the one engine FIR and
   `render_eqapo` writes as a second `GraphicEQ:` line, not a
   `Convolution:` WAV, so `parse_eqapo` still models the config), but the
-  default stays parametric until L2/L3 measure it. `autoeq --mode inverse`
-  is the other end: no filters, the whole correction (the response flipped
-  around the target, 1/24-octave by default, dead zones at 0 dB, boosts
-  within `max_gain`, cuts to 24 dB) as those same residual points. Fit
-  smoothing is a setting (`--fit-smoothing N|var`, defaults per mode in
+  default stays parametric until L2/L3 measure it. `--mode fir` and
+  `--mode inverse` are the other end: no filters, the whole correction
+  (the response flipped around the target, dead zones at 0 dB, boosts
+  within `max_gain`, cuts to 24 dB) as those same residual points; `fir`
+  at 1/12 octave with notches left alone, `inverse` at 1/24 with every dip
+  filled (`--fit-smoothing none`, the raw response, is there to show why
+  the others smooth). `--correct-range LO HI` (the GUI's **Correct**
+  sliders, default 20-300 Hz) narrows `valid_hz`, so nothing outside is
+  corrected while the fit is still judged everywhere; don't implement a
+  range by narrowing `freq_range`, which only bounds Fc and the judged
+  grid (a shelf inside it would change everything outside unseen). And
+  `flatten.passband` must not end at a narrow dip: a fine (1/24) fit's
+  data once ended the speaker at 3.8 kHz (run 16, room5). Fit
+  smoothing is a setting (`--fit-smoothing N|var|none`, defaults per mode in
   `layers.MODE_SMOOTHING`), and the parametric solver keeps a filter that
   fills a dip of `MIN_DIP_DB` or more even below `MIN_IMPROVEMENT_DB` — so
-  `--filters` is still a ceiling, not a count. Inverse mode leaves narrow
+  `--filters` is still a ceiling, not a count. FIR mode leaves narrow
   notches alone (`flatten.find_notches`, re-exported by `layers`;
   `--notch-depth`, 6 dB, <= 1/3 oct, passband only, listed in
-  `auto.notches`), and parametric mode does when asked (`--notch-depth`,
+  `auto.notches`), and parametric and inverse modes do when asked (`--notch-depth`,
   default 0 = off, `layers.MODE_NOTCH_DEPTH`); the layers report shades them
   and the dead zones as plot `"spans"`, which `PlotView` draws. The plan, in order, is in
   `ARCHITECTURE.md` §6.4 — keep it current when any step lands.

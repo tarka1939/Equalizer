@@ -139,26 +139,35 @@ Niczego nie odtwarza.
   - Filtry są tylko do odczytu. Każdy ma pole włącz/wyłącz.
   - Ponowne dopasowanie zastępuje tylko tę warstwę.
   - **Mode** wybiera, jak budowana jest korekcja. **Parametric filters** to
-    ustawienie domyślne. **Wide filters + precise FIR** dopasowuje najwyżej
-    cztery szerokie dzwony, a mody pomieszczenia kładzie w FIR. **Inverse**
-    nie używa filtrów: zmierzona odpowiedź odwrócona względem celu jako
-    jeden FIR, z pominięciem martwych stref głośnika, podbiciami w granicach
-    maksymalnego wzmocnienia i preampem biorącym największe. W obu trybach
-    FIR sięga do **FIR up to (Hz, 0 = all)**, a Equalizer APO dostaje go
-    jako linię `GraphicEQ`. Żaden nie został jeszcze zmierzony w
-    pomieszczeniu: przed zostawieniem zmierz AFTER (krok 10) z nim i z
-    domyślnym dopasowaniem.
-  - **Skip notches (dB, 0 = off)**, tylko inverse: dołek co najmniej tak
-    głęboki względem otoczenia i nie szerszy niż 1/3 oktawy (zwykle
+    ustawienie domyślne. **Hybrid** dopasowuje najwyżej cztery szerokie
+    dzwony, a mody pomieszczenia kładzie w FIR. **FIR** nie używa filtrów:
+    cała korekcja jako jeden FIR, dopasowany w 1/12 oktawy, z pominięciem
+    wąskich notchy. **Inverse** też nie używa filtrów: zmierzona odpowiedź
+    odwrócona względem celu w 1/24 oktawy, z wypełnieniem każdego dołka; z
+    **Fit to: none (raw response)** podąża za niewygładzoną odpowiedzią, co
+    pokazuje, dlaczego pozostałe wygładzają. Każdy tryb pomija martwe strefy
+    głośnika, trzyma podbicia w granicach maksymalnego wzmocnienia, a jego
+    preamp bierze największe. W trzech trybach FIR filtr sięga do **FIR up
+    to (Hz, 0 = all)**, a Equalizer APO dostaje go jako linię `GraphicEQ`.
+    Przed zostawieniem trybu zmierz AFTER (krok 10) z nim i z domyślnym
+    dopasowaniem.
+  - **Correct**: dwa suwaki (częstotliwość w skali logarytmicznej) na
+    jedyny zakres, który auto-EQ koryguje; poza nim dźwięk zostaje na 0 dB
+    i żaden filtr nie wychodzi za krawędzie. Domyślnie 20-300 Hz, poniżej
+    obszaru przejściowego pomieszczenia (Toole, wyd. 3 12.2.3 / 13.2.3),
+    gdzie pomiar jednym mikrofonem da się korygować; **Whole range** ustawia
+    20 Hz-20 kHz.
+  - **Skip notches (dB, 0 = off)**, tryby FIR i inverse: dołek co najmniej
+    tak głęboki względem otoczenia i nie szerszy niż 1/3 oktawy (zwykle
     znoszenie się ścieżek, którego podbicie nie wypełni) zostaje pominięty.
-    Domyślnie 6.
+    Domyślnie 6 w trybie FIR, 0 w trybie inverse.
   - Wykresy zacieniają to, czego auto-EQ nie rusza: na szaro martwe strefy
     (opadanie głośnika i miejsca, gdzie pomiar był poniżej progu szumu), na
     bursztynowo pominięty notch.
   - **Fit to** ustala, jak dokładnie dopasowanie podąża za pomiarem: od 1/3
-    do 1/48 oktawy albo zmienne (1/48 w basie, 1/3 powyżej 10 kHz).
-    Domyślnie 1/3 dla parametrycznego, 1/12 dla wide + FIR i 1/24 dla
-    inverse. Drobniejsze podąża za węższymi dołkami i szczytami; preamp
+    do 1/48 oktawy, zmienne (1/48 w basie, 1/3 powyżej 10 kHz) albo none
+    (surowa odpowiedź). Domyślnie 1/3 dla parametrycznego, 1/12 dla hybrid
+    i FIR oraz 1/24 dla inverse. Drobniejsze podąża za węższymi dołkami i szczytami; preamp
     rośnie z tym, co podbija.
 - **Warstwa 2: Korektor graficzny.**
   - Pasma ISO, 10, 15 lub 31 (domyślnie 31). Każdy suwak obejmuje ±12 dB.
