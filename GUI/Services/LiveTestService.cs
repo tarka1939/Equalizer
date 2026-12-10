@@ -279,20 +279,24 @@ public sealed class LiveTestService
     /// folder gets the combined config, the report and a copy of the project
     /// as it was fitted.
     /// </summary>
-    /// <param name="mode">--mode: "parametric"; "fir" (the filters stay wide,
+    /// <param name="mode">--mode: "parametric"; "hybrid" (the filters stay wide,
     /// Q 0.4-1.4, and the precise rest becomes curve points the engine runs as
-    /// its FIR, Equalizer APO a second GraphicEQ line); or "inverse" (no
-    /// filters, the whole correction as those points).</param>
+    /// its FIR, Equalizer APO a second GraphicEQ line); "fir" (no filters, the
+    /// whole correction as those points, notches left alone); or "inverse"
+    /// (the same, the response flipped with every dip filled).</param>
     /// <param name="firMaxHz">In the FIR modes, the highest frequency the FIR
     /// corrects (--fir-max-hz); null or &lt;= 0 = the whole fit range.</param>
     /// <param name="fitSmoothing">--fit-smoothing (N for 1/N octave, or "var");
     /// null = the mode's default.</param>
-    /// <param name="notchDepthDb">Inverse mode: --notch-depth (0 = fill every dip);
+    /// <param name="notchDepthDb">FIR and inverse modes: --notch-depth (0 = fill every dip);
     /// null = the tool's default.</param>
+    /// <param name="correctRange">--correct-range: the only range corrected (Hz);
+    /// null = the whole range.</param>
     public async Task<RunEntry> AutoEqAsync(string ir, string project, int bands, int filters, double maxGainDb,
                                             bool harman, string? micCal, Action<string>? onLine, CancellationToken ct,
                                             string? target = null, string mode = "parametric", double? firMaxHz = null,
-                                            string? fitSmoothing = null, double? notchDepthDb = null)
+                                            string? fitSmoothing = null, double? notchDepthDb = null,
+                                            (double Lo, double Hi)? correctRange = null)
     {
         var p = _paths();
         var dir = Store.CreateRunDir("autoeq");
@@ -307,7 +311,8 @@ public sealed class LiveTestService
         };
         if (mode != "parametric" && firMaxHz is > 0) args.AddRange(new[] { "--fir-max-hz", F(firMaxHz.Value) });
         if (!string.IsNullOrWhiteSpace(fitSmoothing)) args.AddRange(new[] { "--fit-smoothing", fitSmoothing });
-        if (mode == "inverse" && notchDepthDb is { } nd) args.AddRange(new[] { "--notch-depth", F(nd) });
+        if (mode is "fir" or "inverse" && notchDepthDb is { } nd) args.AddRange(new[] { "--notch-depth", F(nd) });
+        if (correctRange is { } cr) args.AddRange(new[] { "--correct-range", F(cr.Lo), F(cr.Hi) });
         args.AddRange(MinSnrArgs);
         args.AddRange(TargetArgs(target, harman));
         if (!string.IsNullOrWhiteSpace(micCal)) args.AddRange(new[] { "--mic-cal", micCal });

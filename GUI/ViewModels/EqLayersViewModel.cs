@@ -187,6 +187,8 @@ public sealed class EqLayersViewModel : ReactiveObject
         NewProjectCommand = ReactiveCommand.CreateFromTask(NewProjectAsync, idle);
         OpenProjectCommand = ReactiveCommand.CreateFromTask(OpenProjectAsync, idle);
         AutoEqCommand = ReactiveCommand.CreateFromTask(AutoEqAsync, idle);
+        ResetCorrectRangeCommand = ReactiveCommand.Create(ResetCorrectRange);
+        CorrectWholeRangeCommand = ReactiveCommand.Create(CorrectWholeRange);
         BrowseIrCommand = ReactiveCommand.CreateFromTask(async () =>
         {
             var p = await _host.Dialogs.PickFileAsync("Impulse response (WAV)", "*.wav");
@@ -279,21 +281,23 @@ public sealed class EqLayersViewModel : ReactiveObject
     public int AutoFilterCount { get => _autoFilterCount; set => this.RaiseAndSetIfChanged(ref _autoFilterCount, Math.Clamp(value, 1, 30)); }
 
     /// <summary>eq-curvegen autoeq --mode values, in <see cref="AutoModeOptions"/> order.</summary>
-    public static readonly string[] AutoModes = { "parametric", "fir", "inverse" };
+    public static readonly string[] AutoModes = { "parametric", "hybrid", "fir", "inverse" };
     public string[] AutoModeOptions { get; } =
     {
         "Parametric filters",
-        "Wide filters + precise FIR",
-        "Inverse: the response flipped, as one FIR",
+        "Hybrid: wide filters + precise FIR",
+        "FIR: one FIR, notches left alone",
+        "Inverse: the response flipped, every dip filled",
     };
 
     /// <summary>How the auto layer is realised (autoeq --mode). Parametric is
-    /// the default. "fir": a few wide bells and the precise rest as an FIR;
-    /// "inverse": no filters, the whole correction as an FIR (the measured
-    /// response flipped around the target, dead zones left alone). Neither
-    /// FIR mode has been measured in a room yet (ARCHITECTURE.md section 6.4).
-    /// Changing the mode moves the filter count to that mode's default
-    /// (15 / 4); inverse uses none.</summary>
+    /// the default. "hybrid": a few wide bells and the precise rest as an FIR;
+    /// "fir": no filters, the whole correction as an FIR fitted at 1/12 octave
+    /// with narrow notches left alone; "inverse": no filters, the measured
+    /// response flipped around the target, 1/24 octave, every dip filled (or
+    /// the raw response, with Fit to: none). Before 2026-12-10 "fir" was
+    /// today's hybrid. Changing the mode moves the filter count (20 / 4) and
+    /// the notch depth (6 / 0 dB) to that mode's default.</summary>
     private int _autoModeIndex;
     public int AutoModeIndex
     {
@@ -303,18 +307,20 @@ public sealed class EqLayersViewModel : ReactiveObject
             value = Math.Clamp(value, 0, AutoModes.Length - 1);
             if (value == _autoModeIndex) return;
             this.RaiseAndSetIfChanged(ref _autoModeIndex, value);
-            if (value != 2) AutoFilterCount = value == 1 ? 4 : DefaultAutoFilters;
-            this.RaisePropertyChanged(nameof(AutoFirMode));
+            if (value <= 1) AutoFilterCount = value == 1 ? 4 : DefaultAutoFilters;
+            if (value >= 2) NotchDepthDb = value == 2 ? DefaultNotchDepthDb : 0;
+            this.RaisePropertyChanged(nameof(AutoHybridMode));
             this.RaisePropertyChanged(nameof(AutoUsesFilters));
             this.RaisePropertyChanged(nameof(AutoUsesFir));
-            this.RaisePropertyChanged(nameof(AutoIsInverse));
+            this.RaisePropertyChanged(nameof(AutoIsFirOnly));
         }
     }
-    public bool AutoIsInverse => _autoModeIndex == 2;
+    /// <summary>The fir and inverse modes: no filters, so notches can be skipped.</summary>
+    public bool AutoIsFirOnly => _autoModeIndex >= 2;
 
-    /// <summary>Inverse mode: a dip at least this deep below its surroundings and at
-    /// most 1/3 octave wide is a notch (a cancellation) and is not filled
-    /// (autoeq --notch-depth); 0 = fill every dip.</summary>
+    /// <summary>FIR and inverse modes: a dip at least this deep below its surroundings and
+    /// at most 1/3 octave wide is a notch (a cancellation) and is not filled
+    /// (autoeq --notch-depth); 0 = fill every dip (the inverse mode's default).</summary>
     public const double DefaultNotchDepthDb = 6.0;
     private double _notchDepthDb = DefaultNotchDepthDb;
     public double NotchDepthDb
@@ -323,17 +329,19 @@ public sealed class EqLayersViewModel : ReactiveObject
         set => this.RaiseAndSetIfChanged(ref _notchDepthDb, double.IsFinite(value) ? Math.Clamp(value, 0, 40) : DefaultNotchDepthDb);
     }
     public string AutoMode => AutoModes[_autoModeIndex];
-    /// <summary>The "fir" mode (wide filters + precise FIR) on or off.</summary>
-    public bool AutoFirMode { get => _autoModeIndex == 1; set => AutoModeIndex = value ? 1 : 0; }
-    public bool AutoUsesFilters => _autoModeIndex != 2;
+    /// <summary>The "hybrid" mode (wide filters + precise FIR) on or off.</summary>
+    public bool AutoHybridMode { get => _autoModeIndex == 1; set => AutoModeIndex = value ? 1 : 0; }
+    public bool AutoUsesFilters => _autoModeIndex <= 1;
     public bool AutoUsesFir => _autoModeIndex != 0;
 
     /// <summary>The smoothing the fit sees (autoeq --fit-smoothing), in
     /// <see cref="FitSmoothingOptions"/> order; null = the mode's own default
-    /// (parametric 1/3, fir 1/12, inverse 1/24 octave).</summary>
-    public static readonly string?[] FitSmoothings = { null, "3", "6", "12", "24", "48", "var" };
+    /// (parametric 1/3, hybrid and fir 1/12, inverse 1/24 octave). "none" is the
+    /// raw response: there to show why every fit smooths.</summary>
+    public static readonly string?[] FitSmoothings = { null, "3", "6", "12", "24", "48", "var", "none" };
     public string[] FitSmoothingOptions { get; } =
-        { "mode default", "1/3 octave", "1/6 octave", "1/12 octave", "1/24 octave", "1/48 octave", "variable (fine bass)" };
+        { "mode default", "1/3 octave", "1/6 octave", "1/12 octave", "1/24 octave", "1/48 octave", "variable (fine bass)",
+          "none (raw response)" };
     private int _fitSmoothingIndex;
     public int FitSmoothingIndex
     {
@@ -341,6 +349,50 @@ public sealed class EqLayersViewModel : ReactiveObject
         set => this.RaiseAndSetIfChanged(ref _fitSmoothingIndex, Math.Clamp(value, 0, FitSmoothings.Length - 1));
     }
     public string? FitSmoothing => FitSmoothings[_fitSmoothingIndex];
+    /// <summary>The range the auto-EQ corrects (autoeq --correct-range); the rest stays at
+    /// 0 dB. The default, 20-300 Hz, is below the room's transition region, where a
+    /// one-microphone measurement can be equalised (Toole, Sound Reproduction 3rd ed.
+    /// 12.2.3: 200-400 Hz in domestic rooms; 13.2.3: about 300-400 Hz). Above it a
+    /// single point mixes the speaker with reflections that move with every step.
+    /// The sliders are log10(Hz), so a drag covers the octaves evenly.</summary>
+    public const double DefaultCorrectLoHz = 20, DefaultCorrectHiHz = 300;
+    public const double CorrectMinHz = 20, CorrectMaxHz = 20000;
+    public double CorrectLog10Min => Math.Log10(CorrectMinHz);
+    public double CorrectLog10Max => Math.Log10(CorrectMaxHz);
+    private double _correctLoHz = DefaultCorrectLoHz, _correctHiHz = DefaultCorrectHiHz;
+    public double CorrectLoHz
+    {
+        get => _correctLoHz;
+        set
+        {
+            var v = double.IsFinite(value) ? Math.Clamp(Math.Round(value), CorrectMinHz, _correctHiHz / 2) : DefaultCorrectLoHz;
+            if (v == _correctLoHz) return;
+            this.RaiseAndSetIfChanged(ref _correctLoHz, v);
+            this.RaisePropertyChanged(nameof(CorrectLoLog));
+            this.RaisePropertyChanged(nameof(CorrectRangeText));
+        }
+    }
+    public double CorrectHiHz
+    {
+        get => _correctHiHz;
+        set
+        {
+            var v = double.IsFinite(value) ? Math.Clamp(Math.Round(value), _correctLoHz * 2, CorrectMaxHz) : DefaultCorrectHiHz;
+            if (v == _correctHiHz) return;
+            this.RaiseAndSetIfChanged(ref _correctHiHz, v);
+            this.RaisePropertyChanged(nameof(CorrectHiLog));
+            this.RaisePropertyChanged(nameof(CorrectRangeText));
+        }
+    }
+    public double CorrectLoLog { get => Math.Log10(_correctLoHz); set => CorrectLoHz = Math.Pow(10, value); }
+    public double CorrectHiLog { get => Math.Log10(_correctHiHz); set => CorrectHiHz = Math.Pow(10, value); }
+    public string CorrectRangeText => $"{Hz(_correctLoHz)} - {Hz(_correctHiHz)}";
+    private static string Hz(double v) => v >= 1000
+        ? (v / 1000).ToString(v >= 10000 ? "0.#" : "0.##", System.Globalization.CultureInfo.InvariantCulture) + " kHz"
+        : v.ToString("0", System.Globalization.CultureInfo.InvariantCulture) + " Hz";
+    public void ResetCorrectRange() { CorrectHiHz = CorrectMaxHz; CorrectLoHz = DefaultCorrectLoHz; CorrectHiHz = DefaultCorrectHiHz; }
+    public void CorrectWholeRange() { CorrectLoHz = CorrectMinHz; CorrectHiHz = CorrectMaxHz; }
+
     /// <summary>Highest frequency the FIR part corrects; 0 = the whole fit range.</summary>
     private double _autoFirMaxHz;
     public double AutoFirMaxHz { get => _autoFirMaxHz; set => this.RaiseAndSetIfChanged(ref _autoFirMaxHz, Math.Clamp(value, 0, 20000)); }
@@ -374,7 +426,8 @@ public sealed class EqLayersViewModel : ReactiveObject
         var run = await _host.Service.AutoEqAsync(ir, path, BandSet, AutoFilterCount, _host.MaxGainDb, _host.Harman,
                                                   _host.MicCal, null, ct, _host.Target,
                                                   AutoMode, AutoFirMaxHz > 0 ? AutoFirMaxHz : null, FitSmoothing,
-                                                  AutoIsInverse ? NotchDepthDb : null);
+                                                  AutoIsFirOnly ? NotchDepthDb : null,
+                                                  (CorrectLoHz, CorrectHiHz));
         _host.AddRun(run);
         if (run.Report.IsError) { Show(run); return; }
         _project = EqProject.Load(path);
@@ -851,6 +904,8 @@ public sealed class EqLayersViewModel : ReactiveObject
     public ReactiveCommand<Unit, Unit> ApplyToApoCommand { get; }
     public ReactiveCommand<Unit, Unit> RemoveFromApoCommand { get; }
     public ReactiveCommand<Unit, Unit> NewProjectCommand { get; }
+    public ReactiveCommand<Unit, Unit> ResetCorrectRangeCommand { get; }
+    public ReactiveCommand<Unit, Unit> CorrectWholeRangeCommand { get; }
     public ReactiveCommand<Unit, Unit> OpenProjectCommand { get; }
     public ReactiveCommand<Unit, Unit> AutoEqCommand { get; }
     public ReactiveCommand<Unit, Unit> BrowseIrCommand { get; }
