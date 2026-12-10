@@ -1599,6 +1599,10 @@ jeszcze nie domyślny. Kroki w stronę zamierzonego ustawienia, po kolei:
    mają domyślnie 20-300 Hz, poniżej obszaru przejściowego (Toole, wyd. 3
    12.2.3: 200-400 Hz w pomieszczeniach domowych; 13.2.3: około
    300-400 Hz), z przyciskami **Default (20-300 Hz)** i **Whole range**.
+   Zakładka Measure & Test ma te same suwaki (wspólny `FrequencyRange`) i
+   tryby: `eqapo --correct-range` dla parametrycznego i graficznego
+   (`cli._correct_range` zawęża `valid_hz` tak samo), `autoeq` dla trzech
+   trybów FIR, które wymagają jednego kanału 'before'.
 3. **Opcjonalna korekcja fazy.** FIR mieszanofazowy projektowany z
    zmierzonej odpowiedzi impulsowej (faza nadmiarowa odwracana tylko tam,
    gdzie jest wiarygodna, z oknem w czasie), z jawnym budżetem opóźnienia,

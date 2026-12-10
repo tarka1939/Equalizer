@@ -1506,7 +1506,11 @@ default. Moving towards the intended default, in order:
    **Correct** sliders (log-frequency) default to 20-300 Hz, below the
    transition region (Toole 3rd ed. 12.2.3: 200-400 Hz in domestic rooms;
    13.2.3: about 300-400 Hz), with **Default (20-300 Hz)** and
-   **Whole range** buttons.
+   **Whole range** buttons. The Measure & Test tab has the same sliders
+   (`FrequencyRange`, shared) and modes: `eqapo --correct-range` for
+   parametric and graphic (`cli._correct_range` narrows `valid_hz` the
+   same way), `autoeq` for the three FIR modes, which need one 'before'
+   channel.
 3. **Optional phase correction.** A mixed-phase FIR designed from the
    measured impulse response (excess phase inverted only where it is
    reliable, windowed in time), with an explicit latency budget the user
