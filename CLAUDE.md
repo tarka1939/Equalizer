@@ -381,6 +381,17 @@ English paths below; every file has a Polish twin under `docs/pl/`.
   `<stem>.recorded.wav` (the mic's channel only, as the user asked), float32,
   `capture.write_signals`, and the level check and `loopback.py`
   theirs next to `--json`: a new tool that plays and records should too.
+- **An acoustic take runs on two clocks, and MLS / noise need the drift
+  taken out.** DAC and microphone differ by tens of ppm (-70 between the
+  iBasso and the laptop mic, run 16); that smeared MLS 16-23 dB low above
+  4 kHz. `capture.recover_ir` measures it (`excitation.timing`: PHAT window
+  lags, a line fit, the first window searched within one MLS period) and
+  undoes it (`undrift`: windowed sinc at the exact ratio -- not an FFT
+  resample, whose 1/length steps are too coarse for H1) before `mls_ir` /
+  `h1_ir`. A window far off the line is a dropped buffer, not drift: the
+  take is played again (`TAKE_ATTEMPTS`). A new method or tool that
+  analyses a recording against what was played must go through the same
+  path. The sweep is left as it is (drift only shifts it in frequency).
 - **Channel level imbalance is a gain, not a filter, and is off by default.**
   `--match-channels` trims louder channels down to the quietest via a `Preamp`
   line inside each channel block. Don't try to implement it by referencing the
@@ -546,8 +557,12 @@ English paths below; every file has a Polish twin under `docs/pl/`.
   tests (device matching, no stream opened) and `--no-audio` IPC tests,
   and on real audio L7.0-L7.4 (`TEST_RESULTS.md` run 15: CABLE Input ->
   the laptop's Realtek, bypass 0.05 dB, a per-channel curve 0.10 dB, a FIR
-  0.05 dB, no glitch in 10 minutes); recovery and the GUI flow (L7.5,
-  L7.6) are not run yet. `--preset FILE` starts it with a curve (installed
+  0.05 dB, no glitch in 10 minutes), and L7.5 (run 16, an iBasso DC04U
+  unplugged and back): a *missing* device is waited for (every 1 s) once
+  the streams have run, or from the start with `--wait-for-devices` (the
+  GUI's sign-in command); only an *ambiguous* name is fatal. It used to end
+  the audio loop with the pipe still up (F27) -- keep it waiting. The GUI
+  flow (L7.6) is not run yet. `--preset FILE` starts it with a curve (installed
   through `IpcServer::Install*`, the `set_*` commands' own path); a bad
   file is logged and it starts **flat, not at all** -- with the default
   output routed into it, no daemon is silence. Keep that. A real endpoint's loopback may be 16-bit: `loopback.py`

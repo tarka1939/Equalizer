@@ -269,7 +269,7 @@ bez zmian, a trzy metody da się porównać na jednym wykresie
 | Metoda | Sygnał | Dekonwolucja | Uważaj na |
 |---|---|---|---|
 | Sweep | `sweep.make_sweep` | `sweep.deconvolve` (Farina) | -- (zniekształcenia są odseparowane) |
-| MLS | `excitation.make_mls(order)`, odtwarzane >= 2 okresy jeden po drugim | `excitation.mls_ir` (pierwszy okres = rozgrzewka) | Zniekształcenia i dryf zegara rozmazują się po całej IR; 3 dB więcej energii niż sweep przy tym samym szczycie (`pick_level`) |
+| MLS | `excitation.make_mls(order)`, odtwarzane >= 2 okresy jeden po drugim | `excitation.mls_ir` (pierwszy okres = rozgrzewka) | Zniekształcenia rozmazują się po całej IR; dryf zegara też by się rozmazał, ale `capture.py` najpierw go mierzy i usuwa (`excitation.timing` / `undrift`, także dla szumu; `drift_ppm` podejścia), a podejście, którego nagranie przeskakuje, odtwarza ponownie (`jump_samples`); 3 dB więcej energii niż sweep przy tym samym szczycie (`pick_level`) |
 | Szum | `excitation.make_noise("pink"\|"white", n, sr, seed)` | `excitation.h1_ir` (H1 = Gxy/Gxx, plus koherencja) | Potrzebuje dokładnie odtworzonego sygnału (zachowaj seed); segmenty Welcha krótsze niż wybrzmiewanie pomieszczenia zaniżają wynik -- mówi o tym niska koherencja |
 
 W odróżnieniu od `measurement.load_wav`, który ma tylko nagranie, H1 dzieli

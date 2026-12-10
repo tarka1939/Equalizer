@@ -643,7 +643,12 @@ platformy, wybierana w czasie kompilacji przez `BACKEND_PIPEWIRE` /
     formatu), jest zamykany i otwierany ponownie po 1 s; FIR jest odtwarzany
     tylko, gdy nowy strumień działa z częstotliwością, dla której go
     zaprojektowano (`EqState::FirRateConflicts`, ta sama ewidencja co w
-    PipeWire).
+    PipeWire). Na urządzenie, którego przy ponownym otwarciu *brak*
+    (odłączone), demon czeka, sprawdzając co 1 s, jeśli strumienie już
+    działały, a z `--wait-for-devices` od początku (polecenie autostartu z
+    GUI je przekazuje); krytyczna jest tylko *niejednoznaczna* nazwa. Do F27
+    (`TEST_RESULTS.md`, przebieg 16) brakujące ujście kończyło pętlę dźwięku
+    na dobre, a proces i jego potok działały dalej.
   - `eq-daemon --list-devices` wypisuje obie listy; nazwa pasuje najpierw
     dokładnie, potem jako jednoznaczny fragment (niejednoznaczny to błąd).
   - **Start** (2026-12-04): `--preset PLIK` instaluje preset w wersji 1
@@ -658,7 +663,8 @@ platformy, wybierana w czasie kompilacji przez `BACKEND_PIPEWIRE` /
     i stderr do pliku, bez buforowania; `--detach` zwalnia konsolę
     (Windows). **Start eq-daemon at sign-in** w GUI zapisuje ten wiersz
     poleceń w kluczu Run użytkownika, z ostatnią krzywą, którą zastosowało
-    (`daemon_preset.json`, obok jego ustawień).
+    (`daemon_preset.json`, obok jego ustawień), i z `--wait-for-devices`
+    (przetwornik USB może zostać podłączony po zalogowaniu).
 - **CoreAudio (macOS) — w ogóle go nie ma**: nie istnieje ani
   `coreaudio_backend.cpp`, ani `.h`. Gałąź CMake, która się do nich odwoływała
   (i gałąź zapasowa odwołująca się do równie nieobecnego
@@ -667,9 +673,8 @@ platformy, wybierana w czasie kompilacji przez `BACKEND_PIPEWIRE` /
   DSP i IPC nadal się na tych platformach budują i działają.
 
 `eq-daemon` działa więc na Linuksie (PipeWire, zmierzony w działającym
-grafie, L5) i na Windows (WASAPI; testy jednostkowe i IPC, **jeszcze nie
-zmierzony na prawdziwym dźwięku** — zob. `TEST_RESULTS.md`). macOS nie ma
-backendu.
+grafie, L5) i na Windows (WASAPI; zmierzony na prawdziwym dźwięku:
+L7.0-L7.5, `TEST_RESULTS.md`, przebiegi 15 i 16). macOS nie ma backendu.
 
 ---
 
@@ -743,7 +748,12 @@ smooth_octave               optional Harman)       joint refine of
     uśrednionych okresów ustalonych (pierwszy okres odrzucany) z ciągiem
     +/-1, dokładna przez `h = (c + sum(c)) / (L+1)`. Zniekształcenia i dryf
     zegara DAC/ADC rozmazują się wzdłuż całej IR, zamiast się oddzielić;
-    współczynnik szczytu 1, więc `pick_level` steruje nim 3 dB niżej.
+    współczynnik szczytu 1, więc `pick_level` steruje nim 3 dB niżej. Dryf
+    jest mierzony z podejścia i usuwany przed analizą, dla MLS i szumu
+    (`excitation.timing` / `undrift`, F28 w `TEST_RESULTS.md`, przebieg 16:
+    -70 ppm między przetwornikiem USB a mikrofonem laptopa kosztowało MLS
+    16-23 dB powyżej 4 kHz); podejście, którego nagranie przeskakuje
+    (zgubiony bufor), jest odtwarzane ponownie (F29).
     Domyślny w `livetest.py capture` i w GUI od 2026-12-04, zgodnie z
     preferencją promotora.
   - *Dwukanałowy szum, H1* (`excitation.make_noise` / `h1_ir`): różowy lub

@@ -614,7 +614,12 @@ compile time via `BACKEND_PIPEWIRE` / `BACKEND_WASAPI` / `BACKEND_COREAUDIO`
   - **Failures**: a stream that fails (device removed, format changed) is
     closed and reopened after 1 s; the FIR is replayed only if the new stream
     runs at the rate it was designed for (`EqState::FirRateConflicts`, the
-    same bookkeeping as PipeWire's).
+    same bookkeeping as PipeWire's). A device that is *missing* on the
+    reopen (unplugged) is waited for, checked every 1 s, once the streams
+    have run, and from the start with `--wait-for-devices` (the GUI's
+    sign-in command passes it); only an *ambiguous* name is fatal. Until
+    F27 (`TEST_RESULTS.md` run 16) a missing sink ended the audio loop for
+    good while the process and its pipe stayed up.
   - `eq-daemon --list-devices` prints both lists; a name matches exactly
     first, then as a unique substring (an ambiguous one is an error).
   - **Startup** (2026-12-04): `--preset FILE` installs a version-1 or -2
@@ -628,7 +633,8 @@ compile time via `BACKEND_PIPEWIRE` / `BACKEND_WASAPI` / `BACKEND_COREAUDIO`
     stdout and stderr to a file, unbuffered; `--detach` frees the console
     (Windows). The GUI's **Start eq-daemon at sign-in** writes that
     command line to the user's Run key, with the last curve it applied
-    (`daemon_preset.json`, beside its settings).
+    (`daemon_preset.json`, beside its settings) and `--wait-for-devices`
+    (a USB DAC may be plugged in after sign-in).
 - **CoreAudio (macOS) — not present at all**: neither
   `coreaudio_backend.cpp` nor `.h` exists. The CMake branch that referenced
   them (and the fallback branch referencing an equally absent
@@ -637,8 +643,8 @@ compile time via `BACKEND_PIPEWIRE` / `BACKEND_WASAPI` / `BACKEND_COREAUDIO`
   still build and run on those platforms.
 
 So `eq-daemon` runs on Linux (PipeWire, measured in a live graph, L5) and
-on Windows (WASAPI; unit- and IPC-tested, **not yet measured processing
-real audio** — see `TEST_RESULTS.md`). macOS has no backend.
+on Windows (WASAPI; measured on real audio: L7.0-L7.5, `TEST_RESULTS.md`
+runs 15 and 16). macOS has no backend.
 
 ---
 
@@ -710,7 +716,12 @@ smooth_octave               optional Harman)       joint refine of
     the averaged steady-state periods (first period discarded) with the
     +/-1 sequence, exact via `h = (c + sum(c)) / (L+1)`. Distortion and
     DAC/ADC clock drift smear along the whole IR instead of separating out;
-    crest factor 1, so `pick_level` drives it 3 dB lower. The default of
+    crest factor 1, so `pick_level` drives it 3 dB lower. The drift is
+    measured from the take and taken out before the analysis, for MLS and
+    noise (`excitation.timing` / `undrift`, F28 in `TEST_RESULTS.md` run
+    16: -70 ppm between a USB DAC and a laptop microphone cost MLS 16-23 dB
+    above 4 kHz); a take whose recording jumps (a dropped buffer) is played
+    again (F29). The default of
     `livetest.py capture` and the GUI since 2026-12-04, at the thesis
     advisor's preference.
   - *Two-channel noise, H1* (`excitation.make_noise` / `h1_ir`): pink or

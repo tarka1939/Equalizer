@@ -254,7 +254,7 @@ unchanged and the three can be compared on one plot
 | Method | Signal | Deconvolution | Watch out for |
 |---|---|---|---|
 | Sweep | `sweep.make_sweep` | `sweep.deconvolve` (Farina) | -- (distortion is separated out) |
-| MLS | `excitation.make_mls(order)`, played >= 2 periods back to back | `excitation.mls_ir` (first period = warm-up) | Distortion and clock drift smear over the whole IR; 3 dB more energy than a sweep at the same peak (`pick_level`) |
+| MLS | `excitation.make_mls(order)`, played >= 2 periods back to back | `excitation.mls_ir` (first period = warm-up) | Distortion smears over the whole IR; so would clock drift, which `capture.py` measures and takes out first (`excitation.timing` / `undrift`, also for noise; the take's `drift_ppm`), playing a take whose recording jumps again (`jump_samples`); 3 dB more energy than a sweep at the same peak (`pick_level`) |
 | Noise | `excitation.make_noise("pink"\|"white", n, sr, seed)` | `excitation.h1_ir` (H1 = Gxy/Gxx, plus coherence) | Needs the exact played signal (keep the seed); Welch segments shorter than the room's decay bias it low -- low coherence says so |
 
 Unlike `measurement.load_wav`, which only has the recording, H1 divides by

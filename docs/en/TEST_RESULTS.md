@@ -1194,6 +1194,114 @@ buffer.
 
 ---
 
+## Run 16 — 2026-12-10, live: the real room again (thesis chapter 7) and L7.5, on an iBasso DC04U
+
+**Setup:** the iBasso DC04U (USB DAC, output "Głośniki (DC04U)", 48 kHz,
+32-bit float loopback) drives the speakers; the laptop's own microphone
+array ("Zestaw mikrofonów (Realtek(R) Audio)", channel 1, uncalibrated) at
+the listening position, as in run 1; flat target. The engine is eq-daemon:
+`--source "CABLE Input" --sink DC04U --latency-ms 40 --wait-for-devices`
+(the worktree build of `2965f96`). Every take plays into CABLE Input, so
+"before" is the daemon bypassed and "after" is the curve the daemon
+applies. Equalizer APO sits on the DC04U too, but every line of its
+`config.txt` is commented out (L7.1 measured 0.001 dB through it). Level
+-20 dBFS peak (`--amp 0.1`, run 1's level for "before" and pass 1), MLS
+(order 16, 4 periods; the default since 2026-12-04) unless stated, 2 s of
+silence before every take. **Code:** branch `claude/l7-recovery`
+(`2965f96` daemon, `ed102e3` drift). **Files:**
+`Documents\SystemEqualizer\LiveTests\20261210-L7-ibasso\` (L7.0-L7.5) and
+`...\20261210-room\` (the room: every take with its played and recorded
+WAVs, the reports; `curves\` holds the configs, presets and projects).
+
+### Results
+
+| # | Test | Verdict | Numbers |
+|---|---|---|---|
+| 1 | L7.0-L7.3 on the DC04U (digital loopback) | ✅ PASS | bypass, the per-channel curve and the 16384-tap FIR each within **0.001 dB**; a 44.1 kHz FIR refused by `send` and by the daemon |
+| 2 | L7.5 the DAC unplugged, first try (build `5d0719e`) | ❌ FAIL (F27) | after 682 s: `Render: 0x88890004`, then `Sink: no output device matches "DC04U"`; the audio loop ended, the process and its pipe lived on, `running` false until restarted by hand |
+| 3 | L7.5 after the fix | ✅ PASS | started with the DAC absent: "waiting for it (checked every 1 s)"; plugged in, the stream opened (CABLE Input -> DC04U, 48 kHz, 2 ch, 40 ms) with the FIR curve sent meanwhile still applied |
+| 4 | Sweep, MLS, pink noise compared, first try | ❌ FAIL (F28) | against the sweep above 100 Hz: MLS max **22.73 dB** (RMS 11.37), noise 13.34 dB (9.05) |
+| 5 | The same after the fix | ✅ MLS, ⚠️ noise | MLS max **0.35 dB** (RMS 0.19); pink noise within 0.4 dB from 62 Hz to 4 kHz, but -2.3 dB at 8 kHz and -9.2 dB at 16 kHz (RMS 3.37); drift -68.6 / -64.0 ppm |
+| 6 | Repeatability: 3 MLS takes, daemon bypassed | ✅ (0.16 dB against the tool's 0.1 dB bar) | spread above 100 Hz max **0.16 dB** (125 Hz), mean **0.06 dB**; 3.0 dB at 31 Hz; drift -69.8 / -68.9 / -69.0 ppm; SNR 20-25 dB |
+| 7 | Four auto-EQ modes and a second pass, each applied by the daemon and measured | see below | |
+
+Every curve was made from take 1 of row 6 and judged with `livetest.py
+compare` against it: RMS deviation and worst band above 100 Hz on the
+1/3-octave bands, normalised at 1 kHz; "model error" is the largest
+|after - predicted| among those bands.
+
+| Curve | Filters | RMS after (predicted) | Worst band | Model error |
+|---|---|---|---|---|
+| none (before) | -- | **3.83 dB** | 6.07 dB (16 kHz); +9.40 dB at 62 Hz | -- |
+| graphic, 10 bands Q 1 (`eqapo --mode graphic`, run 1's solver kind) | 10 | 2.11 dB (2.03) | 4.20 dB | 0.42 dB |
+| **parametric** (`autoeq`, the default) | 18 | **1.13 dB** (0.98) | **1.92 dB** | 0.76 dB |
+| fir (at most 4 bells + a 16384-tap FIR) | 4 + FIR | 1.19 dB (1.01) | 2.73 dB (16 kHz, predicted -2.77) | 1.66 dB (125 Hz) |
+| inverse (the FIR alone) | FIR | 2.03 dB (1.73) | 3.79 dB | 0.97 dB |
+| parametric, pass 1 + pass 2 | 18 + 10 | 1.67 dB (0.91) | 2.20 dB | 1.60 dB |
+
+- Run 1 (same room and chain, old 10-band solver, sweep): 4.19 -> 1.61 ->
+  0.90 dB, worst band 8.70 -> 3.16 -> 1.78 dB. The parametric auto-EQ gets
+  in one pass (1.13 dB, worst 1.92 dB) about where run 1 got in two.
+- A second pass did not help here: its 10 filters, fitted to the
+  measurement after pass 1, were mostly narrow (Q 7-12 at 216, 291, 391,
+  1620 and 7194 Hz) plus +5.07 dB at 18.7 kHz, details of one microphone
+  position; measured, 1.67 dB, 0.76 dB worse than predicted. Run 1's pass 2
+  helped because its pass 1 (graphic) left broad errors.
+- The curves' preamps (-5 to -10 dB) lower the level at the same -20 dBFS,
+  so the takes after them had 11-18 dB SNR against 20-25 before.
+- The first pass-2 measurement ran while the room got loud (background
+  -34 / -41 dBFS against -53, SNR 2 dB, +28 dB at 31 Hz) and was thrown
+  away; the table has the repeat, in a quiet room.
+- The first parametric measurement had a dropped buffer in one take (F29);
+  the table has the repeat, made after the fix.
+- The daemon counted 1 underrun in the whole session (before the room
+  measurements began) and 0 overruns.
+
+### Findings
+
+- **F27 — an endpoint unplugged after the streams ran stopped the
+  daemon's audio for good.** The reopen found no device matching
+  `--sink`; `RunStreams` treated that as fatal, `Open()` returned, and the
+  process stayed up with its pipe answering and no audio loop: silence until
+  restarted by hand. `MatchDevice` now tells *missing* (nothing matches) from
+  *ambiguous* (still fatal), and `Open()` waits out a missing device once
+  the streams have run, or from the start with `--wait-for-devices`
+  (logged once, checked every 1 s). The GUI's sign-in command passes it, as
+  the DAC may be plugged in after sign-in. Its test also exposed an abort
+  at shutdown (`Open()` and `Close()` both joined the control thread);
+  `Open()` owns it now. Fixed in `2965f96`, with tests.
+- **F28 — MLS and noise were smeared by the clock drift between the DAC
+  and the microphone.** Two devices, two clocks: -70 ppm here. Circular
+  correlation assumes each recorded MLS period is exactly 65535 samples;
+  4.6 samples short, the IR is smeared over them, a low-pass: 16-23 dB low
+  from 4 to 16 kHz and 20.6 dB spread between three takes. H1 noise loses
+  the same way in its Welch segments. The sweep only shifts in frequency.
+  `excitation.timing` fits a line through the lags of 32 PHAT-weighted
+  8192-sample windows (the first searched within one MLS period, since a
+  window matches every period) and `excitation.undrift` resamples the
+  recording at the exact ratio with a windowed sinc (an FFT resample moves
+  in steps of 1/length, about 2 ppm, and 0.35 ppm already costs H1 1.4 dB
+  at 15 kHz). `capture.py` does both for MLS and noise and reports
+  `drift_ppm`. Fixed in `ed102e3`, with tests at +255 and -180 ppm.
+- **F29 — a dropped buffer in the measuring stream.** One take came back
+  480 samples (10 ms, one buffer) short half way through; the drift fit
+  read it as +1939 ppm and the IR was 5 dB wrong at 500 Hz. The daemon's
+  counters did not move: the gap was in the measuring tool's own stream.
+  A window more than 16 samples off the fitted line now makes the take
+  broken (`jump_samples`), and `capture.measure_take` plays it again, up to
+  3 times. Fixed in `ed102e3`, with a test on a faked device.
+
+### Not run
+
+- L7.6 (the GUI flow with the microphone) and a real sign-in test of the
+  autostart.
+- Pink noise is still 2.3 / 9.2 dB low at 8 / 16 kHz against the sweep
+  (little energy up there, and a drift estimate 4.6 ppm off the MLS take's
+  next to it). Not the default method; not looked into further.
+- No microphone calibration; the sweep was not repeated as the room method.
+
+---
+
 ## Appendix — capture tooling
 
 Written for this run and **now part of the repo**, at
