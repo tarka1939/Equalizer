@@ -19,7 +19,7 @@ liczbowe kryterium zaliczenia ustalone przed wykonaniem.
 | L3 | pętla akustyczna: głośnik → mikrofon → krzywa → zastosowanie → ponowny pomiar | pomieszczenie, komora bezechowa |
 | L4 | własne APO wewnątrz `audiodg.exe`, mierzone loopbackiem | host (administrator), VM Windows |
 | L5 | demon w działającym grafie PipeWire (próg 0,05 dB) | VM Linux |
-| L7 | demon jako most WASAPI: przezroczystość, krzywa, FIR, dryf zegarów, powrót po odłączeniu urządzenia, przebieg w GUI | host Windows |
+| L7 | demon jako most WASAPI: przezroczystość, krzywa, FIR, przesunięcie zegarów, powrót po odłączeniu urządzenia, przebieg w GUI | host Windows |
 
 : Tabela 7.1. Poziomy weryfikacji
 
@@ -44,7 +44,7 @@ GUI - xUnit. Stan na dzień oddania pracy przedstawia tabela 7.2.
 |----|----|----------|
 | C++ (CTest) | 13 programów w Windows, 12 w Linuksie | DSP (w tym oba warianty splotu partycjonowanego), parser presetu, matematyka bloku APO, stan demona, bufor przesunięcia, IPC (gniazdo Unix lub potok nazwany), dopasowanie urządzeń WASAPI i oczekiwanie na brakujące urządzenie |
 | C++, tylko Windows (Visual Studio) | 2 projekty: 236 i 42 kontrole | punkty wejścia COM, agregacja, `APOProcess()` z prawdziwymi strukturami silnika, obserwator presetu; funkcje rejestru na kluczu roboczym |
-| Python (pytest) | 572 | pomiar, metody pobudzenia (w tym korekta dryfu zegara i powtarzanie zepsutych podejść), solvery (w tym ograniczenia powyżej częstotliwości przejściowej), tryby auto-EQ i zakres korekcji, filtry i składnia Equalizer APO, eksport i import, warstwy, FIR, regresje defektów |
+| Python (pytest) | 572 | pomiar, metody pobudzenia (w tym korekta przesunięcia zegara i powtarzanie zepsutych podejść), solvery (w tym ograniczenia powyżej częstotliwości przejściowej), tryby auto-EQ i zakres korekcji, filtry i składnia Equalizer APO, eksport i import, warstwy, FIR, regresje defektów |
 | C# (xUnit) | 96 | modele widoku i usługi GUI z atrapami procesu, demona i okien; bezpieczeństwo poziomów; sesja `config.txt` |
 
 : Tabela 7.2. Testy automatyczne
@@ -138,9 +138,37 @@ nadal działała.
 
 ### Pomieszczenie rzeczywiste
 <!-- WIP -->
-Pętlę korekcji w pomieszczeniu mieszkalnym wykonano ponownie, wersją programu
+**Pierwszy pomiar (przebieg 1) - zapis historyczny.** Najwcześniejszy pomiar
+w pracy wykonano w tym samym pomieszczeniu mieszkalnym 10-pasmowym korektorem
+graficznym, zanim powstały solver kaskadowy, solver parametryczny, wykrywanie
+pasma głośnika i progu szumu, krzywe docelowe, warstwy i etap FIR
+(rozdział 6), więc nie mierzy obecnej wersji programu. Przytacza się go,
+ponieważ uwidocznił błędy ówczesnego programu i wyznaczył potrzebne zmiany.
+Tor tworzyły przetwornik iBasso DC04U, głośniki i nieskalibrowana macierz
+mikrofonów laptopa, przy 48 kHz; mierzono sweepem wykładniczym, a korekcję
+stosował Equalizer APO. Najpierw zmierzono powtarzalność: trzy kolejne
+pomiary niezmienionego pomieszczenia różniły się powyżej 100 Hz najwyżej o
+0,09 dB (średnio 0,04 dB), jedynie pasmo 31 Hz miało rozrzut 1,00 dB, więc
+różnice „przed-po” były sygnałem, a nie rozrzutem. Dwa przejścia pętli
+obniżyły odchylenie RMS powyżej 100 Hz z 4,19 do 1,61 i 0,90 dB, a najgorsze
+pasmo z 8,70 do 3,16 i 1,78 dB; dwa największe defekty - +6,85 dB przy
+62 Hz i +8,70 dB przy 8 kHz - zmniejszyły się do +1,43 i -0,32 dB. Model
+przewidział wynik pierwszego przejścia z błędem średnio 0,46 dB (najwyżej
+1,19 dB).
+
+Liczby te ukrywały jednak błąd: korekcja przy 62 Hz pogorszyła pasma 125 i
+250 Hz (z +1,40 na -3,16 dB i z +0,28 na -1,79 dB), ponieważ ówczesny solver
+wyznaczał wzmocnienia pasmo po paśmie, choć sąsiednie filtry o $Q = 1$
+silnie na siebie zachodzą. Drugie przejście naprawiło to iteracyjnie, ale
+właściwą poprawką był solver kaskadowy (rozdział 6). Nieskalibrowany
+mikrofon sprawiał ponadto, że korekcja obejmowała również jego własną
+charakterystykę, więc wynik weryfikował pętlę, a nie wyznaczał krzywej do
+słuchania. Pomiar należało powtórzyć wersją programu z poprawionym solverem
+i dokładniejszymi filtrami.
+
+**Przebieg 16.** Pętlę korekcji w pomieszczeniu mieszkalnym wykonano ponownie, wersją programu
 z solverami i trybami auto-EQ opisanymi w rozdziale 6, w przebiegu 16
-(10 grudnia 2026 r.), w tym samym pomieszczeniu i z tym samym torem co pierwszy pomiar w pracy (opisany na końcu podrozdziału):
+(10 grudnia 2026 r.), w tym samym pomieszczeniu i z tym samym torem co pierwszy pomiar:
 przetwornik iBasso DC04U (48 kHz) zasilał głośniki, a w miejscu odsłuchu
 nagrywała nieskalibrowana macierz mikrofonów laptopa (kanał 1); krzywą
 docelową była charakterystyka płaska. Korekcję stosował tym razem demon
@@ -152,13 +180,13 @@ Sygnałem pomiarowym była sekwencja MLS (rząd 16, 4 okresy) o poziomie
 szczytowym -20 dBFS, poprzedzona 2 s ciszy do oszacowania szumu tła.
 
 Zanim pomiar w pomieszczeniu dał wiarygodne liczby, ujawnił trzy defekty
-samej metody (tabela 7.4). Najpoważniejszy był dryf zegarów (F28): przetwornik
+samej metody (tabela 7.4). Najpoważniejsze było przesunięcie zegarów (F28): przetwornik
 i mikrofon to dwa urządzenia o zegarach różniących się o około -70 ppm, co
 rozmywało odpowiedź impulsową z MLS. Przed poprawką MLS odbiegał od sweepu
 powyżej 100 Hz najwyżej o 22,73 dB (RMS 11,37 dB), a szum różowy o 13,34 dB
-(RMS 9,05 dB); po wprowadzeniu pomiaru dryfu i przepróbkowania nagrania
+(RMS 9,05 dB); po wprowadzeniu pomiaru przesunięcia i przepróbkowania nagrania
 MLS zgadzał się ze sweepem do 0,35 dB (RMS 0,19 dB). Pojedyncze podejście, w
-którym strumień nagrywający zgubił bufor 10 ms, dryf odczytywał jako
+którym strumień nagrywający zgubił bufor 10 ms, przesunięcie odczytywał jako
 +1939 ppm (F29), a dźwięki powiadomień systemu Windows, kierowane na to samo
 wirtualne wyjście co sygnał testowy, przesterowały cztery podejścia przy
 +17 dBFS (F30). Narzędzie pomiarowe powtarza teraz takie podejścia
@@ -174,19 +202,13 @@ zmierzono dwukrotnie (podejścia zgadzały się powyżej 100 Hz w 0,2-0,4 dB,
 poza drugim podejściem trybu hybrydowego przy SNR 9 dB: 1,1 dB przy 125 Hz) i
 porównano z przewidywaniem modelu. Wyniki oceniano na dwa sposoby:
 
-- **ocena pasmowa**, ta sama co w pierwszym pomiarze: RMS i najgorsze pasmo
+- **ocena pasmowa**, ta sama co w przebiegu 1: RMS i najgorsze pasmo
   w 8 punktach od 125 Hz do 16 kHz, co oktawę (wygładzenie 1/3 oktawy),
   względem poziomu przy 1 kHz;
 - **ocena gęsta**, dodana w tym przebiegu: charakterystyka wygładzona do 1/6
   oktawy, oceniana co 1/6 oktawy od 100 Hz do górnej granicy pasma
   przenoszenia głośnika (tu 16,1 kHz), względem jej średniego poziomu.
 
-Tryby auto-EQ (rozdział 6) przemianowano po tym przebiegu. W tabeli 7.3
-użyto nazw obecnych: tryb hybrydowy to ówczesny tryb „fir” (najwyżej 4
-szerokie filtry i FIR o 16 384 współczynnikach), a krzywa odwrotna to
-ówczesny tryb „inverse” - sam FIR, wygładzenie 1/24 oktawy, wąskie wycięcia
-pominięte - z którego wywodzi się dzisiejszy tryb FIR (z wygładzeniem 1/12
-oktawy).
 
 | Krzywa | Filtry | Pasma: RMS po (model) | Pasma: najgorsze | Błąd modelu | Gęsta: RMS po (model) | Gęsta: najgorsze |
 |------------|-----|--------|----------|-------|--------|-------|
@@ -221,10 +243,10 @@ nałożono pierwszą krzywą.
 
 Kilka rzeczy pozostało otwartych:
 
-- **Szum różowy.** Nawet po korekcie dryfu pomiar szumem różowym (H1) zgadzał
+- **Szum różowy.** Nawet po korekcie przesunięcia pomiar szumem różowym (H1) zgadzał
   się ze sweepem w 0,4 dB tylko od 62 Hz do 4 kHz; przy 8 kHz był o 2,3 dB, a
   przy 16 kHz o 9,2 dB za nisko (RMS 3,37 dB). W tym zakresie sygnał ma mało
-  energii, a oszacowany dryf różnił się o 4,6 ppm od sąsiedniego podejścia
+  energii, a oszacowane przesunięcie różniło się o 4,6 ppm od sąsiedniego podejścia
   MLS. Szum różowy nie jest metodą domyślną i nie badano go dalej; zgodność
   trzech metod do 0,2 dB pozostaje wynikiem z komory bezechowej.
 - **Czułość na położenie mikrofonu.** Między serią końcową a następną
@@ -237,10 +259,10 @@ Kilka rzeczy pozostało otwartych:
   odsłuchu.
 - **Druga seria ujawniła jeszcze dwa defekty metody**, oba naprawione. W
   nowym położeniu wczesne odbicie, opóźnione o około 16 próbek względem
-  dźwięku bezpośredniego, było równie silne jak on, a dopasowanie dryfu
+  dźwięku bezpośredniego, było równie silne jak on, a dopasowanie przesunięcia
   metodą najmniejszych kwadratów odczytywało -78 do -83 ppm zamiast -70, co
-  psuło odpowiedź impulsową nawet o 15 dB przy 16 kHz; dryf jest teraz
-  dopasowywany odporną prostą Theila-Sena. Ponadto wąskie wycięcie przy
+  psuło odpowiedź impulsową nawet o 15 dB przy 16 kHz; przesunięcie jest teraz
+  dopasowywane odporną prostą Theila-Sena. Ponadto wąskie wycięcie przy
   4-5 kHz kończyło w wygładzeniu 1/24 oktawy wykryte pasmo głośnika na
   3,8 kHz, więc krzywa odwrotna nie korygowała niczego powyżej 4,5 kHz
   (ocena gęsta 2,77 dB); spadek kończy teraz pasmo
@@ -250,18 +272,6 @@ Kilka rzeczy pozostało otwartych:
   mikrofonu laptopa, więc wyniki weryfikują pętlę korekcji, a nie wyznaczają
   krzywej do słuchania. Przebieg sterowano narzędziami wiersza poleceń;
   ten sam przebieg z poziomu GUI (L7.6) nie został jeszcze wykonany.
-
-Pierwszy pomiar w tym pomieszczeniu (przebieg 1) wykonano znacznie
-wcześniej, 10-pasmowym korektorem graficznym stosowanym przez Equalizer APO
-i sweepem, zanim powstały solver kaskadowy, solver parametryczny, wykrywanie
-pasma głośnika i progu szumu, krzywe docelowe, warstwy i etap FIR
-(rozdział 6). Dwa przejścia pętli obniżyły wtedy odchylenie RMS powyżej
-100 Hz z 4,19 do 1,61 i 0,90 dB, a najgorsze pasmo z 8,70 do 3,16 i 1,78 dB.
-Jego wartość polega na tym, co ujawnił: korekcja przy 62 Hz pogorszyła pasma
-125 i 250 Hz (z +1,40 na -3,16 dB i z +0,28 na -1,79 dB), ponieważ ówczesny
-solver wyznaczał wzmocnienia pasmo po paśmie. Właściwą poprawką był solver
-kaskadowy opisany w rozdziale 6. W tej samej ocenie pasmowej obecny solver
-parametryczny daje 4,39 → 1,28 → 0,84 dB, a najgorsze pasmo 2,51 → 1,23 dB.
 
 ### Komora bezechowa
 <!-- WIP -->
@@ -314,8 +324,8 @@ Wiersz #3 to zgłoszenie nr 3 w systemie zgłoszeń repozytorium.
 | F24 | powtarzalność pomiaru 0,12 dB przy -30 dBFS | kryterium 0,1 dB nieosiągalne z tym mikrofonem (SNR ok. 20 dB) | komora bezechowa; nierozstrzygnięte: zmienić musi się poziom albo kryterium |
 | F25 | cisza 16-bitowa brana za zgubione próbki | fałszywe odrzucenie pomiarów | L7; kryterium względem szczytu, test |
 | F27 | odłączone po uruchomieniu strumieni urządzenie uznawane za błąd krytyczny | demon na dobre cichy, choć proces i potok działały | L7.5 na DC04U; na brakujące urządzenie demon czeka, test |
-| F28 | dryf zegarów przetwornika i mikrofonu (-70 ppm) nieuwzględniony | MLS do 22,73 dB od sweepu, 20,6 dB rozrzutu między podejściami | pomieszczenie (przebieg 16); pomiar dryfu i przepróbkowanie nagrania, testy |
-| F29 | zgubiony bufor w strumieniu pomiarowym | dryf odczytany jako +1939 ppm, odpowiedź o 5 dB błędna przy 500 Hz | pomieszczenie (przebieg 16); takie podejście jest powtarzane, test |
+| F28 | przesunięcie zegarów przetwornika i mikrofonu (-70 ppm) nieuwzględnione | MLS do 22,73 dB od sweepu, 20,6 dB rozrzutu między podejściami | pomieszczenie (przebieg 16); pomiar przesunięcia i przepróbkowanie nagrania, testy |
+| F29 | zgubiony bufor w strumieniu pomiarowym | przesunięcie odczytane jako +1939 ppm, odpowiedź o 5 dB błędna przy 500 Hz | pomieszczenie (przebieg 16); takie podejście jest powtarzane, test |
 | F30 | powiadomienia Windows mieszane z sygnałem testowym przez most | podejścia przesterowane przy +17 dBFS | pomieszczenie (przebieg 16); tryb „Nie przeszkadzać”, powtarzanie przesterowanych i zagłuszonych podejść, test |
 
 : Tabela 7.4. Defekty wykryte w testach na żywo, do których odwołuje się praca

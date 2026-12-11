@@ -13,7 +13,7 @@ współczynników), dwóch hostów czasu rzeczywistego (obiektu Audio Processing
 Object ładowanego przez silnik audio Windows oraz demona `eq-daemon` z backendami
 PipeWire i WASAPI, sterowanego protokołem JSON), narzędzia CurveGen w Pythonie
 (pomiar metodami sweepu wykładniczego, MLS i dwukanałowego szumu z estymatorem
-H1, z kompensacją dryfu zegarów przetwornika i mikrofonu; automatyczna korekcja
+H1, z kompensacją przesunięcia zegarów przetwornika i mikrofonu; automatyczna korekcja
 w trybach parametrycznym, hybrydowym, FIR i odwrotnym oraz korekcja graficzna,
 w wybranym zakresie częstotliwości; eksport do Equalizer APO) oraz interfejsu
 graficznego w C#/Avalonia. Poprawność weryfikowano wielopoziomowo: około 800

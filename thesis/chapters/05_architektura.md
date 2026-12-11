@@ -39,8 +39,8 @@ przez system. Kolejne kroki odpowiadają wymaganiom WF1-WF5:
 
 1. **Pomiar.** Narzędzie `livetest.py capture` odtwarza sygnał testowy na
    wybranym wyjściu i nagrywa wybrane wejście. Przed sygnałem nagrywa 2 s
-   ciszy. Dla MLS i szumu dryf zegara między przetwornikiem a mikrofonem jest
-   mierzony i usuwany przed dekonwolucją, a podejście przesterowane,
+   ciszy. Dla MLS i szumu przesunięcie zegara między przetwornikiem a mikrofonem jest
+   mierzone i usuwany przed dekonwolucją, a podejście przesterowane,
    zagłuszone głośnym zdarzeniem lub z przeskokiem w nagraniu jest odtwarzane
    ponownie (do trzech razy). Wynikiem jest odpowiedź impulsowa w pliku WAV,
    plik `*.snr.json` z widmami tła i sygnału oraz oba nagrania (odtworzone i
@@ -63,8 +63,13 @@ przez system. Kolejne kroki odpowiadają wymaganiom WF1-WF5:
    dołączany do `config.txt`.
 5. **Weryfikacja.** Ponowny pomiar jest porównywany z pomiarem „przed” i z
    przewidywaniem; raport podaje odchylenie RMS względem krzywej docelowej i
-   błąd modelu, a obok tej oceny w pasmach także informacyjną ocenę gęstą (co
-   1/6 oktawy, względem średniego poziomu).
+   błąd modelu. Podstawowa jest ocena pasmowa: odchylenie charakterystyki
+   wygładzonej do 1/3 oktawy w ośmiu punktach co oktawę od 125 Hz do 16 kHz,
+   względem poziomu przy 1 kHz. Obok niej raport podaje informacyjnie ocenę
+   gęstą: tę samą miarę liczoną na charakterystyce wygładzonej do 1/6 oktawy
+   w punktach co 1/6 oktawy, od 100 Hz do górnej granicy pasma głośnika,
+   względem średniego poziomu. Gęsta siatka widzi wąskie piki i dołki leżące
+   między punktami oceny pasmowej, których ta ostatnia nie zauważa.
 6. **Dopracowanie.** Kolejne przejście mierzy tor z już działającą korekcją
    i dokłada następną; użytkownik może też ręcznie edytować warstwy.
 
@@ -140,7 +145,7 @@ presetu w APO). Operacja `Prepare()`, która realokuje bufory, nigdy nie
 przebiega równolegle z przetwarzaniem: w APO wykonuje się w
 `LockForProcess()`, zanim silnik zacznie wywoływać `APOProcess()`, a w demonie -
 między strumieniami lub za uzgodnieniem, podczas którego wątek audio
-przechodzi w tryb przepustu. Strumień WASAPI, który zawiedzie (odłączone
+przepuszcza sygnał bez zmian. Strumień WASAPI, który zawiedzie (odłączone
 urządzenie, zmiana formatu), jest zamykany i otwierany ponownie po 1 s; na
 urządzenie, którego przy ponownym otwarciu brak, demon czeka, sprawdzając je
 co sekundę, a z opcją `--wait-for-devices` (przekazywaną przez autostart z

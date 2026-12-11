@@ -298,25 +298,26 @@ znanej odpowiedzi, a odzyskaną odpowiedź porównywano z wzorcem; trzy metody
 zgadzają się w granicach 0,5 dB w zakresie 40 Hz-16 kHz.
 
 Pomiar w rzeczywistym pomieszczeniu ujawnił problem, którego test offline nie
-miał: zegary przetwornika i mikrofonu różniły się o ok. -70 ppm. Przy
-pomiarze przemiataniem sinusoidalnym ma to znikomy wpływ, natomiast odpowiedź
+miał: zegary przetwornika i mikrofonu różniły się o ok. -70 ppm (części na
+milion: na milion odtworzonych próbek mikrofon nagrywał o 70 próbek mniej;
+rozdział 2). Przy pomiarze sweepem sinusoidalnym ma to znikomy wpływ, natomiast odpowiedź
 wyznaczona z MLS i z szumu ulega rozmyciu (MLS był zaniżony o 16-23 dB
-powyżej 4 kHz). Dlatego dla MLS i szumu dryf jest mierzony z samego
+powyżej 4 kHz). Dlatego dla MLS i szumu przesunięcie jest mierzone z samego
 nagrania (`excitation.timing`): 32 okna po 8192 próbki sygnału wzbudzenia są
 odnajdywane w nagraniu korelacją ważoną PHAT, a nachylenie prostej
-przechodzącej przez ich opóźnienia daje dryf. Prosta jest najpierw
+przechodzącej przez ich opóźnienia daje przesunięcie. Prosta jest najpierw
 wyznaczana odpornie (estymator Theila-Sena), po czym każde okno jest
 wyszukiwane ponownie w odległości do 6 próbek od niej - bez tego wczesne
 odbicie o sile porównywalnej z dźwiękiem bezpośrednim przerzucało maksima
 korelacji między dwiema ścieżkami i zawyżało odczyt. Nagranie jest
 następnie przepróbkowywane w dokładnym stosunku zegarów filtrem sinc z oknem
-Kaisera (`undrift`). Po tej poprawce MLS zgadza się z przemiataniem w
+Kaisera (`undrift`). Po tej poprawce MLS zgadza się ze sweepem sinusoidalnym w
 granicach 0,35 dB powyżej 100 Hz, a trzy kolejne pomiary MLS - w granicach
 0,16 dB (rozdział 7).
 
 Narzędzie pomiarowe odtwarza ponownie pomiar uszkodzony, łącznie najwyżej
 trzy razy: gdy któreś okno odbiega od prostej o więcej niż 64 próbki
-(zgubiony lub powtórzony bufor, a nie dryf), gdy wejście się przesteruje
+(zgubiony lub powtórzony bufor, a nie przesunięcie), gdy wejście się przesteruje
 oraz gdy 2 s ciszy nagrywane przed pomiarem są w granicach 3 dB od sygnału
 (głośne zdarzenie w pomieszczeniu, np. dźwięk powiadomienia systemu).
 
@@ -474,8 +475,8 @@ Warstwę `auto` można zbudować w czterech trybach (`--mode`); domyślny jest
 tryb parametryczny:
 
 - **tryb parametryczny** - cała korekcja jako filtry solvera parametrycznego
-  (najwyżej 20), dopasowane do pomiaru wygładzonego do 1/3 oktawy;
-- **tryb hybrydowy** (`hybrid`) - najwyżej cztery szerokie filtry
+  (domyślnie najwyżej 20), dopasowane do pomiaru wygładzonego do 1/3 oktawy;
+- **tryb hybrydowy** (`hybrid`) - domyślnie najwyżej cztery szerokie filtry
   ($Q$ 0,4-1,4) dla ogólnego kształtu i precyzyjna reszta, wyznaczona z
   pomiaru wygładzonego do 1/12 oktawy, jako FIR;
 - **tryb FIR** (`fir`) - bez filtrów: cała korekcja jako FIR dopasowany w
@@ -490,10 +491,12 @@ tryb parametryczny:
 
 Każdy tryb pomija martwe strefy (poza pasmem głośnika i poniżej progu
 szumu) i ogranicza podbicia do maksymalnego wzmocnienia; tryby bez filtrów
-ograniczają cięcia do 24 dB. Nazwy trybów zmieniono po pomiarach w
-rzeczywistym pomieszczeniu (rozdział 7), tak by każda mówiła, co tryb robi:
-wcześniejszy tryb „FIR” to obecny hybrydowy, a wcześniejszy „odwrotny” - obecny
-tryb FIR w rozdzielczości 1/24 oktawy.
+ograniczają cięcia do 24 dB. Liczba filtrów trybów parametrycznego i
+hybrydowego jest ustawieniem użytkownika (`--filters N` polecenia `autoeq`,
+a w GUI pole liczby filtrów na obu kartach, opisanych dalej), z wartością
+domyślną zależną od trybu. Jest to górna granica, nie liczba dokładna: solver
+kończy wcześniej, gdy kolejny filtr nie poprawia już dopasowania w mierzalny
+sposób.
 
 Niezależnie od trybu użytkownik może zawęzić **zakres korekcji**
 (`--correct-range LO HI` poleceń `autoeq` i `eqapo`). Zakres zawęża przedział
@@ -568,7 +571,13 @@ Obie karty korzystające z automatycznej korekcji mają te same dwa suwaki
 zakresu korekcji (klasa `FrequencyRange`): w skali logarytmicznej
 częstotliwości, z końcami oddalonymi co najmniej o oktawę, domyślnie
 20-300 Hz, z przyciskami przywracającymi wartość domyślną i ustawiającymi
-całe pasmo 20 Hz-20 kHz.
+całe pasmo 20 Hz-20 kHz. Obok suwaków są pola liczbowe, w których obie
+granice można wpisać z dokładnością do 1 Hz; wpisana wartość jest zachowywana
+dokładnie, chyba że znalazłaby się bliżej drugiego końca niż o oktawę - wtedy
+jest ograniczana do tej odległości.
+Obie karty mają też pole największej liczby filtrów, aktywne w trybach
+parametrycznym i hybrydowym; wybór trybu ustawia w nim wartość domyślną
+(20 albo 4), którą użytkownik może zmienić w zakresie 1-30.
 
 Rysunek 6.5 przedstawia kartę Measure & Test z otwartą sesją pomiarową: po
 lewej kolejne kroki sesji, po prawej lista przebiegów i raport wybranego z nich -

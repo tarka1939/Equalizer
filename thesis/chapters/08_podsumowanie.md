@@ -15,7 +15,7 @@ ten został osiągnięty. Zrealizowano:
 - trzy drogi zastosowania korekcji do dźwięku systemu: własne APO w silniku
   audio Windows, demona `eq-daemon` w grafie PipeWire oraz demona jako most
   WASAPI w Windows, a także eksport do Equalizer APO;
-- narzędzie CurveGen z trzema metodami pomiaru (z kompensacją dryfu zegara
+- narzędzie CurveGen z trzema metodami pomiaru (z kompensacją przesunięcia zegara
   między przetwornikiem a mikrofonem dla MLS i szumu oraz automatycznym
   powtarzaniem podejść zepsutych przez zgubiony bufor, przesterowanie lub
   głośne zdarzenie), wykrywaniem pasma głośnika i zakresu o wystarczającym
@@ -49,9 +49,9 @@ parametryczne interpretowane przez Equalizer APO jako filtry powyżej
 częstotliwości Nyquista, demon zaprojektowany dla złej częstotliwości
 próbkowania - przeszło przez testy jednostkowe, ponieważ testy dzieliły z kodem
 to samo błędne założenie. Wykrył je dopiero pomiar sygnału, który rzeczywiście
-dociera do przetwornika. Podobnie dryf zegara między przetwornikiem a
-mikrofonem (ok. -70 ppm), który zaniżał pomiar MLS o 16-23 dB od 4 do 16 kHz,
-ujawnił dopiero pomiar w pomieszczeniu z dwoma urządzeniami o osobnych
+dociera do przetwornika. Podobnie przesunięcie zegara między przetwornikiem a
+mikrofonem (ok. -70 ppm), które zaniżało pomiar MLS o 16-23 dB od 4 do 16 kHz,
+ujawniło dopiero pomiar w pomieszczeniu z dwoma urządzeniami o osobnych
 zegarach. Cyfrowy loopback i niezależny wzorzec w postaci
 Equalizer APO okazały się dla projektu narzędziami równie ważnymi jak sam kod
 przetwarzania.

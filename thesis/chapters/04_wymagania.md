@@ -6,8 +6,8 @@ Z celu pracy (rozdział 1) wyprowadzono następujące wymagania funkcjonalne:
 
 - **WF1 - pomiar.** System odtwarza sygnał testowy wybraną metodą (sweep
   wykładniczy, MLS, szum), nagrywa go mikrofonem z wybranego wejścia i wyznacza
-  odpowiedź impulsową oraz widmo tła. Dryf zegarów przetwornika i mikrofonu
-  jest usuwany przed analizą, a podejście zepsute (przesterowane, zagłuszone
+  odpowiedź impulsową oraz widmo tła. Przesunięcie zegarów przetwornika i mikrofonu
+  jest usuwane przed analizą, a podejście zepsute (przesterowane, zagłuszone
   głośnym zdarzeniem w tle lub ze zgubionym buforem) jest odtwarzane ponownie.
   Kilka pomiarów można porównać, by ocenić ich powtarzalność.
 - **WF2 - generowanie korekcji.** Z odpowiedzi impulsowej system wyznacza
