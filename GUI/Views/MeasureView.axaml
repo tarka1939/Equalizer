@@ -164,7 +164,22 @@
                         <Slider Grid.Column="3" Minimum="{Binding CorrectRange.Log10Min}" Maximum="{Binding CorrectRange.Log10Max}"
                                 Value="{Binding CorrectRange.HiLog}" SmallChange="0.025" LargeChange="0.1"/>
                     </Grid>
+                    <WrapPanel>
+                        <TextBlock Text="from" VerticalAlignment="Center" Margin="0,0,6,0"/>
+                        <NumericUpDown Value="{Binding CorrectRange.LoHz}" Minimum="20" Maximum="10000" Increment="1" FormatString="0" Width="130"
+                                       ToolTip.Tip="The lower edge in Hz, typed exactly (at most half the upper edge)."/>
+                        <TextBlock Text="Hz  to" VerticalAlignment="Center" Margin="6,0,6,0"/>
+                        <NumericUpDown Value="{Binding CorrectRange.HiHz}" Minimum="40" Maximum="20000" Increment="1" FormatString="0" Width="130"
+                                       ToolTip.Tip="The upper edge in Hz, typed exactly (at least twice the lower edge)."/>
+                        <TextBlock Text="Hz" VerticalAlignment="Center" Margin="6,0,0,0"/>
+                    </WrapPanel>
                 </StackPanel>
+                <Grid ColumnDefinitions="Auto,*" Margin="0,2"
+                      ToolTip.Tip="The most filters the parametric or hybrid fit may use (a ceiling: a fit that needs fewer emits fewer). Default 20 for parametric, 4 for hybrid; the other modes have no filters.">
+                    <TextBlock Text="Filters (at most) " VerticalAlignment="Center" IsEnabled="{Binding UsesFilters}"/>
+                    <NumericUpDown Grid.Column="1" Value="{Binding FilterCount}" Minimum="1" Maximum="30" Increment="1" FormatString="0"
+                                   IsEnabled="{Binding UsesFilters}"/>
+                </Grid>
                 <Grid ColumnDefinitions="Auto,*" Margin="0,2">
                     <TextBlock Text="Max boost (dB) " VerticalAlignment="Center"/>
                     <NumericUpDown Grid.Column="1" Value="{Binding MaxGainDb}" Minimum="1" Maximum="20" Increment="1"/>

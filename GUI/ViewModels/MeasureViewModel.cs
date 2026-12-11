@@ -390,9 +390,28 @@ public sealed class MeasureViewModel : ReactiveObject
     private static readonly string[] ModeIds = { "parametric", "graphic", "hybrid", "fir", "inverse" };
     /// <summary>The range the curve corrects (--correct-range), default 20-300 Hz.</summary>
     public FrequencyRange CorrectRange { get; } = new();
+    /// <summary>The hybrid mode's default filter ceiling: CurveGen's layers.HYBRID_FILTERS.</summary>
+    public const int DefaultHybridFilters = 4;
     private int _modeIndex;
-    public int ModeIndex { get => _modeIndex; set => this.RaiseAndSetIfChanged(ref _modeIndex, value); }
+    /// <summary>Choosing parametric or hybrid moves the filter count to that mode's
+    /// default (20 / 4), as on the EQ tab.</summary>
+    public int ModeIndex
+    {
+        get => _modeIndex;
+        set
+        {
+            if (value == _modeIndex) return;
+            this.RaiseAndSetIfChanged(ref _modeIndex, value);
+            if (Mode == "parametric") FilterCount = EqLayersViewModel.DefaultAutoFilters;
+            else if (Mode == "hybrid") FilterCount = DefaultHybridFilters;
+            this.RaisePropertyChanged(nameof(UsesFilters));
+        }
+    }
     public string Mode => ModeIds[Math.Clamp(ModeIndex, 0, ModeIds.Length - 1)];
+    private int _filterCount = EqLayersViewModel.DefaultAutoFilters;
+    /// <summary>--filters: the most filters the parametric or hybrid fit may use (a ceiling, not a count).</summary>
+    public int FilterCount { get => _filterCount; set => this.RaiseAndSetIfChanged(ref _filterCount, Math.Clamp(value, 1, 30)); }
+    public bool UsesFilters => Mode is "parametric" or "hybrid";
     private bool _harman;
     /// <summary>Off by default: in a chamber the target for a speaker is flat, and L3's RMS criteria assume flat.</summary>
     public bool Harman
@@ -891,7 +910,7 @@ public sealed class MeasureViewModel : ReactiveObject
         }
         if (TargetOrNull is { } t && !File.Exists(t)) { StatusLine = $"Target file not found: {t}"; return; }
         var opt = new CurveOptions(Mode, Harman, MaxGainDb, MatchChannels && BeforeIrs.Count > 1, TargetOrNull,
-                                   CorrectRange.Value);
+                                   CorrectRange.Value, UsesFilters ? FilterCount : null);
         if (opt.IsFirMode && BeforeIrs.Count != 1)
         {
             StatusLine = $"The {Mode} mode fits one curve: measure one channel (or 'all'), or use parametric / graphic for L and R.";

@@ -24,9 +24,14 @@ public sealed record ToolPaths(string Python, string CurveGenDir)
 /// <param name="Mode">"parametric" or "graphic" (eq-curvegen eqapo, any channels), or
 /// "hybrid", "fir", "inverse" (eq-curvegen autoeq: one curve, so one 'before' IR).</param>
 /// <param name="CorrectRange">--correct-range (Hz); null = the whole range.</param>
+/// <param name="Filters">--filters: the most filters a parametric or hybrid fit may use;
+/// null = the tool's default (20 / 4). Ignored by the modes without filters.</param>
 public sealed record CurveOptions(string Mode, bool Harman, double MaxGainDb, bool MatchChannels,
-                                  string? Target = null, (double Lo, double Hi)? CorrectRange = null)
+                                  string? Target = null, (double Lo, double Hi)? CorrectRange = null,
+                                  int? Filters = null)
 {
+    /// <summary>The modes whose fit is a list of filters, so --filters means something.</summary>
+    public bool UsesFilters => Mode is "parametric" or "hybrid";
     /// <summary>The modes eq-curvegen autoeq builds (an FIR in them), not eqapo.</summary>
     public static readonly string[] FirModes = { "hybrid", "fir", "inverse" };
     public bool IsFirMode => Array.IndexOf(FirModes, Mode) >= 0;
@@ -199,6 +204,8 @@ public sealed class LiveTestService
             if (opt.MatchChannels) cg.Add("--match-channels");
         }
         if (opt.CorrectRange is { } cr) cg.AddRange(new[] { "--correct-range", F(cr.Lo), F(cr.Hi) });
+        if (opt.UsesFilters && opt.Filters is { } n)
+            cg.AddRange(new[] { "--filters", n.ToString(CultureInfo.InvariantCulture) });
         cg.AddRange(TargetArgs(opt.Target, opt.Harman));
         cg.AddRange(MinSnrArgs);
         if (!string.IsNullOrWhiteSpace(micCal)) cg.AddRange(new[] { "--mic-cal", micCal });

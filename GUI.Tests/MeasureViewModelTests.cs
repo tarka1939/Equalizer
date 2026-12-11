@@ -276,6 +276,54 @@ public class MeasureViewModelTests : IDisposable
     }
 
     [Fact]
+    public async Task GenerateCurve_PassesTheFilterCeiling_ForParametricAndHybridOnly()
+    {
+        var vm = Vm();
+        vm.BeforeIrs["L"] = "before_L_take1.wav";
+        Assert.Equal(20, vm.FilterCount);                   // parametric's default
+        await vm.GenerateCurveAsync();
+        Assert.Equal("20", FakeRunner.Arg(_runner.Calls[0], "--filters"));
+
+        vm.FilterCount = 12;                                // the user's ceiling is what is sent
+        _runner.Calls.Clear();
+        await vm.GenerateCurveAsync();
+        Assert.Equal("12", FakeRunner.Arg(_runner.Calls[0], "--filters"));
+
+        vm.ModeIndex = 2;                                   // hybrid: its own default, then the user's
+        Assert.Equal(4, vm.FilterCount);
+        vm.FilterCount = 6;
+        _runner.Calls.Clear();
+        await vm.GenerateCurveAsync();
+        Assert.Equal("6", FakeRunner.Arg(_runner.Calls[0], "--filters"));
+
+        foreach (var index in new[] { 1, 3, 4 })            // graphic, fir, inverse: no filter ceiling
+        {
+            vm.ModeIndex = index;
+            Assert.False(vm.UsesFilters);
+            _runner.Calls.Clear();
+            await vm.GenerateCurveAsync();
+            Assert.DoesNotContain("--filters", _runner.Calls[0].Arguments);
+        }
+        vm.FilterCount = 99;
+        Assert.Equal(30, vm.FilterCount);
+    }
+
+    [Fact]
+    public void CorrectRange_TypedValuesAreKeptExactly_AndStayAnOctaveApart()
+    {
+        var r = new FrequencyRange();
+        r.LoHz = 35; r.HiHz = 250;                          // the numeric fields set Hz directly
+        Assert.Equal((35, 250), r.Value);
+        Assert.Equal("35 Hz - 250 Hz", r.Text);
+        r.LoHz = 200;                                       // more than half the upper edge: clamped
+        Assert.Equal(125, r.LoHz);
+        r.HiHz = 100;                                       // less than twice the lower edge: clamped
+        Assert.Equal(250, r.HiHz);
+        r.HiHz = 50000;
+        Assert.Equal(FrequencyRange.MaxHz, r.HiHz);
+    }
+
+    [Fact]
     public async Task GenerateCurve_FirModesRunAutoEq_WithTheRange_AndNeedOneChannel()
     {
         var vm = Vm();
