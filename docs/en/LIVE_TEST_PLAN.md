@@ -499,7 +499,7 @@ playback devices, and the source should be one nobody listens to:
   (it is taken before the volume, but check in L7.1).
 
 Nothing here touches Equalizer APO's `config.txt` or the registry; the daemon
-is an ordinary user process, and **Restore / stop eq-daemon** (GUI) or
+is an ordinary user process, and **End test session** (GUI) or
 closing it ends the test. Levels start at −30 dBFS as everywhere else.
 
 ```cmd

@@ -34,8 +34,11 @@ public sealed class FakeDaemonHost : IDaemonHost
 /// <summary>
 /// The Measure &amp; Test tab with eq-daemon as the engine under test: the
 /// output device is the daemon's source, the sink its DAC; curves go over
-/// the pipe; Equalizer APO's folder is never touched. Fakes only: no process,
-/// no pipe, nothing plays.
+/// the pipe; Equalizer APO, if installed, is bypassed for the session the way
+/// its own test session does it (config.txt backed up, an empty live_test.txt)
+/// and put back when it ends -- it equalises every device it is on, so left
+/// alone it equalised the daemon's DAC on top. Fakes only: no process, no
+/// pipe, nothing plays.
 /// </summary>
 public sealed class DaemonEngineTests : IDisposable
 {
@@ -79,6 +82,15 @@ public sealed class DaemonEngineTests : IDisposable
         return vm;
     }
 
+    /// <summary>Equalizer APO bypassed for the session: the original backed up, config.txt only includes an empty test config.</summary>
+    private void AssertApoBypassed()
+    {
+        Assert.Equal("Preamp: -1 dB\n", File.ReadAllText(Path.Combine(ApoDir, EqApoSession.BackupName)));
+        Assert.DoesNotContain("Preamp: -1 dB", File.ReadAllText(Path.Combine(ApoDir, "config.txt")));
+        Assert.Contains($"Include: {EqApoSession.TestName}", File.ReadAllText(Path.Combine(ApoDir, "config.txt")));
+        Assert.StartsWith("# bypass", File.ReadAllText(Path.Combine(ApoDir, EqApoSession.TestName)));
+    }
+
     private void AssertApoUntouched()
     {
         Assert.Equal(new[] { "config.txt" }, Directory.GetFiles(ApoDir).Select(Path.GetFileName).ToArray());
@@ -97,7 +109,21 @@ public sealed class DaemonEngineTests : IDisposable
         Assert.Contains(_dialogs.Asked, a => a.Title == "Start eq-daemon" && a.Message.Contains(_dac.Name));
         Assert.Equal(false, _daemon.Enabled);
         Assert.Contains("running", vm.SessionStatus);
-        AssertApoUntouched();
+        Assert.Contains(_dialogs.Asked, a => a.Title == "Start eq-daemon" && a.Message.Contains("Equalizer APO is installed"));
+        AssertApoBypassed();
+        Assert.Contains("Equalizer APO: bypassed", vm.SessionStatus);
+    }
+
+    [Fact]
+    public async Task WithoutEqualizerApo_TheDaemonSessionCreatesNothingThere()
+    {
+        var vm = Vm();
+        File.Delete(Path.Combine(ApoDir, "config.txt"));
+        await vm.StartSessionAsync();
+        Assert.Single(_host.Launches);
+        Assert.Empty(Directory.GetFiles(ApoDir));
+        await vm.RestoreAsync();
+        Assert.Empty(Directory.GetFiles(ApoDir));
     }
 
     [Fact]
@@ -171,7 +197,8 @@ public sealed class DaemonEngineTests : IDisposable
         Assert.Equal(1000.0, f.Fc);
         Assert.Equal(true, _daemon.Enabled);
         Assert.Contains("curve", vm.SessionStatus);
-        AssertApoUntouched();
+        Assert.Contains("curve", vm.AppliedStatus);
+        AssertApoBypassed();                               // the daemon's curve, not Equalizer APO's on top
 
         // ... and the loopback check judges the sink against that preset.
         await vm.LoopbackAsync("curve");
@@ -198,15 +225,28 @@ public sealed class DaemonEngineTests : IDisposable
     }
 
     [Fact]
-    public async Task TheEngineCannotBeSwitchedDuringASession()
+    public async Task SwitchingDuringASession_AsksToEndIt_ThenSwitches()
     {
         var vm = Vm();
         await vm.StartSessionAsync();
-        vm.EngineIndex = 0;
+        _dialogs.Answer = false;                           // declined: nothing changes
+        await vm.SwitchEngineAsync(0);
         Assert.True(vm.IsDaemonEngine);
-        await vm.RestoreAsync();
-        vm.EngineIndex = 0;
+        Assert.True(_host.IsRunning);
+        Assert.Contains("still active", vm.StatusLine);
+
+        _dialogs.Answer = true;
+        await vm.SwitchEngineAsync(0);
+        var asked = _dialogs.Asked.Last();
+        Assert.Equal("Switch the engine under test", asked.Title);
+        Assert.Contains("eq-daemon is stopped", asked.Message);
+        Assert.Contains("config.txt is put back", asked.Message);
         Assert.False(vm.IsDaemonEngine);
+        Assert.False(_host.IsRunning);
+        AssertApoUntouched();                              // restored byte for byte
+
+        vm.EngineIndex = 1;                                // no session: switches at once
+        Assert.True(vm.IsDaemonEngine);
     }
 
     [Fact]

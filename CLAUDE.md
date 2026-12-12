@@ -607,8 +607,9 @@ English paths below; every file has a Polish twin under `docs/pl/`.
   `EQGUI_DAEMON` so `IpcClientTests` and `test_daemon_ipc.py` run the real
   daemon with `--no-audio` (no device opened).
 - **The GUI's Measure & Test tab tests eq-daemon by default** (since
-  2026-12-04; Equalizer APO is the other choice: section 6, "Engine under
-  test"; `LiveTestSettings.Engine`). Every curve applied to the daemon is
+  2026-12-04; Equalizer APO is the other choice: section 2, "Engine under
+  test and test session", above the level check that plays through it;
+  `LiveTestSettings.Engine`). Every curve applied to the daemon is
   saved as `daemon_preset.json` **beside the settings file** (so a test's
   lands in its `TempDir`); **Start eq-daemon at sign-in** writes the HKCU
   Run key through `IAutostart` (tests: `FakeAutostart`, never the real
@@ -617,8 +618,15 @@ English paths below; every file has a Polish twin under `docs/pl/`.
   the output device is the daemon's source and the picked DAC its sink;
   Start session launches it bypassed (`set_enabled false`), Apply sends the
   curve's version-2 preset (`--preset` next to the config) through
-  `DaemonApply`, Restore stops it, and Equalizer APO's folder is not
-  touched. `DaemonEngineTests` pin that with a fake `IDaemonHost`.
+  `DaemonApply`, End test session stops it. **Equalizer APO is bypassed
+  for a daemon session too** (`EqApoSession`: backup + empty
+  `live_test.txt`, put back at the end): it equalises every device it is
+  on, so a profile left on equalised the daemon's DAC on top of the curve
+  under test (2026-12-12) -- don't go back to leaving its folder alone.
+  Switching the engine mid-session asks to end the session
+  (`SwitchEngineAsync`); the drop-down is put back by a *posted*
+  `RaisePropertyChanged` (Avalonia ignores one raised inside the setter its
+  binding is calling). `DaemonEngineTests` pin that with a fake `IDaemonHost`.
 - **macOS and other platforms skip the `eq-daemon` target** (no CoreAudio
   backend exists), with a message rather than a configure-time failure.
 - **`daemon/pipewire_backend.cpp` is only proven against PipeWire 1.0.5.**

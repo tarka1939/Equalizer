@@ -438,6 +438,8 @@ public sealed class MeasureViewModel : ReactiveObject
         ? (DaemonUp
             ? $"eq-daemon is running: {_daemonRoute}\nApplied: {LiveConfigLabel}{_daemonHealth}"
             : "eq-daemon is not running. 'Start test session' starts it (bypassed), or uses one already running.")
+          + (Session.IsActive ? "\nEqualizer APO: bypassed for the session (config.txt backed up)."
+             : ApoInstalled ? "\nEqualizer APO: its own config.txt applies (bypassed once a session starts)." : "")
         : Session.Describe() + (Session.IsActive ? $"\nlive_test.txt: {LiveConfigLabel}" : "");
 
     // ── Engine: Equalizer APO or eq-daemon ───────────────────────────────────
@@ -453,7 +455,12 @@ public sealed class MeasureViewModel : ReactiveObject
         "eq-daemon (plays to its source, renders to the DAC)",
     };
     private int _engineIndex;
-    /// <summary>What applies the curves under test. Not switchable while a session is active.</summary>
+    /// <summary>What applies the curves under test. During a test session a
+    /// switch first asks to end it (<see cref="SwitchEngineAsync"/>); the
+    /// drop-down is put back meanwhile. Avalonia ignores a property change
+    /// raised inside the setter its own binding is calling, so the put-back
+    /// is posted -- raising it here left the drop-down showing the engine
+    /// that was refused.</summary>
     public int EngineIndex
     {
         get => _engineIndex;
@@ -461,18 +468,53 @@ public sealed class MeasureViewModel : ReactiveObject
         {
             value = Math.Clamp(value, 0, 1);
             if (value == _engineIndex) return;
-            if (EngineActive) { StatusLine = "Finish the active test session before switching engines."; this.RaisePropertyChanged(); return; }
-            this.RaiseAndSetIfChanged(ref _engineIndex, value);
-            this.RaisePropertyChanged(nameof(IsDaemonEngine));
-            this.RaisePropertyChanged(nameof(SessionStatus));
-            LiveConfigLabel = IsDaemonEngine ? "" : ReadLiveConfigLabel();
-            _appliedConfig = null;
+            if (EngineActive)
+            {
+                _post(() => this.RaisePropertyChanged(nameof(EngineIndex)));
+                _ = SwitchEngineAsync(value);
+                return;
+            }
+            SetEngine(value);
         }
     }
+
+    private void SetEngine(int value)
+    {
+        this.RaiseAndSetIfChanged(ref _engineIndex, value, nameof(EngineIndex));
+        this.RaisePropertyChanged(nameof(IsDaemonEngine));
+        this.RaisePropertyChanged(nameof(SessionStatus));
+        this.RaisePropertyChanged(nameof(AppliedStatus));
+        LiveConfigLabel = IsDaemonEngine ? "" : ReadLiveConfigLabel();
+        _appliedConfig = null;
+    }
+
+    /// <summary>Switch engines during a session: end it (restore config.txt,
+    /// stop or hand back eq-daemon) once the user agrees, then switch.</summary>
+    public Task SwitchEngineAsync(int value) => Busy("Switch engine", async ct =>
+    {
+        value = Math.Clamp(value, 0, 1);
+        if (value == _engineIndex) return;
+        if (EngineActive)
+        {
+            if (!await _dialogs.ConfirmAsync("Switch the engine under test",
+                    $"A test session is active. Switching to {EngineOptions[value]} ends it first:\n\n" +
+                    EndSessionWhat() + "\n\nA curve applied in it is not carried over.", "End session and switch"))
+            {
+                StatusLine = "The engine was not switched: the test session is still active.";
+                return;
+            }
+            await EndSessionAsync(ct);
+        }
+        SetEngine(value);
+        StatusLine = $"Engine under test: {EngineOptions[value]}.";
+    });
     public bool IsDaemonEngine => _engineIndex == 1;
 
-    /// <summary>The test session's engine is up: Equalizer APO's session, or eq-daemon running.</summary>
-    internal bool EngineActive => IsDaemonEngine ? DaemonUp : Session.IsActive;
+    /// <summary>A test session is active: eq-daemon running, or Equalizer APO's
+    /// config.txt backed up and pointed at live_test.txt -- which an eq-daemon
+    /// session does too, so Equalizer APO does not equalise the daemon's
+    /// source or DAC behind its back.</summary>
+    internal bool EngineActive => IsDaemonEngine ? DaemonUp || Session.IsActive : Session.IsActive;
 
     /// <summary>A daemon is under test: one this tab started, or one already
     /// running (started at sign-in) that the session took over.</summary>
@@ -600,7 +642,7 @@ public sealed class MeasureViewModel : ReactiveObject
                 "eq-daemon is already running (started at sign-in, or by hand). The test session will use it:\n\n" +
                 $"  it must be equalising {SelectedOutput?.Name ?? "the output device above"}\n" +
                 $"  and playing on {SelectedSink?.Name ?? "the DAC above"}.\n\nIt is bypassed now; " +
-                "'Restore / stop' gives it back with the saved curve, still running.", "Use it"))
+                "'End test session' gives it back with the saved curve, still running." + ApoBypassNote(), "Use it"))
         {
             StatusLine = "Not started: another eq-daemon is running.";
             return true;
@@ -608,8 +650,9 @@ public sealed class MeasureViewModel : ReactiveObject
         _daemonAdopted = true;
         _daemonRoute = $"{SelectedOutput?.Name} -> EQ -> {SelectedSink?.Name} (already running)";
         _appliedConfig = null;
+        BypassEqualizerApo();
         await SetBypassAsync(ct);
-        StatusLine = $"Using the running eq-daemon, bypassed: {_daemonRoute}.";
+        StatusLine = $"Using the running eq-daemon, bypassed: {_daemonRoute}." + ApoBypassedSuffix();
         return true;
     }
 
@@ -706,8 +749,17 @@ public sealed class MeasureViewModel : ReactiveObject
     public string LiveConfigLabel
     {
         get => _liveConfigLabel;
-        private set { this.RaiseAndSetIfChanged(ref _liveConfigLabel, value); this.RaisePropertyChanged(nameof(SessionStatus)); }
+        private set
+        {
+            this.RaiseAndSetIfChanged(ref _liveConfigLabel, value);
+            this.RaisePropertyChanged(nameof(SessionStatus));
+            this.RaisePropertyChanged(nameof(AppliedStatus));
+        }
     }
+    /// <summary>What the engine under test applies now, shown beside Apply curve / Bypass.</summary>
+    public string AppliedStatus => (IsDaemonEngine ? DaemonUp : Session.IsActive)
+        ? $"Applied now: {(string.IsNullOrEmpty(LiveConfigLabel) ? "(unknown)" : LiveConfigLabel)}"
+        : "No test session: start one in step 2 before applying a curve.";
     private const string Bypass = "bypass";
 
     private string ReadLiveConfigLabel()
@@ -931,7 +983,7 @@ public sealed class MeasureViewModel : ReactiveObject
         if (s.IsActive) { StatusLine = s.Begin(); return; }
         if (!await _dialogs.ConfirmAsync("Start test session",
                 $"This copies\n  {s.ConfigPath}\nto\n  {s.BackupPath}\nand replaces config.txt with one line, " +
-                $"'Include: {EqApoSession.TestName}', which starts empty (bypass).\n\nUse 'Restore config.txt' " +
+                $"'Include: {EqApoSession.TestName}', which starts empty (bypass).\n\nUse 'End test session' " +
                 "when you are done.", "Start session"))
             return;
         StatusLine = s.Begin();
@@ -958,14 +1010,71 @@ public sealed class MeasureViewModel : ReactiveObject
         if (!await _dialogs.ConfirmAsync("Start eq-daemon",
                 $"Start eq-daemon:\n\n  everything played to {SelectedOutput.Name}\n  is equalised and played on " +
                 $"{SelectedSink.Name}\n  ({DaemonLatencyMs} ms buffer).\n\nIt starts in bypass. Anything else playing " +
-                $"to {SelectedOutput.Name} is heard on {SelectedSink.Name} too. Nothing is played by this step.", "Start"))
+                $"to {SelectedOutput.Name} is heard on {SelectedSink.Name} too. Nothing is played by this step." +
+                ApoBypassNote(), "Start"))
             return;
         var err = await _daemonHost.StartAsync(new DaemonLaunch(exe, SelectedOutput.Name, SelectedSink.Name, DaemonLatencyMs), ct);
         if (err is not null) { StatusLine = $"eq-daemon did not start: {err}"; this.RaisePropertyChanged(nameof(DaemonLog)); return; }
+        BypassEqualizerApo();
         _daemonRoute = $"{SelectedOutput.Name} -> EQ -> {SelectedSink.Name}";
         _appliedConfig = null;
         await SetBypassAsync(ct);
-        StatusLine = $"eq-daemon is running, bypassed: {_daemonRoute}.";
+        StatusLine = $"eq-daemon is running, bypassed: {_daemonRoute}." + ApoBypassedSuffix();
+    }
+
+    /// <summary>
+    /// Equalizer APO equalises every device it is installed on from one
+    /// config.txt, so with it on the daemon's DAC (or its source) an
+    /// eq-daemon session measured the daemon *plus* whatever profile was on:
+    /// a "bypass" that was not one. The daemon session therefore takes
+    /// Equalizer APO's test session too (the same backup + empty
+    /// live_test.txt), and ending it puts config.txt back. No Equalizer APO
+    /// folder (not installed): nothing to do.
+    /// </summary>
+    private bool ApoInstalled => File.Exists(Session.ConfigPath);
+    private string ApoBypassNote() => ApoInstalled && !Session.IsActive
+        ? $"\n\nEqualizer APO is installed: its config.txt is backed up to {EqApoSession.BackupName} and set to " +
+          "bypass for the session, so it does not equalise the daemon's devices on top. Ending the session puts it back."
+        : "";
+    private void BypassEqualizerApo()
+    {
+        if (!ApoInstalled) return;
+        var s = Session;
+        if (s.IsActive) s.SetBypass(); else s.Begin();
+    }
+    private string ApoBypassedSuffix() => Session.IsActive ? " Equalizer APO is bypassed (config.txt backed up)." : "";
+
+    /// <summary>What ending the session does, for the dialogs that ask.</summary>
+    private string EndSessionWhat()
+    {
+        var what = new List<string>();
+        if (IsDaemonEngine && DaemonUp)
+            what.Add(_daemonAdopted ? "  the running eq-daemon is handed back (kept running, saved curve)" : "  eq-daemon is stopped");
+        if (Session.IsActive) what.Add($"  config.txt is put back from {EqApoSession.BackupName}");
+        return string.Join("\n", what);
+    }
+
+    /// <summary>End the session without asking: stop or hand back the daemon,
+    /// restore config.txt. Callers ask first.</summary>
+    private async Task EndSessionAsync(CancellationToken ct)
+    {
+        var msgs = new List<string>();
+        if (IsDaemonEngine && DaemonUp)
+        {
+            if (_daemonAdopted) { await HandBackDaemonAsync(ct); msgs.Add(StatusLine); }
+            else
+            {
+                _daemonHost.Stop();
+                _daemonHealth = "";
+                msgs.Add("eq-daemon stopped. The last curve applied stays saved for its next start (" +
+                         $"{DaemonAutostart.PresetName}); nothing else stays behind.");
+                this.RaisePropertyChanged(nameof(DaemonLog));
+            }
+        }
+        if (Session.IsActive) msgs.Add(Session.Restore());
+        LiveConfigLabel = "";
+        _appliedConfig = null;
+        StatusLine = msgs.Count > 0 ? string.Join(" ", msgs) : "No test session was active.";
     }
 
     public Task ApplyCurveAsync() => Busy("Apply curve", async ct =>
@@ -996,18 +1105,14 @@ public sealed class MeasureViewModel : ReactiveObject
         await SetBypassAsync(ct);
     });
 
-    public Task RestoreAsync() => Busy(IsDaemonEngine ? "Stop eq-daemon" : "Restore config.txt", async ct =>
+    /// <summary>End the test session: stop (or hand back) eq-daemon and put
+    /// Equalizer APO's config.txt back, whichever of the two the session holds.</summary>
+    public Task RestoreAsync() => Busy("End test session", async ct =>
     {
         if (IsDaemonEngine)
         {
-            if (_daemonAdopted) { await HandBackDaemonAsync(ct); return; }
-            _daemonHost.Stop();
-            LiveConfigLabel = "";
-            _appliedConfig = null;
-            _daemonHealth = "";
-            StatusLine = "eq-daemon stopped. The last curve applied stays saved for its next start (" +
-                         $"{DaemonAutostart.PresetName}); nothing else stays behind.";
-            this.RaisePropertyChanged(nameof(DaemonLog));
+            if (!DaemonUp && !Session.IsActive) { StatusLine = "eq-daemon is not running; config.txt is not in a test session."; return; }
+            await EndSessionAsync(ct);
             return;
         }
         var s = Session;
@@ -1016,9 +1121,7 @@ public sealed class MeasureViewModel : ReactiveObject
                 $"Put your original config.txt back from {EqApoSession.BackupName} and remove the session files?",
                 "Restore"))
             return;
-        StatusLine = s.Restore();
-        LiveConfigLabel = "";
-        _appliedConfig = null;
+        await EndSessionAsync(ct);
     });
 
     private Dictionary<string, string>? _l2Files;
