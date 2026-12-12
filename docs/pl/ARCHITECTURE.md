@@ -1629,6 +1629,44 @@ jeszcze nie domyślny. Kroki w stronę zamierzonego ustawienia, po kolei:
    korygowana słabiej). Należy do tego pomiar każdego głośnika osobno
    (`--channel-input L=... R=...`): dwa głośniki grające naraz dodają
    własną, zależną od pozycji interferencję.
+5. **Nagranie z innego urządzenia.** *Pomysł, nierozpoczęty.* Krok
+   Measure & Test, który przyjmuje plik WAV nagrany na osobnym urządzeniu
+   (telefon, rejestrator), gdy program odtwarzał swoje pomiary, i zamienia
+   go na te same odpowiedzi impulsowe i raport, co mikrofon podłączony do
+   komputera. Zrobiono to raz ręcznie (2026-12-12; skrypty, nie kod w
+   repozytorium): telefon w pozycji room5, Easy Voice Recorder z
+   wyłączonym przetwarzaniem, 48 kHz, podczas gdy GUI odtwarzało MLS przy
+   -33 dBFS na L, potem na R. Czego krok wymaga (wszystko ustalone przy tej
+   próbie):
+   - **Odnalezienie pomiarów.** Przepróbkowanie do częstotliwości
+     odtwarzania, potem początek każdego pomiaru wg poziomu (20 dB ponad
+     tło pomieszczenia) i doprecyzowanie korelacją wzajemną w zakresie
+     +-0,3 s. Sama korelacja nie wystarcza: MLS jest okresowy, a L i R
+     grają tę samą sekwencję, więc trafia w zły okres albo w pomiar
+     drugiego kanału.
+   - **Przesunięcie zegara z okien, które się zgadzają.**
+     `capture.recover_ir` odrzucił każdy pomiar (`excitation.timing`
+     widział skoki ok. 3800 próbek): kilka okien na brzegach pomiaru nie
+     koreluje z niczym. Dopasowanie prostej tylko przez okna bliskie
+     mediany opóźnienia, a potem odrzucenie odstających (8 próbek), dało
+     od -58 do -69 ppm przy reszcie 1-4 próbek.
+   - **Sprawdzenie okresów MLS.** W kilku pomiarach jeden z trzech
+     uśrednianych okresów nie zgadzał się z dwoma pozostałymi (powyżej
+     -10 dB względem ich mediany), a w jednym nie zgadzał się żaden.
+     Uśrednienie tylko zgodnych okresów i odrzucenie pomiaru bez nich
+     zostawiło pięć z sześciu pomiarów, powtarzalnych do 0,66 dB powyżej
+     100 Hz (pomiary laptopa w room5: 0,18 dB).
+   - **Plik SNR** z 2 s przed każdym pomiarem, tak jak zapisuje `capture`.
+
+   Wynik: SNR ok. 50 dB (mikrofon laptopa: 9-32 dB). Od 100 Hz do 4 kHz
+   zgodność z pomiarem 'before' laptopa w room5 do 2,8 dB RMS, mniej więcej
+   tyle co room4 względem room5 (2,9 dB). Poniżej 40 Hz telefon pokazał ok.
+   12 dB mniej (własny filtr dolnozaporowy telefonu, poniżej aplikacji), a
+   powyżej 4 kHz 10-20 dB więcej (wzrost wysokich tonów mikrofonu MEMS
+   wobec spadku w zestawie mikrofonów laptopa). Żaden z mikrofonów nie
+   jest wzorcem, więc krok nie rozstrzygnąłby, który ma rację; nadal
+   rozstrzyga to skalibrowany mikrofon pomiarowy (`--mic-cal`). Dodałby
+   drugi, niezależny mikrofon i znacznie lepszy SNR.
 
 ## 7. Znane problemy i rozbieżności
 

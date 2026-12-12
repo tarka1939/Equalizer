@@ -1536,6 +1536,41 @@ default. Moving towards the intended default, in order:
    less). Measuring each speaker on its own (`--channel-input L=... R=...`)
    belongs with it: both speakers playing at once add their own
    position-dependent interference.
+5. **A recording from another device.** *An idea, not started.* A
+   Measure & Test step that takes a WAV recorded on a separate device
+   (a phone, a handheld recorder) while the program played its takes, and
+   turns it into the same IRs and report a connected mic gives. It was done
+   by hand once (2026-12-12; scripts, not code in the repo): a phone at the
+   room5 position, Easy Voice Recorder with processing off, 48 kHz, while
+   the GUI played MLS at -33 dBFS on L then R. What the step needs, all
+   found doing that:
+   - **Locating the takes.** Resample to the played rate, then find each
+     take's onset by level (20 dB above the room) and refine by
+     cross-correlation within +-0.3 s. Correlation alone is not enough:
+     the MLS is periodic and L and R play the same sequence, so it locks
+     onto the wrong period or the wrong channel's take.
+   - **Drift from the windows that agree.** `capture.recover_ir` refused
+     every take (`excitation.timing` saw jumps of ~3800 samples): a few
+     windows at a take's edges correlate with nothing. Fitting the line
+     only through windows near the median lag, then dropping outliers
+     (8 samples), gave -58 to -69 ppm with a residual of 1-4 samples.
+   - **Screening the MLS periods.** In several takes one of the three
+     averaged periods disagreed with the other two (> -10 dB from their
+     median IR), and in one take none agreed. Averaging only the agreeing
+     periods, and dropping a take with none, left five of six takes,
+     repeatable within 0.66 dB above 100 Hz (the laptop's room5 takes:
+     0.18 dB).
+   - **The SNR sidecar** from the 2 s before each take, as `capture` writes.
+
+   Result: about 50 dB SNR (the laptop mic: 9-32 dB). From 100 Hz to
+   4 kHz it agreed with the laptop's room5 'before' to 2.8 dB RMS, about
+   the same as room4 against room5 (2.9 dB). Below 40 Hz the phone read
+   about 12 dB lower (the phone's own low cut, below the app) and above
+   4 kHz 10-20 dB higher (MEMS treble rise against a laptop array's
+   roll-off). Neither mic is a reference, so the step would not settle
+   which is right; a calibrated measurement mic (`--mic-cal`) is still
+   what does. What it would add is a second, independent mic and a far
+   better SNR.
 
 ## 7. Known issues and discrepancies
 
