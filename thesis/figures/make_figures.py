@@ -4,7 +4,7 @@ Uruchomienie (z katalogu głównego repozytorium):
     .venv\\Scripts\\python thesis\\figures\\make_figures.py
 
 Każdy wykres trafia do thesis/figures/out/<nazwa>.png (300 dpi). Dane
-pomiarowe (przebiegi 1, 4-6, 14, 15) są przepisane z docs/pl/TEST_RESULTS.md;
+pomiarowe (przebiegi 1, 4-6, 14, 15, 16) są przepisane z docs/pl/TEST_RESULTS.md;
 wszystko inne jest liczone tu, tymi samymi funkcjami, których używa program.
 """
 from __future__ import annotations
@@ -295,10 +295,46 @@ def fig_transition():
                 here_off=np.mean(here_off), here_on=np.mean(here_on))
 
 
+def fig_run16():
+    """Przebieg 16, seria końcowa 20261210-room4: obie oceny dla każdej
+    krzywej, zmierzone i przewidziane (docs/pl/TEST_RESULTS.md, tabela
+    wyników przebiegu 16). Nazwy trybów według dzisiejszego nazewnictwa
+    (commit 1ff6e04): ówczesny 'fir' to tryb hybrydowy, ówczesny 'inverse'
+    to odwrotność w 1/24 oktawy z pominiętymi wąskimi wycięciami."""
+    labels = ["przed", "graficzna\n10 pasm", "parametryczna\n19 filtrów",
+              "hybrydowa\n4 + FIR", "odwrotna\n(sam FIR)", "parametryczna\nprzejście 1 + 2"]
+    band = [4.39, 2.36, 1.28, 1.80, 3.20, 0.84]
+    band_pred = [None, 2.44, 1.27, 1.70, 3.29, 0.97]
+    dense = [4.54, 2.75, 1.81, 0.90, 2.09, 1.47]
+    dense_pred = [None, 2.89, 1.81, 0.86, 2.19, 1.46]
+    x = np.arange(len(labels))
+    w = 0.38
+    fig, ax = plt.subplots(figsize=(6.3, 2.8))
+    ax.bar(x - w / 2, band, w, color=C[0], label="ocena pasmowa (8 pasm, 125 Hz-16 kHz, wzgl. 1 kHz)")
+    ax.bar(x + w / 2, dense, w, color=C[1], label="ocena gęsta (co 1/6 okt., 100 Hz-16,1 kHz, wzgl. średniej)")
+    for xi, p in zip(x - w / 2, band_pred):
+        if p is not None:
+            ax.plot([xi - w / 2.4, xi + w / 2.4], [p, p], color="k", lw=1)
+    for xi, p in zip(x + w / 2, dense_pred):
+        if p is not None:
+            ax.plot([xi - w / 2.4, xi + w / 2.4], [p, p], color="k", lw=1)
+    ax.plot([], [], color="k", lw=1, label="przewidywanie modelu")
+    for xi, v, p in list(zip(x - w / 2, band, band_pred)) + list(zip(x + w / 2, dense, dense_pred)):
+        ax.text(xi, max(v, p or 0) + 0.08, f"{v:.2f}".replace(".", ","), ha="center", fontsize=6.5)
+    ax.set_xticks(x)
+    ax.set_xticklabels(labels, fontsize=7)
+    ax.set_ylabel("Odchylenie RMS [dB]")
+    ax.set_ylim(0, 5.2)
+    ax.grid(axis="x", visible=False)
+    ax.legend(fontsize=6.5, loc="upper right")
+    save(fig, "rys_przebieg16")
+
+
 if __name__ == "__main__":
     fig_biquads()
     fig_solvers()
     fig_run1()
+    fig_run16()
     fig_verification()
     fig_excitation()
     fig_rolloff()

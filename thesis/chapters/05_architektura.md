@@ -39,23 +39,37 @@ przez system. Kolejne kroki odpowiadają wymaganiom WF1-WF5:
 
 1. **Pomiar.** Narzędzie `livetest.py capture` odtwarza sygnał testowy na
    wybranym wyjściu i nagrywa wybrane wejście. Przed sygnałem nagrywa 2 s
-   ciszy. Wynikiem jest odpowiedź impulsowa w pliku WAV, plik `*.snr.json` z
-   widmami tła i sygnału oraz oba nagrania (odtworzone i zarejestrowane).
+   ciszy. Dla MLS i szumu przesunięcie zegara między przetwornikiem a mikrofonem jest
+   mierzone i usuwany przed dekonwolucją, a podejście przesterowane,
+   zagłuszone głośnym zdarzeniem lub z przeskokiem w nagraniu jest odtwarzane
+   ponownie (do trzech razy). Wynikiem jest odpowiedź impulsowa w pliku WAV,
+   plik `*.snr.json` z widmami tła i sygnału oraz oba nagrania (odtworzone i
+   zarejestrowane).
 2. **Analiza.** Odpowiedź impulsowa jest okienkowana i transformowana,
    charakterystyka wygładzana, odnoszona do 1 kHz, a pasmo, w którym korekcja
    ma sens, wyznaczane z poziomu (spadek głośnika) i ze stosunku sygnału do
-   szumu.
-3. **Generowanie.** Solver wybrany przez użytkownika wyznacza filtry, a model
-   przewiduje charakterystykę po korekcji jako sumę zmierzonej charakterystyki
-   i odpowiedzi filtrów (w decybelach). Automatyczny preamp jest równy minus
-   największemu podbiciu sumy filtrów.
+   szumu; użytkownik może je dodatkowo zawęzić do wybranego zakresu korekcji
+   (np. 20-300 Hz), poza którym korekcja wynosi 0 dB.
+3. **Generowanie.** Solver wybrany przez użytkownika (graficzny albo jeden z
+   czterech trybów auto-EQ: parametryczny, hybrydowy, FIR, odwrotność)
+   wyznacza filtry, punkty krzywej realizowane jako minimalnofazowy FIR albo
+   jedno i drugie, a model przewiduje charakterystykę po korekcji jako sumę
+   zmierzonej charakterystyki i odpowiedzi korekcji (w decybelach).
+   Automatyczny preamp jest równy minus największemu podbiciu sumy warstw
+   korekcji.
 4. **Zastosowanie.** Ta sama korekcja może trafić do trzech silników: do
    demona przez protokół sterujący (`set_filters`, `set_fir`), do własnego APO
    przez plik presetu albo do Equalizer APO przez plik konfiguracyjny
    dołączany do `config.txt`.
 5. **Weryfikacja.** Ponowny pomiar jest porównywany z pomiarem „przed” i z
    przewidywaniem; raport podaje odchylenie RMS względem krzywej docelowej i
-   błąd modelu.
+   błąd modelu. Podstawowa jest ocena pasmowa: odchylenie charakterystyki
+   wygładzonej do 1/3 oktawy w ośmiu punktach co oktawę od 125 Hz do 16 kHz,
+   względem poziomu przy 1 kHz. Obok niej raport podaje informacyjnie ocenę
+   gęstą: tę samą miarę liczoną na charakterystyce wygładzonej do 1/6 oktawy
+   w punktach co 1/6 oktawy, od 100 Hz do górnej granicy pasma głośnika,
+   względem średniego poziomu. Gęsta siatka widzi wąskie piki i dołki leżące
+   między punktami oceny pasmowej, których ta ostatnia nie zauważa.
 6. **Dopracowanie.** Kolejne przejście mierzy tor z już działającą korekcją
    i dokłada następną; użytkownik może też ręcznie edytować warstwy.
 
@@ -131,7 +145,12 @@ presetu w APO). Operacja `Prepare()`, która realokuje bufory, nigdy nie
 przebiega równolegle z przetwarzaniem: w APO wykonuje się w
 `LockForProcess()`, zanim silnik zacznie wywoływać `APOProcess()`, a w demonie -
 między strumieniami lub za uzgodnieniem, podczas którego wątek audio
-przechodzi w tryb przepustu.
+przepuszcza sygnał bez zmian. Strumień WASAPI, który zawiedzie (odłączone
+urządzenie, zmiana formatu), jest zamykany i otwierany ponownie po 1 s; na
+urządzenie, którego przy ponownym otwarciu brak, demon czeka, sprawdzając je
+co sekundę, a z opcją `--wait-for-devices` (przekazywaną przez autostart z
+GUI) także przy pierwszym uruchomieniu. Błędem krytycznym pozostaje tylko
+niejednoznaczna nazwa urządzenia.
 
 ## Integracja modułów w GUI
 

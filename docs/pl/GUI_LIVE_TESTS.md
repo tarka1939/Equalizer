@@ -156,7 +156,14 @@ Niczego nie odtwarza.
     i żaden filtr nie wychodzi za krawędzie. Domyślnie 20-300 Hz, poniżej
     obszaru przejściowego pomieszczenia (Toole, wyd. 3 12.2.3 / 13.2.3),
     gdzie pomiar jednym mikrofonem da się korygować; **Whole range** ustawia
-    20 Hz-20 kHz.
+    20 Hz-20 kHz. Dwa pola liczbowe obok suwaków ustawiają każdy koniec z
+    dokładnością do herca; wpisana wartość zostaje taka, jak wpisano, chyba
+    że zbliży się do drugiego końca bardziej niż o oktawę. Te same suwaki i
+    pola są w Measure & Test. **Filters** to największa liczba filtrów
+    trybów parametric i hybrid (1-30); wybór trybu ustawia wartość domyślną
+    tego trybu (20 albo 4), a **Filters (at most)** w Measure & Test robi
+    to samo tam (`autoeq --filters`). To górna granica: wraca mniej
+    filtrów, gdy kolejny nie poprawiłby dopasowania.
   - **Skip notches (dB, 0 = off)**, tryby FIR i inverse: dołek co najmniej
     tak głęboki względem otoczenia i nie szerszy niż 1/3 oktawy (zwykle
     znoszenie się ścieżek, którego podbicie nie wypełni) zostaje pominięty.

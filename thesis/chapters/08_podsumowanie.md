@@ -15,10 +15,15 @@ ten został osiągnięty. Zrealizowano:
 - trzy drogi zastosowania korekcji do dźwięku systemu: własne APO w silniku
   audio Windows, demona `eq-daemon` w grafie PipeWire oraz demona jako most
   WASAPI w Windows, a także eksport do Equalizer APO;
-- narzędzie CurveGen z trzema metodami pomiaru, wykrywaniem pasma głośnika i
-  zakresu o wystarczającym stosunku sygnału do szumu, solverami graficznym
-  (kaskadowym), parametrycznym, FIR i odwrotnym, warstwowym projektem korekcji
-  oraz eksportem i importem konfiguracji Equalizer APO i REW;
+- narzędzie CurveGen z trzema metodami pomiaru (z kompensacją przesunięcia zegara
+  między przetwornikiem a mikrofonem dla MLS i szumu oraz automatycznym
+  powtarzaniem podejść zepsutych przez zgubiony bufor, przesterowanie lub
+  głośne zdarzenie), wykrywaniem pasma głośnika i zakresu o wystarczającym
+  stosunku sygnału do szumu, solverem graficznym (kaskadowym) i czterema
+  trybami auto-EQ - parametrycznym, hybrydowym (szerokie filtry IIR i FIR),
+  FIR i odwrotnym - z wybieranym zakresem korygowanych częstotliwości,
+  warstwowym projektem korekcji oraz eksportem i importem konfiguracji
+  Equalizer APO i REW;
 - interfejs graficzny prowadzący przez całą pętlę, z wbudowanymi zasadami
   bezpieczeństwa poziomu i nieinwazyjności;
 - wielopoziomową weryfikację: ok. 800 testów automatycznych, jednorazowe
@@ -27,8 +32,14 @@ ten został osiągnięty. Zrealizowano:
 Zmierzone wyniki potwierdzają poprawność: każdy silnik stosuje krzywą z
 dokładnością lepszą niż 0,1 dB względem modelu, a w pomieszczeniu rzeczywistym
 dwa przejścia pętli zmniejszyły odchylenie RMS charakterystyki powyżej 100 Hz
-z 4,19 dB do 0,90 dB. W komorze bezechowej charakterystyka po korekcji
-zgadzała się z przewidywaniem modelu w granicach 0,03 dB.
+z 4,19 dB do 0,90 dB. Powtórzony obecną wersją programu pomiar tego samego
+pomieszczenia (korekcja stosowana przez demona `eq-daemon`) dał według tej
+samej oceny 4,39 dB przed korekcją, 1,28 dB po jednym przejściu
+parametrycznego auto-EQ i 0,84 dB po dwóch, przy najgorszym paśmie 1,23 dB
+wobec 1,78 dB w pierwszym pomiarze; każda krzywa zmierzyła się w granicach
+0,5-0,6 dB od przewidywania modelu, poza trybem hybrydowym (1,86 dB w
+pozostawionym wycięciu przy 125 Hz). W komorze bezechowej charakterystyka po
+korekcji zgadzała się z przewidywaniem modelu w granicach 0,03 dB.
 
 ## Wnioski
 
@@ -38,7 +49,10 @@ parametryczne interpretowane przez Equalizer APO jako filtry powyżej
 częstotliwości Nyquista, demon zaprojektowany dla złej częstotliwości
 próbkowania - przeszło przez testy jednostkowe, ponieważ testy dzieliły z kodem
 to samo błędne założenie. Wykrył je dopiero pomiar sygnału, który rzeczywiście
-dociera do przetwornika. Cyfrowy loopback i niezależny wzorzec w postaci
+dociera do przetwornika. Podobnie przesunięcie zegara między przetwornikiem a
+mikrofonem (ok. -70 ppm), które zaniżało pomiar MLS o 16-23 dB od 4 do 16 kHz,
+ujawniło dopiero pomiar w pomieszczeniu z dwoma urządzeniami o osobnych
+zegarach. Cyfrowy loopback i niezależny wzorzec w postaci
 Equalizer APO okazały się dla projektu narzędziami równie ważnymi jak sam kod
 przetwarzania.
 
@@ -54,12 +68,22 @@ oraz pomijania dołków interferencyjnych.
   pomieszczenia (ok. 200-400 Hz) charakterystyka w jednym punkcie miesza
   charakterystykę głośnika, jego kierunkowość i odbicia, więc korekcja ma
   tam ograniczoną wartość i może pogorszyć brzmienie dobrego głośnika
-  [@toole2018; @toole2013]. Projekt ogranicza to wygładzaniem i limitami
-  korekcji; ograniczenie zależne od częstotliwości i pomijanie wąskich
-  dołków w trybie parametrycznym są dostępne, lecz domyślnie wyłączone, bo
-  sprawdzono je dotąd tylko na pomieszczeniu syntetycznym.
+  [@toole2018; @toole2013]. Projekt ogranicza to wygładzaniem, limitami
+  korekcji i zakresem korygowanych częstotliwości (w GUI domyślnie
+  20-300 Hz, w wierszu poleceń bez limitu); ograniczenie zależne od
+  częstotliwości i pomijanie wąskich dołków w trybie parametrycznym są
+  dostępne, lecz domyślnie wyłączone, bo sprawdzono je dotąd tylko na
+  pomieszczeniu syntetycznym. Wrażliwość pomiaru w jednym punkcie
+  potwierdził drugi pomiar rzeczywistego pomieszczenia: przesunięcie
+  laptopa o kilka centymetrów zmieniło charakterystykę bez korekcji o
+  około 3 dB RMS, do 10 dB na pojedynczych częstotliwościach, podczas gdy
+  pomiary w obrębie jednej serii zgadzały się do 0,3 dB.
 - Bez skalibrowanego mikrofonu korekcja obejmuje także charakterystykę
-  mikrofonu.
+  mikrofonu; oba pomiary w pomieszczeniu rzeczywistym wykonano
+  nieskalibrowanym zestawem mikrofonów laptopa.
+- Pomiar szumem różowym (H1) jest w pomieszczeniu rzeczywistym nadal o
+  2,3 dB przy 8 kHz i 9,2 dB przy 16 kHz za nisko względem sweepu; nie jest
+  to metoda domyślna.
 - Wszystkie warstwy korekcji są minimalnofazowe; faza nadmiarowa (np.
   zwrotnicy głośnika) nie jest korygowana.
 - Własne APO wymaga instalacji z uprawnieniami administratora i, jako
@@ -71,14 +95,19 @@ oraz pomijania dołków interferencyjnych.
 
 ## Kierunki dalszego rozwoju
 
-- Powtórzenie pomiaru w pomieszczeniu rzeczywistym (podrozdział 7.5.1)
-  obecną wersją programu, najlepiej ze skalibrowanym mikrofonem: jedyny
-  taki przebieg wykonano jeszcze 10-pasmowym korektorem graficznym.
-- Dokończenie testów L7.5 (odzyskiwanie po odłączeniu urządzenia), L7.6
-  (pełna pętla w GUI z demonem) i uruchamiania przy logowaniu.
-- Zmierzenie trybu FIR auto-EQ w pomieszczeniu i, jeśli wyniki to potwierdzą,
-  przyjęcie go jako domyślnego: precyzyjny FIR dla szczegółów i filtry IIR dla
-  szerokich kształtów.
+- Pomiar w pomieszczeniu rzeczywistym skalibrowanym mikrofonem: oba
+  dotychczasowe przebiegi wykonano nieskalibrowanym zestawem mikrofonów
+  laptopa.
+- Dokończenie testów L7.6 (pełna pętla w GUI z demonem) i uruchamiania przy
+  logowaniu z ponownym uruchomieniem systemu; L7.5 (odzyskiwanie po
+  odłączeniu urządzenia) zaliczono po poprawce.
+- Wybór domyślnego trybu auto-EQ: w drugim pomiarze pomieszczenia tryb
+  hybrydowy (precyzyjny FIR dla szczegółów i filtry IIR dla szerokich
+  kształtów) dał najbardziej płaską charakterystykę w ocenie gęstej
+  (0,90 dB RMS), a dwa przejścia parametryczne w ocenie pasmowej (0,84 dB),
+  bo ocena pasmowa źle traktuje wycięcia pozostawiane przez tryby korzystające z FIR;
+  domyślny pozostaje tryb parametryczny.
+- Zbadanie zaniżenia pomiaru szumem różowym (H1) przy 8-16 kHz.
 - Opcjonalna korekcja mieszanofazowa z jawnym budżetem opóźnienia,
   projektowana ze zmierzonej odpowiedzi impulsowej.
 - Zmierzenie ograniczenia powyżej częstotliwości przejściowej i pomijania
@@ -86,6 +115,10 @@ oraz pomijania dołków interferencyjnych.
   potwierdzą, włączenie ich domyślnie.
 - Uśrednianie przestrzenne pomiarów z kilku pozycji mikrofonu, które
   zmniejsza wpływ lokalnych dołków interferencyjnych, choć uśrednia też
-  różnice, które słuchacz w danym miejscu słyszy [@toole2018].
+  różnice, które słuchacz w danym miejscu słyszy [@toole2018]. Potrzebę tę
+  pokazała zmiana charakterystyki o około 3 dB RMS po przesunięciu
+  mikrofonu o kilka centymetrów; w projekcie przewidziano pomiar 5-9
+  pozycji w promieniu 30-50 cm wokół miejsca odsłuchu, każdego głośnika
+  osobno, i dopasowanie korekcji do ich średniej.
 - Podpisany sterownik APO instalowany standardową drogą oraz backend CoreAudio
   dla macOS.

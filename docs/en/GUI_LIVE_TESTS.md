@@ -151,6 +151,13 @@ plays nothing.
     spills past the edges. Default 20-300 Hz, below the room's transition
     region (Toole, 3rd ed. 12.2.3 / 13.2.3), where a one-microphone
     measurement can be equalised; **Whole range** goes to 20 Hz-20 kHz.
+    The two number boxes beside the sliders take either end to the hertz;
+    a typed value is kept as typed unless it comes within an octave of the
+    other end. The same sliders and boxes are on Measure & Test. **Filters**
+    is the most filters parametric and hybrid fit (1-30); picking the mode
+    sets it to that mode's default (20 or 4), and Measure & Test's
+    **Filters (at most)** does the same there (`autoeq --filters`). It is
+    a ceiling: fewer come back when another filter would not improve the fit.
   - **Skip notches (dB, 0 = off)**, FIR and inverse modes: a dip at least
     this deep below its surroundings and at most 1/3 octave wide (usually
     a cancellation, which boost cannot fill) is left alone. Default 6 in
