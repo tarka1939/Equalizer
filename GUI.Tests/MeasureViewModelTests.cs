@@ -360,6 +360,28 @@ public class MeasureViewModelTests : IDisposable
     }
 
     [Fact]
+    public async Task GenerateCurve_HarmanBlend_DefaultsToTheFullCurve_AndReachesTheCli()
+    {
+        var vm = Vm();
+        Assert.Equal(1.0, vm.HarmanBlend);
+        Assert.Equal("full Harman", vm.HarmanBlendText);
+        vm.Harman = true;
+        Assert.Contains("blend 1.00", vm.TargetStatus);
+        vm.BeforeIrs["L"] = "before_L_take1.wav";
+        await vm.GenerateCurveAsync();
+        Assert.Equal("1", FakeRunner.Arg(_runner.Calls[0], "--harman-blend"));
+
+        _runner.Calls.Clear();
+        vm.HarmanBlend = 0.537;                                 // snapped to 0.01
+        Assert.Equal(0.54, vm.HarmanBlend);
+        Assert.Equal("54% of the way to Harman", vm.HarmanBlendText);
+        await vm.GenerateCurveAsync();
+        Assert.Equal("0.54", FakeRunner.Arg(_runner.Calls[0], "--harman-blend"));
+        vm.HarmanBlend = -1;
+        Assert.Equal("flat", vm.HarmanBlendText);
+    }
+
+    [Fact]
     public async Task GenerateCurve_WithAMissingTargetFile_RunsNothing()
     {
         var vm = Vm();

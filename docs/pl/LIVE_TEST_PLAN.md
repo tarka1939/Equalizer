@@ -527,7 +527,7 @@ potrzebuje dwóch urządzeń odtwarzających, a źródła nikt nie powinien słu
   (jest pobierany przed głośnością, ale sprawdź w L7.1).
 
 Nic tu nie dotyka `config.txt` Equalizer APO ani rejestru; demon to zwykły
-proces użytkownika, a **Restore / stop eq-daemon** (GUI) albo jego zamknięcie
+proces użytkownika, a **End test session** (GUI) albo jego zamknięcie
 kończy test. Poziomy zaczynają się od −30 dBFS jak wszędzie.
 
 ```cmd

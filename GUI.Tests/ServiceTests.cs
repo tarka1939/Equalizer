@@ -280,7 +280,9 @@ public class LiveTestServiceTests
     public void TargetArgs_TargetWins_ThenHarman_ThenNothing()
     {
         Assert.Equal(new[] { "--target", "t.txt" }, LiveTestService.TargetArgs("t.txt", true));
-        Assert.Equal(new[] { "--harman" }, LiveTestService.TargetArgs(" ", true));
+        Assert.Equal(new[] { "--harman", "--harman-blend", "1" }, LiveTestService.TargetArgs(" ", true));   // the full curve
+        Assert.Equal(new[] { "--harman", "--harman-blend", "0.5" }, LiveTestService.TargetArgs(null, true, 0.5));
+        Assert.Equal(new[] { "--harman", "--harman-blend", "1" }, LiveTestService.TargetArgs(null, true, 7));
         Assert.Empty(LiveTestService.TargetArgs(null, false));
     }
 

@@ -56,6 +56,7 @@ Equalizer/
 │   └── Services/                # LiveTestService (tool calls), EqApoSession (config.txt backup +
 │                                # Include: live_test.txt), ResultsStore (timestamped run folders), ProcessRunner,
 │                                # ApoPresetFile (the in-repo APO's apo_preset.json: install / remove, never delete),
+│                                # ApoSession (that file saved aside / flat / restored: the Windows APO engine's session),
 │                                # IpcClient (IDaemonClient: eq-daemon's JSON lines), DialogService,
 │                                # LiveTestSettings (+ LiveTestSafety level caps, ToolLocator)
 │                                # DaemonHost (IDaemonHost: start / stop eq-daemon), DaemonApply (a preset to the daemon),
@@ -301,7 +302,7 @@ English paths below; every file has a Polish twin under `docs/pl/`.
   sample. The EQ is now a member (`Equalizer::m_eq`) and `m_gain` defaults to
   `1.0f`. Keep it that way: **don't reintroduce a function-local `static` for
   DSP state here** (it is also process-wide shared state across instances —
-  latent today, since `u32MaxInstances` is 1, but the wrong shape). Note
+  live since `u32MaxInstances` became unlimited, one instance per stream). Note
   `m_eq` brought a constraint the two separate statics did not have:
   `LockForProcess()`'s `m_eq.Prepare()` reallocates buffers `APOProcess()`
   reads, so **don't add on-the-fly reconfiguration here** without fencing the
@@ -607,8 +608,9 @@ English paths below; every file has a Polish twin under `docs/pl/`.
   `EQGUI_DAEMON` so `IpcClientTests` and `test_daemon_ipc.py` run the real
   daemon with `--no-audio` (no device opened).
 - **The GUI's Measure & Test tab tests eq-daemon by default** (since
-  2026-12-04; Equalizer APO is the other choice: section 6, "Engine under
-  test"; `LiveTestSettings.Engine`). Every curve applied to the daemon is
+  2026-12-04; Equalizer APO is the other choice: section 2, "Engine under
+  test and test session", above the level check that plays through it;
+  `LiveTestSettings.Engine`). Every curve applied to the daemon is
   saved as `daemon_preset.json` **beside the settings file** (so a test's
   lands in its `TempDir`); **Start eq-daemon at sign-in** writes the HKCU
   Run key through `IAutostart` (tests: `FakeAutostart`, never the real
@@ -617,8 +619,21 @@ English paths below; every file has a Polish twin under `docs/pl/`.
   the output device is the daemon's source and the picked DAC its sink;
   Start session launches it bypassed (`set_enabled false`), Apply sends the
   curve's version-2 preset (`--preset` next to the config) through
-  `DaemonApply`, Restore stops it, and Equalizer APO's folder is not
-  touched. `DaemonEngineTests` pin that with a fake `IDaemonHost`.
+  `DaemonApply`, End test session stops it. **Equalizer APO is bypassed
+  for a daemon session too** (`EqApoSession`: backup + empty
+  `live_test.txt`, put back at the end): it equalises every device it is
+  on, so a profile left on equalised the daemon's DAC on top of the curve
+  under test (2026-12-12) -- don't go back to leaving its folder alone.
+  Switching the engine mid-session asks to end the session
+  (`SwitchEngineAsync`); the drop-down is put back by a *posted*
+  `RaisePropertyChanged` (Avalonia ignores one raised inside the setter its
+  binding is calling). `DaemonEngineTests` pin that with a fake `IDaemonHost`.
+  The third engine is **Windows APO** (this repo's `Equalizer.dll`,
+  `IsWinApoEngine`, settings `"winapo"`): `ApoSession` saves
+  `apo_preset.json` aside (or a `.none` marker) and writes a flat preset,
+  Apply writes the curve's preset (FIR rate checked), End puts the original
+  back; Equalizer APO is bypassed with it. `WinApoEngineTests`, presets in a
+  `TempDir` (`ApoPresetPath`), `ApoRegistered` faked.
 - **macOS and other platforms skip the `eq-daemon` target** (no CoreAudio
   backend exists), with a message rather than a configure-time failure.
 - **`daemon/pipewire_backend.cpp` is only proven against PipeWire 1.0.5.**
@@ -719,6 +734,14 @@ English paths below; every file has a Polish twin under `docs/pl/`.
   `unresolved external symbol CLSID_Equalizer` (plus the constructor and
   `GetRegistrationProperties`). A full `/t:Rebuild` could succeed while the
   next incremental build failed — easy to misdiagnose as a stale-object fluke.
+- **The APO registers no instance limit and the must-match flags — keep
+  both.** In the SFX slot the engine makes one instance per stream; with
+  `u32MaxInstances = 1` a second stream could not open (Spotify on the
+  MAYA44, 2026-12-14), and with `APO_FLAG_NONE` the engine may pair a
+  44.1 kHz input with a 48 kHz output for the APO to convert, which
+  `APOProcess()` (frame for frame) does not: crackle. `LockForProcess()`
+  also refuses a differing output. The catalog only changes on `regsvr32`,
+  so a registration change needs uninstall + install. `ARCHITECTURE.md` §7.8.
 - **Endpoint APO registry keys: `{d04e05a6…}` lists APOs, `{d3993a3f…}`
   lists processing modes.** Under an endpoint's `FxProperties`,
   `{d04e05a6-594b-4fb6-a80d-01af5eed7d1d},5/6/7` are the legacy SFX/MFX/EFX

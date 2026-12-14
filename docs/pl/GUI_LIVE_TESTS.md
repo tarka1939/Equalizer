@@ -40,12 +40,17 @@ GUI ich pilnuje, a `GUI.Tests` je utrwala:
     dołączany zaczyna jako bypass.
   - Każde Apply albo krok loopbacku zapisuje tylko `live_test.txt`, a potem
     czeka 3 s, aż Equalizer APO go przeładuje.
-  - **Restore config.txt** przywraca oryginał.
-  - **Zawsze naciśnij Restore przed wyjściem.**
-- **Z eq-daemon jako silnikiem config.txt nie jest w ogóle ruszany.**
+  - **End test session** przywraca oryginał.
+  - **Zawsze naciśnij End test session przed wyjściem.**
+- **Z eq-daemon albo Windows APO jako silnikiem config.txt jest obchodzony tak samo.**
   Start session uruchamia `eq-daemon` (po potwierdzeniu, które wymienia
-  źródło i przetwornik) z obejściem; **Restore / stop eq-daemon** go
-  zatrzymuje, podobnie jak zamknięcie GUI.
+  źródło i przetwornik) z obejściem i, jeśli Equalizer APO jest
+  zainstalowany, robi kopię `config.txt` i kieruje go na pusty
+  `live_test.txt`: Equalizer APO korektuje każde urządzenie, na którym jest
+  zainstalowany, więc pozostawiony włączony profil korektował przetwornik
+  demona dodatkowo, na wierzchu testowanej krzywej (wykryte w teście na
+  żywo, 2026-12-12). **End test session** zatrzymuje demona i przywraca
+  `config.txt`; zamknięcie GUI zatrzymuje tylko demona.
 - **Cancel / stop** (prawy dolny róg) zabija działające narzędzie, a z nim
   odtwarzanie.
 
@@ -72,24 +77,24 @@ GUI ich pilnuje, a `GUI.Tests` je utrwala:
 | # | Krok | Przycisk | Na co patrzeć |
 |---|---|---|---|
 | 1 | Urządzenia | **Refresh devices** (nic nie gra) | Wybierz urządzenie odtwarzające (DAC), mikrofon i urządzenie loopbacku. Pokazane są częstotliwości miksu; wyjście i mikrofon powinny mieć te same. |
-| 2 | Kalibracja mikrofonu | **...** obok *Mic calibration* | Status pokazuje liczbę punktów. Komora bezechowa usuwa pomieszczenie, a nie mikrofon: bez kalibracji wynik koryguje mikrofon + głośnik. |
-| 3 | Poziom | Suwak na −30, potem **Level check** | Szczyt i SNR, poziom w czasie i widmo tego, co słyszał mikrofon (sweep na tle ciszy przed nim). Podnoś poziom małymi krokami, tylko jeśli SNR jest słaby. Najpierw sprawdź wzmocnienie wzmacniacza. |
-| 4 | Sesja | **Start test session** | Status pokazuje `live_test.txt: bypass`. |
+| 2 | Silnik i sesja | Engine under test, potem **Start test session** | Status pokazuje `live_test.txt: bypass` (eq-daemon: działa, obejście, a Equalizer APO obejście). Wybierany najpierw, bo kontrola poziomu i każdy pomiar grają przez niego. |
+| 3 | Kalibracja mikrofonu | **...** obok *Mic calibration* | Status pokazuje liczbę punktów. Komora bezechowa usuwa pomieszczenie, a nie mikrofon: bez kalibracji wynik koryguje mikrofon + głośnik. |
+| 4 | Poziom | Suwak na −30, potem **Level check** | Szczyt i SNR, poziom w czasie i widmo tego, co słyszał mikrofon (sweep na tle ciszy przed nim). Podnoś poziom małymi krokami, tylko jeśli SNR jest słaby. Najpierw sprawdź wzmocnienie wzmacniacza. |
 | 5 | L3.1 Przed | Kanał *L then R* (*L, R, RL, RR* w interfejsie 4-kanałowym), nagrania 3, **Measure BEFORE** | Powtarzalność PASS: rozrzut ≤ 0,1 dB powyżej 100 Hz. Przestaw mikrofon, gdy GUI o to poprosi. Każde nagranie zaczyna się od 2 s ciszy (zachowaj ciszę): raport pokazuje widmo każdego nagrania na jej tle, stosunek sygnał-szum dla każdego nagrania i odpowiedź impulsową; poniżej 10 dB SNR jest martwa strefa, której auto-EQ nie koryguje. **Silence (s)** i **Noise threshold (dB SNR)** nad przyciskiem ustawiają jedno i drugie (0 = bez martwych stref); próg stosują też Generate curve i auto-EQ w karcie EQ. |
 | 6 | (opcjonalnie) Metody | **Compare methods**: sweep / MLS / szum | Nałożenie, różnica od sweepu, widmo każdej metody przy mikrofonie na tle jej ciszy i koherencja dla szumu. Tylko informacyjnie: bez progu zaliczenia. |
-| 7 | Krzywa | Tryb **Parametric filters** (domyślny), **Correct: Whole range**, **Generate curve + predicted response** | Wykres przewidywany i RMS. Dla L3.2 i L3.4 uruchom to też raz w trybie **Graphic**. **Correct** ma domyślnie 20-300 Hz (poniżej obszaru przejściowego pomieszczenia); kryteria L3 oceniają 125 Hz-16 kHz, więc naciśnij dla nich **Whole range**. **Hybrid**, **FIR** i **Inverse** to tryby FIR z zakładki EQ (`autoeq`); dopasowują jedną krzywą, więc potrzebują jednego kanału 'before'. Opcjonalnie: **Target / house curve file** (linie `Hz dB`) zamiast płaskiej; przewidywanie, auto-EQ w zakładce EQ i porównanie AFTER mierzą wtedy odchylenie od niej, a Harman jest pomijany. |
-| 8 | Zastosowanie | **Apply curve** | `live_test.txt: curve ...`. |
+| 7 | Krzywa | Tryb **Parametric filters** (domyślny), **Correct: Whole range**, **Generate curve + predicted response** | Wykres przewidywany i RMS. Dla L3.2 i L3.4 uruchom to też raz w trybie **Graphic**. **Correct** ma domyślnie 20-300 Hz (poniżej obszaru przejściowego pomieszczenia); kryteria L3 oceniają 125 Hz-16 kHz, więc naciśnij dla nich **Whole range**. **Hybrid**, **FIR** i **Inverse** to tryby FIR z zakładki EQ (`autoeq`); dopasowują jedną krzywą, więc potrzebują jednego kanału 'before'. Opcjonalnie: **Target / house curve file** (linie `Hz dB`) zamiast płaskiej; przewidywanie, auto-EQ w zakładce EQ i porównanie AFTER mierzą wtedy odchylenie od niej, a Harman jest pomijany. Pod **Harman target** jest suwak **Blend**: 0 = płaska, 1 = pełna krzywa Harmana dla pomieszczenia (domyślnie od 2026-12-10; wcześniej GUI wysyłało domyślne 0,5 eq-curvegen, nie pokazując tego). Przewidywanie i porównanie AFTER wciąż oceniają krzywą Harmana względem płaskiej. |
+| 8 | Zastosowanie | **Apply curve** (sekcja 6, pod Generate curve) | *Applied now: curve ...*. **Take the curve off (bypass)** obok zdejmuje krzywą, a sesja trwa dalej (odsłuch A/B, nowe 'before'); Start test session tylko rozpoczyna sesję, od razu w obejściu. |
 | 9 | Kontrola L2.2 (opcjonalnie) | **Generated curve** (wiersz loopbacku) | Maks. błąd ≤ 0,25 dB: krzywa naprawdę jest w torze audio. |
 | 10 | L3.2–L3.5 Po | **Measure AFTER + compare** | Tabela kryteriów. L3.4 porównuje z ostatnim wynikiem graficznym, więc najpierw wykonaj kroki 7–10 w trybie graficznym. |
 | 11 | Zakładka EQ (opcjonalnie) | zob. niżej | Dostrajanie na ucho na wierzchu auto-EQ. |
-| 12 | Koniec | **Restore config.txt** | Status mówi, że sesja jest nieaktywna. |
+| 12 | Koniec | **End test session** | Status mówi, że sesja jest nieaktywna. |
 
 Przyciski loopbacku (L2.1–L2.4) też potrzebują sesji testowej. L2.3n to
 kontrola negatywna i **ma nie przejść**.
 
 ## Silnik pod testem: Equalizer APO albo eq-daemon
 
-**Measure & Test → 6. Engine under test** wybiera, czym krzywa jest
+**Measure & Test → 2. Engine under test and test session** wybiera, czym krzywa jest
 stosowana ([`LIVE_TEST_PLAN.md`](LIVE_TEST_PLAN.md) L7 dla eq-daemon).
 eq-daemon jest domyślny od 2026-12-04; plik ustawień zapisany wcześniej
 zachowuje silnik, który wskazuje.
@@ -99,16 +104,32 @@ zachowuje silnik, który wskazuje.
 | Dokąd idzie krzywa | `live_test.txt` (przez `config.txt` sesji) | przez potok nazwany, jako preset w wersji 2 zapisany obok konfiguracji |
 | Urządzenie wyjściowe (krok 1) | przetwornik | **źródło** demona: to, co tam gra, jest korektowane. Urządzenie, którego nikt nie słucha, najlepiej wirtualny kabel |
 | Przetwornik | urządzenie wyjściowe | **eq-daemon renders to** (musi się różnić od urządzenia wyjściowego) |
-| Start session | kopia `config.txt`, include z obejściem | uruchamia `eq-daemon` z obejściem, czeka, aż zgłosi `running` |
+| Start session | kopia `config.txt`, include z obejściem | uruchamia `eq-daemon` z obejściem, czeka, aż zgłosi `running`; Equalizer APO, jeśli zainstalowany, w obejściu jak w drugiej kolumnie |
 | Bypass / Apply | przepisuje `live_test.txt` | `set_enabled false` / preset, potem `set_enabled true` |
 | Kontrola loopbackiem | nagrywa loopback przetwornika | gra na źródło, nagrywa loopback przetwornika, ocenia go względem presetu; nagranie z underrunem albo overrunem jest powtarzane |
-| Restore | przywraca `config.txt` | zatrzymuje `eq-daemon`; demon, którego nie uruchomił, działa dalej z zapisaną krzywą |
+| End test session | przywraca `config.txt` | zatrzymuje `eq-daemon` (demon, którego nie uruchomił, działa dalej z zapisaną krzywą) i przywraca `config.txt` |
 
+- **Windows APO** (od 2026-12-14) to trzeci silnik: `Equalizer.dll` z tego
+  repozytorium, zainstalowany na urządzeniu wyjściowym przez
+  `installer\install_apo.ps1`. Start session kopiuje jego preset
+  (`%ProgramData%\SystemEqualizer\apo_preset.json`) do
+  `apo_preset.json.pre-live-test` (albo zapisuje, że go nie było) i zapisuje
+  płaski; Apply zapisuje preset krzywej w wersji 2 (FIR o innej
+  częstotliwości niż częstotliwość miksu urządzenia jest odrzucany, bo APO by
+  go odrzuciło); End test session przywraca oryginał, a ostatni preset sesji
+  zostawia w folderze przebiegu `winapo-session-end`. Equalizer APO też jest
+  na czas sesji w obejściu: instalator zajmuje tylko slot strumienia, więc
+  Equalizer APO działa dalej w pozostałych. Loopback: L2.1 (płasko) i
+  zastosowana krzywa, oceniana względem jej presetu; pozostałe kontrole L2
+  sprawdzają składnię Equalizer APO.
 - **Buffer (ms)** to docelowe opóźnienie demona między dwoma zegarami
   (domyślnie 40). Zwiększ je, jeśli w logu rosną `underruns`.
 - Rozwijany **eq-daemon log** pokazuje, co wypisał: urządzenia,
   częstotliwość, odmowy.
-- Silnika nie da się zmienić w trakcie aktywnej sesji; najpierw Restore.
+- Zmiana silnika w trakcie sesji najpierw pyta o jej zakończenie
+  (zatrzymanie demona, przywrócenie `config.txt`), potem przełącza; po
+  odmowie nic się nie zmienia. Wcześniej była odrzucana, a lista pokazywała
+  już nowy silnik.
 - **Apply to eq-daemon** z karty EQ wysyła do tego samego demona, włącza
   jego EQ, a w sesji demona staje się krzywą, z którą porównuje **Measure
   AFTER**.
@@ -124,7 +145,7 @@ zachowuje silnik, który wskazuje.
   wyjściem Windows.
 - Jeśli po naciśnięciu **Start test session** demon już działa
   (uruchomiony przy logowaniu), sesja pyta, czy go użyć, zamiast
-  uruchamiać drugi: na czas pomiarów jest w obejściu, a **Restore** oddaje
+  uruchamiać drugi: na czas pomiarów jest w obejściu, a **End test session** oddaje
   go z zapisaną krzywą, nadal działającego. Jego trasy nie da się z niego
   odczytać, więc upewnij się, że to ta wybrana wyżej.
 

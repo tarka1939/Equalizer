@@ -78,7 +78,36 @@
                 <TextBlock Classes="Note" Text="Channels are detected: the speaker positions offered follow what the playback device opens with (press Refresh devices after changing it in Windows). The level check shows every input's peak."/>
                 <TextBlock Classes="Note" Text="Mix rates are shown in brackets; playback and microphone should match (the tools resample nothing)."/>
 
-                <TextBlock Classes="Head" Text="2. Microphone calibration"/>
+                <TextBlock Classes="Head" Text="2. Engine under test and test session"/>
+                <TextBlock Classes="Note" Text="Choose it first: the level check and every measurement play through it. Changing it during a session offers to end the session."/>
+                <ComboBox ItemsSource="{Binding EngineOptions}" SelectedIndex="{Binding EngineIndex}" HorizontalAlignment="Stretch"
+                          ToolTip.Tip="Equalizer APO: curves go to its config.txt through live_test.txt. eq-daemon: the output device above is the daemon's source (what plays there is equalised) and the DAC below is where it is heard. Windows APO: this repo's Equalizer.dll on the output device (installer\install_apo.ps1); curves go to its apo_preset.json."/>
+                <TextBlock Classes="Note" IsVisible="{Binding IsWinApoEngine}"
+                           Text="The output device above must be the one the APO is installed on (installer\install_apo.ps1, elevated). Equalizer APO is bypassed for the session too, since the installer leaves it in the device's other slots."/>
+                <StackPanel IsVisible="{Binding IsDaemonEngine}" Spacing="4">
+                    <TextBlock Text="eq-daemon renders to (the DAC; must differ from the output device)"/>
+                    <ComboBox ItemsSource="{Binding OutputDevices}" SelectedItem="{Binding SelectedSink}" HorizontalAlignment="Stretch"/>
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                        <TextBlock Text="Buffer (ms)" VerticalAlignment="Center"/>
+                        <NumericUpDown Value="{Binding DaemonLatencyMs}" Minimum="5" Maximum="2000" Increment="10" FormatString="0" Width="120"/>
+                    </StackPanel>
+                    <CheckBox Content="Start eq-daemon at sign-in (this routing, the last curve applied)"
+                              IsChecked="{Binding StartsAtSignIn, Mode=OneWay}" Command="{Binding SignInCommand}"
+                              ToolTip.Tip="Adds eq-daemon to your user's Run key: at every sign-in it equalises the output device above onto this DAC, with the curve last applied to it. Untick to remove."/>
+                    <TextBlock Classes="Note" Text="{Binding SignInStatus}"/>
+                </StackPanel>
+                <TextBlock Classes="Note" Text="{Binding SessionStatus}"/>
+                <WrapPanel>
+                    <Button Content="Start test session" Command="{Binding StartSessionCommand}" Margin="0,2,4,2"
+                            ToolTip.Tip="Starts the engine with nothing applied (bypass): Equalizer APO's config.txt is backed up and pointed at an empty live_test.txt; eq-daemon is started (or a running one taken over) with its EQ off; the Windows APO's apo_preset.json is saved aside and made flat. With eq-daemon or the Windows APO, Equalizer APO, if installed, is bypassed the same way so it does not equalise on top."/>
+                    <Button Content="End test session" Command="{Binding RestoreCommand}" Background="#4E2B2B" Margin="0,2,4,2"
+                            ToolTip.Tip="Puts config.txt back from its backup, stops eq-daemon (a daemon that was already running is handed back with its saved curve), and puts the Windows APO's own preset back."/>
+                </WrapPanel>
+                <Expander Header="eq-daemon log" IsVisible="{Binding IsDaemonEngine}">
+                    <TextBox Text="{Binding DaemonLog, Mode=OneWay}" IsReadOnly="True" FontFamily="Consolas" MaxHeight="160" TextWrapping="NoWrap"/>
+                </Expander>
+
+                <TextBlock Classes="Head" Text="3. Microphone calibration"/>
                 <Grid ColumnDefinitions="*,Auto,Auto">
                     <TextBox Text="{Binding MicCalPath}" Watermark="(none) .txt / .frd, 'Hz dB' per line"/>
                     <Button Grid.Column="1" Content="..." Command="{Binding BrowseMicCalCommand}"/>
@@ -87,7 +116,7 @@
                 <TextBlock Classes="Note" Text="{Binding MicCalStatus}"/>
                 <TextBlock Classes="Note" Text="{Binding AnechoicNote}" Foreground="#C0A060"/>
 
-                <TextBlock Classes="Head" Text="3. Level and channel"/>
+                <TextBlock Classes="Head" Text="4. Level and channel"/>
                 <Slider Minimum="{Binding MinLevelDb}" Maximum="{Binding MaxLevelDb}"
                         Value="{Binding LevelDb}" SmallChange="1" LargeChange="3"
                         TickFrequency="1" IsSnapToTickEnabled="True"/>
@@ -99,7 +128,7 @@
                 </Grid>
                 <Button Classes="Play" Content="Level check (one quiet sweep)" Command="{Binding LevelCheckCommand}"/>
 
-                <TextBlock Classes="Head" Text="4. Acoustic measurement (L3)"/>
+                <TextBlock Classes="Head" Text="5. Acoustic measurement (L3)"/>
                 <Grid ColumnDefinitions="Auto,*" Margin="0,2">
                     <TextBlock Text="Method " VerticalAlignment="Center"/>
                     <ComboBox Grid.Column="1" ItemsSource="{Binding MethodNames}" SelectedIndex="{Binding MethodIndex}" HorizontalAlignment="Stretch"/>
@@ -143,7 +172,7 @@
                 <Button Classes="Play" Content="Measure BEFORE (bypass)" Command="{Binding MeasureBeforeCommand}"/>
                 <TextBlock Classes="Note" Text="{Binding BeforeStatus}"/>
 
-                <TextBlock Classes="Head" Text="5. Correction"/>
+                <TextBlock Classes="Head" Text="6. Correction"/>
                 <Grid ColumnDefinitions="Auto,*" Margin="0,2">
                     <TextBlock Text="Mode " VerticalAlignment="Center"/>
                     <ComboBox Grid.Column="1" ItemsSource="{Binding Modes}" SelectedIndex="{Binding ModeIndex}" HorizontalAlignment="Stretch"/>
@@ -185,6 +214,13 @@
                     <NumericUpDown Grid.Column="1" Value="{Binding MaxGainDb}" Minimum="1" Maximum="20" Increment="1"/>
                 </Grid>
                 <CheckBox Content="Harman target (off = flat; L3 criteria assume flat)" IsChecked="{Binding Harman}"/>
+                <Grid ColumnDefinitions="Auto,*,Auto" Margin="24,0,0,2" IsEnabled="{Binding Harman}"
+                      ToolTip.Tip="How far the target goes from flat toward the Harman in-room curve (Olive et al. 2013, trained listeners; about +3.8 dB at 50 Hz and -5 dB at 10 kHz against 1 kHz at full). 1 = the full curve (default); eq-curvegen's own default is 0.5. The EQ tab's auto-EQ uses it too.">
+                    <TextBlock Text="Blend " VerticalAlignment="Center"/>
+                    <Slider Grid.Column="1" Minimum="0" Maximum="1" Value="{Binding HarmanBlend}"
+                            SmallChange="0.05" LargeChange="0.25" TickFrequency="0.05" IsSnapToTickEnabled="True"/>
+                    <TextBlock Grid.Column="2" Classes="Mono" Text="{Binding HarmanBlendText}" MinWidth="120" Margin="8,0,0,0" VerticalAlignment="Center"/>
+                </Grid>
                 <TextBlock Text="Target / house curve file (instead of flat or Harman)"/>
                 <Grid ColumnDefinitions="*,Auto,Auto">
                     <TextBox Text="{Binding TargetPath}" Watermark="(none) .txt / .frd, 'Hz dB' per line (REW format)"/>
@@ -196,31 +232,13 @@
                 <Button Content="Generate curve + predicted response" Command="{Binding GenerateCurveCommand}"/>
                 <TextBlock Classes="Note" Text="{Binding CurveStatus}"/>
 
-                <TextBlock Classes="Head" Text="6. Engine under test"/>
-                <ComboBox ItemsSource="{Binding EngineOptions}" SelectedIndex="{Binding EngineIndex}" HorizontalAlignment="Stretch"
-                          ToolTip.Tip="Equalizer APO: curves go to its config.txt through live_test.txt. eq-daemon: the output device above is the daemon's source (what plays there is equalised) and the DAC below is where it is heard."/>
-                <StackPanel IsVisible="{Binding IsDaemonEngine}" Spacing="4">
-                    <TextBlock Text="eq-daemon renders to (the DAC; must differ from the output device)"/>
-                    <ComboBox ItemsSource="{Binding OutputDevices}" SelectedItem="{Binding SelectedSink}" HorizontalAlignment="Stretch"/>
-                    <StackPanel Orientation="Horizontal" Spacing="8">
-                        <TextBlock Text="Buffer (ms)" VerticalAlignment="Center"/>
-                        <NumericUpDown Value="{Binding DaemonLatencyMs}" Minimum="5" Maximum="2000" Increment="10" FormatString="0" Width="120"/>
-                    </StackPanel>
-                    <CheckBox Content="Start eq-daemon at sign-in (this routing, the last curve applied)"
-                              IsChecked="{Binding StartsAtSignIn, Mode=OneWay}" Command="{Binding SignInCommand}"
-                              ToolTip.Tip="Adds eq-daemon to your user's Run key: at every sign-in it equalises the output device above onto this DAC, with the curve last applied to it. Untick to remove."/>
-                    <TextBlock Classes="Note" Text="{Binding SignInStatus}"/>
-                </StackPanel>
-                <TextBlock Classes="Note" Text="{Binding SessionStatus}"/>
+                <TextBlock Classes="Note" Text="{Binding AppliedStatus}"/>
                 <WrapPanel>
-                    <Button Content="Start test session (bypass)" Command="{Binding StartSessionCommand}" Margin="0,2,4,2"/>
-                    <Button Content="Apply curve" Command="{Binding ApplyCurveCommand}" Margin="0,2,4,2"/>
-                    <Button Content="Bypass" Command="{Binding BypassCommand}" Margin="0,2,4,2"/>
-                    <Button Content="Restore config.txt / stop eq-daemon" Command="{Binding RestoreCommand}" Background="#4E2B2B" Margin="0,2,4,2"/>
+                    <Button Content="Apply curve" Command="{Binding ApplyCurveCommand}" Margin="0,2,4,2"
+                            ToolTip.Tip="Puts the generated curve into the engine under test (needs a test session, step 2)."/>
+                    <Button Content="Take the curve off (bypass)" Command="{Binding BypassCommand}" Margin="0,2,4,2"
+                            ToolTip.Tip="Removes the applied curve and keeps the session running: the engine passes the sound through unchanged, as right after Start test session. For an A/B listen or a fresh 'before'."/>
                 </WrapPanel>
-                <Expander Header="eq-daemon log" IsVisible="{Binding IsDaemonEngine}">
-                    <TextBox Text="{Binding DaemonLog, Mode=OneWay}" IsReadOnly="True" FontFamily="Consolas" MaxHeight="160" TextWrapping="NoWrap"/>
-                </Expander>
                 <Button Classes="Play" Content="Measure AFTER + compare (L3.2-L3.5)" Command="{Binding MeasureAfterCommand}"/>
 
                 <TextBlock Classes="Head" Text="7. Digital loopback (L2)"/>

@@ -1536,6 +1536,41 @@ default. Moving towards the intended default, in order:
    less). Measuring each speaker on its own (`--channel-input L=... R=...`)
    belongs with it: both speakers playing at once add their own
    position-dependent interference.
+5. **A recording from another device.** *An idea, not started.* A
+   Measure & Test step that takes a WAV recorded on a separate device
+   (a phone, a handheld recorder) while the program played its takes, and
+   turns it into the same IRs and report a connected mic gives. It was done
+   by hand once (2026-12-12; scripts, not code in the repo): a phone at the
+   room5 position, Easy Voice Recorder with processing off, 48 kHz, while
+   the GUI played MLS at -33 dBFS on L then R. What the step needs, all
+   found doing that:
+   - **Locating the takes.** Resample to the played rate, then find each
+     take's onset by level (20 dB above the room) and refine by
+     cross-correlation within +-0.3 s. Correlation alone is not enough:
+     the MLS is periodic and L and R play the same sequence, so it locks
+     onto the wrong period or the wrong channel's take.
+   - **Drift from the windows that agree.** `capture.recover_ir` refused
+     every take (`excitation.timing` saw jumps of ~3800 samples): a few
+     windows at a take's edges correlate with nothing. Fitting the line
+     only through windows near the median lag, then dropping outliers
+     (8 samples), gave -58 to -69 ppm with a residual of 1-4 samples.
+   - **Screening the MLS periods.** In several takes one of the three
+     averaged periods disagreed with the other two (> -10 dB from their
+     median IR), and in one take none agreed. Averaging only the agreeing
+     periods, and dropping a take with none, left five of six takes,
+     repeatable within 0.66 dB above 100 Hz (the laptop's room5 takes:
+     0.18 dB).
+   - **The SNR sidecar** from the 2 s before each take, as `capture` writes.
+
+   Result: about 50 dB SNR (the laptop mic: 9-32 dB). From 100 Hz to
+   4 kHz it agreed with the laptop's room5 'before' to 2.8 dB RMS, about
+   the same as room4 against room5 (2.9 dB). Below 40 Hz the phone read
+   about 12 dB lower (the phone's own low cut, below the app) and above
+   4 kHz 10-20 dB higher (MEMS treble rise against a laptop array's
+   roll-off). Neither mic is a reference, so the step would not settle
+   which is right; a calibrated measurement mic (`--mic-cal`) is still
+   what does. What it would add is a second, independent mic and a far
+   better SNR.
 
 ## 7. Known issues and discrepancies
 
@@ -1595,9 +1630,9 @@ project's own (currently non-functional) APO.
 **Fixed.** The EQ is now a single member, `Equalizer::m_eq`, that
 `LockForProcess()` prepares and configures and `APOProcess()` runs audio
 through. A function-local static was also process-wide shared state across
-every `Equalizer` instance; that is latent rather than active today, since
-`GetRegistrationProperties()` reports `u32MaxInstances = 1`, but a member is
-the right shape regardless.
+every `Equalizer` instance. That was latent while
+`GetRegistrationProperties()` reported `u32MaxInstances = 1`; since §7.8 the
+APO has one instance per stream, so per-instance state is required.
 
 One constraint this introduces, documented on the member's declaration:
 `m_eq.Prepare()` resizes each `Biquad`'s per-channel state vector, so it
@@ -1730,6 +1765,34 @@ Pinned by `ClassFactory_CreateInstance_SupportsAggregation` and
 the refusal: they check delegation of `AddRef`/`QueryInterface` to the outer
 object, COM identity, that the inner unknown owns the lifetime, and
 `DllCanUnloadNow()`.
+
+### 7.8 One instance, and no rule that input and output match: streams refused and played at the wrong rate (FIXED in code, 2026-12-14; not yet reinstalled)
+
+Found in everyday use, with the APO installed on the MAYA44 USB by
+`installer/install_apo.ps1` (stream-effect slot `,5`): Spotify would not play
+and Windows' notification sounds crackled. Neither Windows' audio logs nor a
+crash showed anything; the APO catalog did. Every other APO on that endpoint
+(Equalizer APO, Windows' own) registers `MaxInstances = 0xFFFFFFFF` and
+`Flags = 0xD`; ours registered `1` and `0`.
+
+- **`u32MaxInstances = 1`.** The stream-effect (SFX) slot processes each
+  stream before the mix, with an instance per stream. With a limit of one,
+  only the first stream got one, and a second one at the same time could not
+  be opened.
+- **`APO_FLAG_NONE`.** Without `APO_FLAG_FRAMESPERSECOND_MUST_MATCH` /
+  `SAMPLESPERFRAME_MUST_MATCH` the engine may connect an input and an output
+  of different rates and leave the conversion to the APO. `APOProcess()`
+  copies frame for frame, so such a stream plays at the wrong rate and runs
+  its buffer dry: crackle.
+
+**Fixed:** no instance limit, the three must-match flags (not
+`APO_FLAG_INPLACE`: the output is a separate buffer), and `LockForProcess()`
+refuses an output whose rate or channel count differs from the input's.
+Pinned by `Registration_AllowsAnInstancePerStream_AndRequiresMatchingFormats`
+and `LockForProcess_RefusesAnOutputAtAnotherRateOrChannelCount`. The
+catalog is written by `regsvr32`, so the fix takes effect only after
+`uninstall_apo.ps1` and `install_apo.ps1` again; it has not been listened to
+on the MAYA44 yet.
 
 ---
 
