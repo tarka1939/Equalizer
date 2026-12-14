@@ -448,15 +448,18 @@ STDMETHODIMP Equalizer::GetRegistrationProperties(APO_REG_PROPERTIES** ppRegProp
     props->u32MaxInputConnections = 1;
     props->u32MinOutputConnections = 1;
     props->u32MaxOutputConnections = 1;
-    // Input and output must share rate, channel count and sample size: this
-    // APO filters, it does not convert, and APOProcess() writes as many
-    // frames as it reads. With APO_FLAG_NONE the engine may connect a 44.1 kHz
-    // input to a 48 kHz output, expecting the APO to resample; the copy then
-    // runs at the wrong rate and the stream crackles (Windows' notification
-    // sounds on the MAYA44, 2026-12-14). Equalizer APO registers 0xD (in place
-    // + the two rate / channel flags); not in place here (see APOProcess).
-    props->Flags = static_cast<APO_FLAG>(APO_FLAG_SAMPLESPERFRAME_MUST_MATCH |
-                                         APO_FLAG_FRAMESPERSECOND_MUST_MATCH |
+    // Input and output must share rate and sample size: this APO filters, it
+    // does not resample, and APOProcess() writes as many frames as it reads.
+    // With APO_FLAG_NONE the engine may connect a 44.1 kHz input to a 48 kHz
+    // output, expecting the APO to resample; the copy then runs at the wrong
+    // rate and the stream crackles (Windows' notification sounds on the
+    // MAYA44, 2026-12-14). The channel count may differ, and must be allowed
+    // to: in the stream slot the input is the stream's and the output the
+    // device's, so with SAMPLESPERFRAME_MUST_MATCH every stereo stream on the
+    // 4-channel MAYA44 failed to open (Spotify, the same day); APOProcess()
+    // maps the channels instead. Equalizer APO registers 0xD (in place + rate
+    // + sample size, no channel flag); not in place here (see APOProcess).
+    props->Flags = static_cast<APO_FLAG>(APO_FLAG_FRAMESPERSECOND_MUST_MATCH |
                                          APO_FLAG_BITSPERSAMPLE_MUST_MATCH);
 
     *ppRegProps = props;
@@ -516,6 +519,20 @@ void Equalizer::APOProcess(
     }
 
     const UINT32 channels = (m_channels != 0) ? m_channels : 2;
+    const UINT32 outChannels = (m_outChannels != 0) ? m_outChannels : channels;
+    // With the channel counts different, the EQ runs at the input's count into
+    // m_mixBuffer and is mapped to the output afterwards.
+    const bool mapped = outChannels != channels;
+    float* work = out;
+    if (mapped)
+    {
+        if (m_mixBuffer.size() < static_cast<size_t>(frameCount) * channels)
+        {
+            outConn->u32ValidFrameCount = 0;
+            return;
+        }
+        work = m_mixBuffer.data();
+    }
 
     // A BUFFER_SILENT input carries no samples to read: its contents are
     // undefined. Run silence through the EQ instead, so the filters' tail still
@@ -523,15 +540,17 @@ void Equalizer::APOProcess(
     const bool silentIn = inConn->u32BufferFlags == BUFFER_SILENT;
     if (silentIn)
     {
-        std::fill(out, out + static_cast<size_t>(frameCount) * channels, 0.0f);
-        in = out;
+        std::fill(work, work + static_cast<size_t>(frameCount) * channels, 0.0f);
+        in = work;
     }
 
     // m_eq is the same instance LockForProcess() prepared and configured --
     // see the note on its declaration in Equalizer.h for why this used to be
     // a function-local static and what that broke.
-    const UINT32 written = ApoDsp::ProcessBlock(in, out, frameCount, channels,
+    const UINT32 written = ApoDsp::ProcessBlock(in, work, frameCount, channels,
                                                 m_gain.load(std::memory_order_relaxed), m_eq);
+    if (mapped)
+        ApoDsp::MapChannels(work, channels, out, outChannels, written);
 
     outConn->u32ValidFrameCount = written;
     // This APO does not process in place (Flags = APO_FLAG_NONE), so the output
@@ -630,17 +649,19 @@ HRESULT Equalizer::LockForProcessChecked(UINT32 u32NumInputConnections, APO_CONN
     if (m_channels == 0)
         return APOERR_INVALID_CONNECTION_FORMAT;
 
-    // The output must be the input's format: APOProcess() copies frame for
+    // The output must be at the input's rate: APOProcess() writes frame for
     // frame. The registration flags ask the engine for that; refuse a lock
-    // that does not keep to it rather than play at the wrong rate.
+    // that does not keep to it rather than play at the wrong rate. The channel
+    // count may differ (the stream's in, the device's out): mapped per block.
     IAudioMediaType* outFmt = ppOutputConnections[0]->pFormat;
     const WAVEFORMATEX* owf = outFmt ? outFmt->GetAudioFormat() : nullptr;
     if (!owf || !IsFloat32Format(owf) || owf->nSamplesPerSec != wf->nSamplesPerSec ||
-        owf->nChannels != wf->nChannels)
+        owf->nChannels == 0)
     {
         Diagnostics::DebugLog(L"LockForProcess: output format differs from the input");
         return APOERR_FORMAT_NOT_SUPPORTED;
     }
+    m_outChannels = owf->nChannels;
 
     // Remember the frame capacity so APOProcess() can clamp to it.
     m_maxFrameCount = ppInputConnections[0]->u32MaxFrameCount;
@@ -648,12 +669,21 @@ HRESULT Equalizer::LockForProcessChecked(UINT32 u32NumInputConnections, APO_CONN
     if (outMaxFrames < m_maxFrameCount)
         m_maxFrameCount = outMaxFrames;
 
+    if (m_outChannels != m_channels)
+    {
+        try { m_mixBuffer.assign(static_cast<size_t>(m_maxFrameCount) * m_channels, 0.0f); }
+        catch (...) { return E_OUTOFMEMORY; }
+    }
+    else
+        m_mixBuffer.clear();
+
     m_sampleRate = wf->nSamplesPerSec;
     m_formatLocked = true;
 
     {
         wchar_t buf[256]{};
-        swprintf_s(buf, L"LockForProcess: sr=%lu ch=%hu bits=%hu", wf->nSamplesPerSec, wf->nChannels, wf->wBitsPerSample);
+        swprintf_s(buf, L"LockForProcess: sr=%lu ch=%hu out ch=%hu bits=%hu", wf->nSamplesPerSec, wf->nChannels,
+                   owf->nChannels, wf->wBitsPerSample);
         Diagnostics::DebugLog(buf);
         Diagnostics::AppendFileLine(Diagnostics::kDefaultLogPath, buf);
     }
@@ -684,6 +714,7 @@ HRESULT Equalizer::UnlockForProcess()
 	m_formatLocked = false;
 	m_maxFrameCount = 0;
 	m_channels = 0;
+	m_outChannels = 0;
 	return S_OK;
 }
 

@@ -734,13 +734,17 @@ English paths below; every file has a Polish twin under `docs/pl/`.
   `unresolved external symbol CLSID_Equalizer` (plus the constructor and
   `GetRegistrationProperties`). A full `/t:Rebuild` could succeed while the
   next incremental build failed — easy to misdiagnose as a stale-object fluke.
-- **The APO registers no instance limit and the must-match flags — keep
-  both.** In the SFX slot the engine makes one instance per stream; with
-  `u32MaxInstances = 1` a second stream could not open (Spotify on the
-  MAYA44, 2026-12-14), and with `APO_FLAG_NONE` the engine may pair a
-  44.1 kHz input with a 48 kHz output for the APO to convert, which
-  `APOProcess()` (frame for frame) does not: crackle. `LockForProcess()`
-  also refuses a differing output. The catalog only changes on `regsvr32`,
+- **The APO registers no instance limit, rate and sample size must-match,
+  and *not* channel count must-match — keep all three.** In the SFX slot the
+  engine makes one instance per stream; with `u32MaxInstances = 1` a second
+  stream could not open (Spotify on the MAYA44, 2026-12-14), and with
+  `APO_FLAG_NONE` the engine may pair a 44.1 kHz input with a 48 kHz output
+  for the APO to convert, which `APOProcess()` (frame for frame) does not:
+  crackle. `LockForProcess()` also refuses an output at another rate. But
+  the input is the stream's channels and the output the device's, so
+  `SAMPLESPERFRAME_MUST_MATCH` made every stereo stream on the 4-channel
+  MAYA44 fail; `APOProcess()` maps differing counts (`ApoDsp::MapChannels`,
+  through `m_mixBuffer`, sized in `LockForProcess()`). The catalog only changes on `regsvr32`,
   so a registration change needs uninstall + install. `ARCHITECTURE.md` §7.8.
 - **Endpoint APO registry keys: `{d04e05a6…}` lists APOs, `{d3993a3f…}`
   lists processing modes.** Under an endpoint's `FxProperties`,

@@ -205,6 +205,23 @@ void ProcessBlock_UnpreparedFilterBankIsPassthrough() {
 
 }  // namespace
 
+void MapChannels_StereoToFour_FrontCopied_RestSilent() {
+    const float in[] = {1, 2, 3, 4, 5, 6};                 // 3 stereo frames
+    float out[12];
+    for (float& v : out) v = 9.0f;
+    ApoDsp::MapChannels(in, 2, out, 4, 3);
+    const float want[] = {1, 2, 0, 0, 3, 4, 0, 0, 5, 6, 0, 0};
+    for (int k = 0; k < 12; ++k) CHECK(out[k] == want[k]);
+}
+
+void MapChannels_FourToStereo_KeepsTheFirstPair() {
+    const float in[] = {1, 2, 3, 4, 5, 6, 7, 8};           // 2 four-channel frames
+    float out[4] = {};
+    ApoDsp::MapChannels(in, 4, out, 2, 2);
+    const float want[] = {1, 2, 5, 6};
+    for (int k = 0; k < 4; ++k) CHECK(out[k] == want[k]);
+}
+
 int main() {
     RUN_TEST(ProcessBlock_ZeroFramesReturnsZeroAndTouchesNothing);
     RUN_TEST(ProcessBlock_UnityGainUnpreparedEqIsPassthrough);
@@ -216,6 +233,8 @@ int main() {
     RUN_TEST(ProcessBlock_MultiChannelInterleavedFrameCount);
     RUN_TEST(ProcessBlock_FilterBankMatchesTheTenBandEqWithinRounding);
     RUN_TEST(ProcessBlock_UnpreparedFilterBankIsPassthrough);
+    RUN_TEST(MapChannels_StereoToFour_FrontCopied_RestSilent);
+    RUN_TEST(MapChannels_FourToStereo_KeepsTheFirstPair);
 
     std::printf("\n%d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;

@@ -48,4 +48,16 @@ namespace ApoDsp
     {
         return Run(in, out, frameCount, channels, gain, eq);
     }
+
+    void MapChannels(const float* in, uint32_t inChannels, float* out, uint32_t outChannels,
+                     uint32_t frameCount) noexcept
+    {
+        for (uint32_t f = 0; f < frameCount; ++f)
+        {
+            const float* src = in + static_cast<size_t>(f) * inChannels;
+            float* dst = out + static_cast<size_t>(f) * outChannels;
+            for (uint32_t c = 0; c < outChannels; ++c)
+                dst[c] = c < inChannels ? src[c] : 0.0f;
+        }
+    }
 }
