@@ -35,4 +35,15 @@ namespace ApoDsp
                            uint32_t channels, float gain, DSP::FilterBank& eq) noexcept;
     uint32_t ProcessBlock(const float* in, float* out, uint32_t frameCount,
                            uint32_t channels, float gain, DSP::Equalizer10Band& eq) noexcept;
+
+    // Copies frameCount interleaved frames of inChannels into outChannels:
+    // channel c of the output is channel c of the input, and an output
+    // channel the input does not have is silent (a stereo stream on a 4-channel
+    // device plays on the front pair, as Windows' own upmix does without
+    // speaker fill); input channels past outChannels are dropped. In the
+    // stream slot the engine gives the APO the stream's channels in and the
+    // device's out (Spotify's stereo on the MAYA44, 2026-12-14).
+    // RT-safe. `in` and `out` must not overlap.
+    void MapChannels(const float* in, uint32_t inChannels, float* out, uint32_t outChannels,
+                     uint32_t frameCount) noexcept;
 }

@@ -37,6 +37,7 @@
 
 #include <array>
 #include <atomic>
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -858,20 +859,23 @@ void ApoProcess_ZeroInputConnectionsIsNoOp() {
 // engine may hand a 44.1 kHz input a 48 kHz output and expect us to resample
 // (notification sounds crackled). Both values are what Equalizer APO and
 // Windows' own APOs on that endpoint register.
-void Registration_AllowsAnInstancePerStream_AndRequiresMatchingFormats() {
+void Registration_AllowsAnInstancePerStream_AndRequiresMatchingRateAndSampleSize() {
     Equalizer eqObj;
     APO_REG_PROPERTIES* props = nullptr;
     CHECK(SUCCEEDED(eqObj.GetRegistrationProperties(&props)));
     if (!props) return;
     CHECK(props->u32MaxInstances == 0xFFFFFFFFu);
     CHECK((props->Flags & APO_FLAG_FRAMESPERSECOND_MUST_MATCH) != 0);
-    CHECK((props->Flags & APO_FLAG_SAMPLESPERFRAME_MUST_MATCH) != 0);
+    // The channel count may differ: in the stream slot it is the stream's in
+    // and the device's out, and with this flag every stereo stream on a
+    // 4-channel device failed to open (Spotify on the MAYA44, 2026-12-14).
+    CHECK((props->Flags & APO_FLAG_SAMPLESPERFRAME_MUST_MATCH) == 0);
     CHECK((props->Flags & APO_FLAG_BITSPERSAMPLE_MUST_MATCH) != 0);
     CHECK((props->Flags & APO_FLAG_INPLACE) == 0);   // APOProcess() writes a separate buffer
     CoTaskMemFree(props);
 }
 
-void LockForProcess_RefusesAnOutputAtAnotherRateOrChannelCount() {
+void LockForProcess_RefusesAnOutputAtAnotherRate_ButNotAnotherChannelCount() {
     FakeMediaType in48(2, 48000), out44(2, 44100), out1ch(1, 48000), out48(2, 48000);
     auto lock = [&](FakeMediaType& in, FakeMediaType& out) {
         APO_CONNECTION_DESCRIPTOR inDesc{};
@@ -888,8 +892,64 @@ void LockForProcess_RefusesAnOutputAtAnotherRateOrChannelCount() {
         return hr;
     };
     CHECK(lock(in48, out44) == APOERR_FORMAT_NOT_SUPPORTED);
-    CHECK(lock(in48, out1ch) == APOERR_FORMAT_NOT_SUPPORTED);
+    CHECK(SUCCEEDED(lock(in48, out1ch)));
     CHECK(SUCCEEDED(lock(in48, out48)));
+}
+
+void ApoProcess_StereoIntoFourChannels_EqualisesTheFrontPair_AndSilencesTheRest() {
+    // The stream slot on the 4-channel MAYA44: Spotify's stereo in, the
+    // device's four channels out. The default curve's +3 dB at 62 Hz must
+    // reach both front channels, and the two the stream does not have must
+    // be silent, not garbage from an unwritten buffer.
+    const DWORD sr = 48000;
+    const UINT32 frames = 4096;
+    FakeMediaType in2(2, sr), out4(4, sr);
+    APO_CONNECTION_DESCRIPTOR inDesc{};
+    inDesc.Type = APO_CONNECTION_BUFFER_TYPE_ALLOCATED;
+    inDesc.u32MaxFrameCount = frames;
+    inDesc.pFormat = &in2;
+    APO_CONNECTION_DESCRIPTOR outDesc = inDesc;
+    outDesc.pFormat = &out4;
+    APO_CONNECTION_DESCRIPTOR* i = &inDesc;
+    APO_CONNECTION_DESCRIPTOR* o = &outDesc;
+    Equalizer eqObj;
+    CHECK(SUCCEEDED(eqObj.LockForProcess(1, &i, 1, &o)));
+
+    std::vector<float> in(frames * 2), out(frames * 4, 7.0f);
+    for (UINT32 f = 0; f < frames; ++f)
+    {
+        const float s = 0.25f * static_cast<float>(std::sin(2.0 * 3.14159265358979 * 62.0 * f / sr));
+        in[f * 2] = s;
+        in[f * 2 + 1] = s;
+    }
+    APO_CONNECTION_PROPERTY inConn{};
+    inConn.pBuffer = reinterpret_cast<UINT_PTR>(in.data());
+    inConn.u32ValidFrameCount = frames;
+    inConn.u32BufferFlags = BUFFER_VALID;
+    APO_CONNECTION_PROPERTY outConn{};
+    outConn.pBuffer = reinterpret_cast<UINT_PTR>(out.data());
+    outConn.u32BufferFlags = BUFFER_VALID;
+    APO_CONNECTION_PROPERTY* ip = &inConn;
+    APO_CONNECTION_PROPERTY* op = &outConn;
+    eqObj.APOProcess(1, &ip, 1, &op);
+    CHECK(outConn.u32ValidFrameCount == frames);
+
+    float peak[4] = {};
+    for (UINT32 f = frames / 2; f < frames; ++f)
+        for (int c = 0; c < 4; ++c)
+            peak[c] = (std::max)(peak[c], std::fabs(out[f * 4 + c]));
+    CHECK(peak[0] > 0.25f * 1.2f);            // +3 dB at 62 Hz is ~1.41x
+    CHECK(std::fabs(peak[0] - peak[1]) < 1e-6f);
+    CHECK(peak[2] == 0.0f);
+    CHECK(peak[3] == 0.0f);
+
+    // A silent block keeps the rear pair silent too.
+    inConn.u32BufferFlags = BUFFER_SILENT;
+    std::fill(out.begin(), out.end(), 7.0f);
+    eqObj.APOProcess(1, &ip, 1, &op);
+    for (UINT32 f = 0; f < frames; ++f)
+        CHECK(out[f * 4 + 2] == 0.0f && out[f * 4 + 3] == 0.0f);
+    eqObj.UnlockForProcess();
 }
 
 void ApoProcess_ZeroFrameCountSetsOutputFrameCountToZero() {
@@ -939,8 +999,9 @@ int main() {
     RUN_TEST(ApoProcess_OutputMatchesTheTenBandEngineItReplaced);
     RUN_TEST(ApoProcess_ZeroInputConnectionsIsNoOp);
     RUN_TEST(ApoProcess_ZeroFrameCountSetsOutputFrameCountToZero);
-    RUN_TEST(Registration_AllowsAnInstancePerStream_AndRequiresMatchingFormats);
-    RUN_TEST(LockForProcess_RefusesAnOutputAtAnotherRateOrChannelCount);
+    RUN_TEST(Registration_AllowsAnInstancePerStream_AndRequiresMatchingRateAndSampleSize);
+    RUN_TEST(LockForProcess_RefusesAnOutputAtAnotherRate_ButNotAnotherChannelCount);
+    RUN_TEST(ApoProcess_StereoIntoFourChannels_EqualisesTheFrontPair_AndSilencesTheRest);
     RUN_TEST(PresetFile_AtLock_ReplacesTheDefaultCurve);
     RUN_TEST(PresetFile_Absent_KeepsTheDefaultCurve);
     RUN_TEST(PresetFile_ChangesWhileLocked_AreAppliedWithoutAnotherLock);

@@ -1889,13 +1889,25 @@ urządzeniu (Equalizer APO, własne APO Windows) rejestruje
   ramce, więc taki strumień gra z złą częstotliwością i opróżnia bufor:
   trzaski.
 
-**Naprawione:** brak limitu instancji, trzy flagi zgodności (bez
+**Naprawione:** brak limitu instancji, zgodna częstotliwość i rozmiar
+próbki (`FRAMESPERSECOND_MUST_MATCH`, `BITSPERSAMPLE_MUST_MATCH`; bez
 `APO_FLAG_INPLACE`: wyjście to osobny bufor), a `LockForProcess()` odrzuca
-wyjście o innej częstotliwości albo liczbie kanałów niż wejście. Utrwalone
-przez `Registration_AllowsAnInstancePerStream_AndRequiresMatchingFormats` i
-`LockForProcess_RefusesAnOutputAtAnotherRateOrChannelCount`. Katalog zapisuje
-`regsvr32`, więc poprawka działa dopiero po `uninstall_apo.ps1` i ponownym
-`install_apo.ps1`; na MAYA44 nie była jeszcze odsłuchana.
+wyjście o innej częstotliwości. Poprawka najpierw ustawiała też
+`SAMPLESPERFRAME_MUST_MATCH`, której Equalizer APO nie ma: w slocie strumienia
+wejście ma kanały *strumienia*, a wyjście kanały *urządzenia*, więc każdy
+strumień stereo na 4-kanałowej MAYA44 nie dawał się otworzyć (znowu Spotify;
+przeglądarka, która otwiera 4 kanały urządzenia, grała; ciche strumienie
+testowe: 4 kanały otwarte, 2 odrzucone). Teraz liczby kanałów mogą się różnić:
+`APOProcess()` przepuszcza EQ przy liczbie kanałów wejścia do bufora
+przydzielonego w `LockForProcess()`, a `ApoDsp::MapChannels()` kopiuje go na
+wyjście, kanał `c` do kanału `c`, reszta cicha (strumień stereo gra na parze
+przedniej, jak Windows bez wypełniania głośników). Utrwalone przez
+`Registration_AllowsAnInstancePerStream_AndRequiresMatchingRateAndSampleSize`,
+`LockForProcess_RefusesAnOutputAtAnotherRate_ButNotAnotherChannelCount`,
+`ApoProcess_StereoIntoFourChannels_EqualisesTheFrontPair_AndSilencesTheRest`
+i testy `MapChannels_*` w `test_apo_dsp.cpp`. Katalog zapisuje `regsvr32`,
+więc każda zmiana działa dopiero po `uninstall_apo.ps1` i ponownym
+`install_apo.ps1`.
 
 ---
 

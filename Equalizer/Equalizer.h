@@ -12,6 +12,7 @@
 #include <mutex>
 #include <string>
 #include <thread>
+#include <vector>
 #include <propkey.h>
 #include <mmdeviceapi.h>
 #include <wrl.h>
@@ -176,6 +177,12 @@ private:
     // it (once per block).
     std::atomic<float> m_gain{ 1.0f };
     UINT32 m_channels = 0;
+    // The output's channel count: the device's, in the stream slot, where the
+    // input is the stream's. When the two differ APOProcess() runs the EQ at
+    // the input's count into m_mixBuffer (sized in LockForProcess(), never on
+    // the audio thread) and ApoDsp::MapChannels() copies it to the output.
+    UINT32 m_outChannels = 0;
+    std::vector<float> m_mixBuffer;
     UINT32 m_sampleRate = 0;
 
     // The EQ this APO instance runs audio through: a DSP::EqPipeline, the

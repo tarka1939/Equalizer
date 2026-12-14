@@ -1785,14 +1785,25 @@ crash showed anything; the APO catalog did. Every other APO on that endpoint
   copies frame for frame, so such a stream plays at the wrong rate and runs
   its buffer dry: crackle.
 
-**Fixed:** no instance limit, the three must-match flags (not
+**Fixed:** no instance limit, rate and sample size must match
+(`FRAMESPERSECOND_MUST_MATCH`, `BITSPERSAMPLE_MUST_MATCH`; not
 `APO_FLAG_INPLACE`: the output is a separate buffer), and `LockForProcess()`
-refuses an output whose rate or channel count differs from the input's.
-Pinned by `Registration_AllowsAnInstancePerStream_AndRequiresMatchingFormats`
-and `LockForProcess_RefusesAnOutputAtAnotherRateOrChannelCount`. The
-catalog is written by `regsvr32`, so the fix takes effect only after
-`uninstall_apo.ps1` and `install_apo.ps1` again; it has not been listened to
-on the MAYA44 yet.
+refuses an output at another rate. The fix first also set
+`SAMPLESPERFRAME_MUST_MATCH`, which Equalizer APO does not: in the stream
+slot the input is the *stream's* channels and the output the *device's*, so
+every stereo stream on the 4-channel MAYA44 failed to open (Spotify again;
+a browser, which opens the device's own 4 channels, played; silent test
+streams: 4 channels opened, 2 failed). Now the counts may differ:
+`APOProcess()` runs the EQ at the input's count into a buffer sized in
+`LockForProcess()` and `ApoDsp::MapChannels()` copies it out, channel `c`
+to channel `c`, the rest silent (a stereo stream plays on the front pair, as
+Windows does without speaker fill). Pinned by
+`Registration_AllowsAnInstancePerStream_AndRequiresMatchingRateAndSampleSize`,
+`LockForProcess_RefusesAnOutputAtAnotherRate_ButNotAnotherChannelCount`,
+`ApoProcess_StereoIntoFourChannels_EqualisesTheFrontPair_AndSilencesTheRest`
+and the `MapChannels_*` tests in `test_apo_dsp.cpp`. The catalog is written
+by `regsvr32`, so each change takes effect only after `uninstall_apo.ps1` and
+`install_apo.ps1` again.
 
 ---
 
