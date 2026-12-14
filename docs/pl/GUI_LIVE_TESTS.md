@@ -24,8 +24,9 @@ GUI ich pilnuje, a `GUI.Tests` je utrwala:
   niczego.
 - **Poziom.** Testy akustyczne zaczynają się od **−30 dBFS szczytu** za
   każdym otwarciem GUI, niezależnie od tego, czego użyto ostatnio. Suwak
-  zatrzymuje się na −6 dBFS, a `livetest.py` jeszcze raz odmawia wszystkiego
-  powyżej −6 dBFS. Powyżej −20 dBFS potwierdzenie jest oznaczone jako głośne.
+  zatrzymuje się na −3 dBFS (−6 do 2026-12-14; podniesione, by ciche
+  głośniki dało się zmierzyć sensownym poziomem), a `livetest.py` jeszcze raz
+  odmawia wszystkiego powyżej −3 dBFS. Powyżej −20 dBFS potwierdzenie jest oznaczone jako głośne.
   Dla MLS i szumu poziom też jest szczytowy. Szum jest ciągły i brzmi głośniej
   niż sweep o tym samym szczycie.
 - **Poziomy loopbacku są stałe dla każdego testu.** L2.1 działa przy

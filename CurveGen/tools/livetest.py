@@ -8,7 +8,7 @@ which is PROGRESS for the GUI's status line. Exit codes, like loopback.py's:
 report then says what.
 
 Steps that play audio -- `level`, `capture` and `compare-methods` -- do so
-only when run, and refuse an amplitude above ACOUSTIC_MAX_AMP (-6 dBFS)
+only when run, and refuse an amplitude above ACOUSTIC_MAX_AMP (-3 dBFS)
 whatever the caller asks. That amplitude is the *peak* for every method; MLS
 is scaled down further by excitation.pick_level (its RMS equals its peak).
 Everything else is offline and tested on synthetic WAVs (tests/test_livetest.py).
@@ -55,12 +55,16 @@ from curvegen.target import deviation_db, load_target  # noqa: E402
 from curvegen.flatten import DEFAULT_BAND_HZ, passband  # noqa: E402
 from curvegen.response import evaluate_eq_response_db  # noqa: E402
 
-# Hard cap for anything played into a speaker: -6 dBFS. The GUI caps lower
-# and asks before -20 dBFS; this is the last line, for a typo or a bad setting.
-ACOUSTIC_MAX_AMP = 10 ** (-6 / 20)      # 0.501187
+# Hard cap for anything played into a speaker: -3 dBFS (-6 until 2026-12-14,
+# raised at the user's request so that quiet speakers can be measured at a
+# usable level; still below full scale). The GUI's slider stops at the same
+# level and asks before -20 dBFS; this is the last line, for a typo or a bad
+# setting.
+ACOUSTIC_MAX_AMP = 10 ** (-3 / 20)      # 0.707946
 # The GUI sends --amp rounded to 5 decimals (LiveTestSafety.ToAmp), so its own
-# -6 dBFS cap arrives as 0.50119, 0.00004 above the exact cap, and was refused
-# (2026-12-14). Accept up to half a step of that rounding above the cap.
+# cap arrives just above the exact one (-6 dBFS came as 0.50119 against
+# 0.501187, and was refused, 2026-12-14). Accept up to half a step of that
+# rounding above the cap.
 AMP_ROUNDING = 0.5e-5
 LEVEL_DUR = 2.0                 # level-check sweep, seconds (same sweep shape)
 REF_HZ = 1000.0

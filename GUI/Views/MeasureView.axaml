@@ -121,7 +121,7 @@
                         Value="{Binding LevelDb}" SmallChange="1" LargeChange="3"
                         TickFrequency="1" IsSnapToTickEnabled="True"/>
                 <TextBlock Text="{Binding LevelText}" FontWeight="Bold"/>
-                <TextBlock Classes="Note" Text="Starts at -30 dBFS every time the GUI opens; capped at -6 dBFS. Every sweep asks for confirmation first."/>
+                <TextBlock Classes="Note" Text="Starts at -30 dBFS every time the GUI opens; capped at -3 dBFS. Every sweep asks for confirmation first."/>
                 <Grid ColumnDefinitions="Auto,*" Margin="0,2">
                     <TextBlock Text="Channel " VerticalAlignment="Center"/>
                     <ComboBox Grid.Column="1" ItemsSource="{Binding ChannelOptions}" SelectedIndex="{Binding ChannelIndex}" HorizontalAlignment="Stretch"/>

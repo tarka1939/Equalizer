@@ -22,8 +22,9 @@ The GUI enforces these, and `GUI.Tests` pins them:
 - **Nothing plays without a click and a confirmation.** The dialog names the
   device, channel, method, duration and level. Cancel plays nothing.
 - **Level.** Acoustic tests start at **−30 dBFS peak** every time the GUI
-  opens, whatever was used last. The slider stops at −6 dBFS, and
-  `livetest.py` refuses anything above −6 dBFS again. Above −20 dBFS the
+  opens, whatever was used last. The slider stops at −3 dBFS (−6 until 2026-12-14; raised so quiet
+  speakers can be measured at a usable level), and
+  `livetest.py` refuses anything above −3 dBFS again. Above −20 dBFS the
   confirmation is marked loud. For MLS and noise the level is the peak, too.
   Noise is continuous and sounds louder than a sweep of the same peak.
 - **Loopback levels are fixed per test.** L2.1 runs at −40 dBFS. L2.2 and
