@@ -450,7 +450,16 @@ def test_nothing_plays_above_the_hard_cap(fake_sd, tmp_path):
         livetest.capture_report("DC04U", "UMIK", 0.6, "L", 1, str(tmp_path / "x"))
     with pytest.raises(SystemExit, match="refused"):
         livetest.level_report("DC04U", "UMIK", 0.51)
+    with pytest.raises(SystemExit, match="refused"):
+        livetest.check_amp(0.50120)                    # above the cap by more than rounding
     assert fake_sd.played == []
+
+
+def test_the_guis_own_cap_rounded_to_five_decimals_is_accepted():
+    # The GUI's -6 dBFS is 10 ** (-6 / 20) = 0.501187, sent as 0.50119
+    # (LiveTestSafety.ToAmp rounds to 5 decimals): it was refused.
+    livetest.check_amp(round(10 ** (-6 / 20), 5))
+    livetest.check_amp(livetest.ACOUSTIC_MAX_AMP)
 
 
 # ---------------------------------------------------------------- 4-channel interfaces
