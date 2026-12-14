@@ -246,12 +246,29 @@ def recording(sr=SR, pre=0.5, dur=2.0, amp=0.3, noise=1e-4, seed=0):
 
 
 def test_level_check_good_take_passes():
-    verdict, summary, criteria, plot, data = livetest.level_assessment(
+    verdict, summary, criteria, plots, data = livetest.level_assessment(
         recording(amp=0.4), SR, 0.5, 2.0, 0.03)
     assert verdict == "pass"
+    assert plots[0]["title"].startswith("Microphone level")
     assert data["peak_dbfs"] == pytest.approx(20 * np.log10(0.4), abs=0.1)
     assert data["snr_db"] > 40
     assert "good" in summary[1]
+
+
+def test_level_check_plots_the_spectrum_of_the_sweep_above_the_pre_roll():
+    # The microphone hears a 20 Hz - 20 kHz sweep 0.4 FS over 1e-4 FS of noise:
+    # the signal line stands far above the noise line across the band.
+    _, _, _, plots, data = livetest.level_assessment(recording(amp=0.4), SR, 0.5, 2.0, 0.03)
+    spec = next(p for p in plots if p["title"] == livetest.SPECTRUM_TITLE)
+    sig, noise = spec["series"]
+    assert (sig["style"], noise["style"]) == ("solid", "dashed")
+    f = np.asarray(sig["x"])
+    band = (f > 100) & (f < 10000)
+    gap = np.asarray(sig["y"])[band] - np.asarray(noise["y"])[band]
+    assert gap.min() > 30, gap.min()
+    # A pre-roll too short to measure the noise loses the plot, not the check.
+    verdict, _, _, short, _ = livetest.level_assessment(recording(pre=0.002), SR, 0.002, 2.0, 0.03)
+    assert [p["title"] for p in short] == [plots[0]["title"]] and verdict == "pass"
 
 
 def test_level_check_clipping_fails():
@@ -402,6 +419,7 @@ def test_capture_records_silence_first_and_reports_the_noise_and_the_ir(fake_sd,
     assert 35 < lo < 120 and hi > 15000, (lo, hi)
     titles = [p["title"] for p in r["plots"]]
     assert any(t.startswith("Signal-to-noise") for t in titles), titles
+    assert livetest.SPECTRUM_TITLE in titles, titles
     assert any(t.startswith("Impulse response (") for t in titles), titles
     assert any("energy-time" in t for t in titles), titles
     assert any("above the noise" in s for s in r["summary"]), r["summary"]
@@ -743,6 +761,10 @@ def test_compare_methods_overlays_all_three_and_they_agree(fake_sd, tmp_path):
         assert r["data"]["methods"][m]["diff_worst_above_100_db"] < 0.5
     assert any("Coherence" in p["title"] for p in r["plots"])
     assert any("Difference" in p["title"] for p in r["plots"])
+    spec = next(p for p in r["plots"] if p["title"] == livetest.SPECTRUM_TITLE)
+    assert [s["name"] for s in spec["series"]] == [
+        f"{m}: {w}" for m in ("sweep", "MLS", "pink noise")
+        for w in ("signal", "background noise")]
     assert set(r["files"]) == {"sweep", "MLS", "pink noise",
                                *(f"{m}_{s}" for m in ("sweep", "mls", "noise")
                                  for s in ("played", "recorded"))}

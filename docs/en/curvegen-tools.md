@@ -199,7 +199,8 @@ python livetest.py compare-methods --out-dev DC04U --in-dev UMIK --amp 0.03 --ch
 0.501 (−6 dBFS). `--amp` is the peak for every method; MLS is played a further
 3 dB down (`excitation.pick_level`). `compare-methods` takes one IR per method
 (`<prefix>_<method>.wav`), overlays them (`excitation.compare_responses`),
-plots each one's difference from the sweep and, for noise, the coherence; it
+plots each one's difference from the sweep, each one's spectrum at the
+microphone against the silence before it and, for noise, the coherence; it
 has no pass mark (the methods differ by design), only the largest band
 difference above 100 Hz as information. `capture.measure_take(method=...)`
 does the playing, `capture.recover_ir` the analysis. A take that clips, whose
