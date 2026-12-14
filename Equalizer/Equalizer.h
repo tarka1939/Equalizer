@@ -199,9 +199,10 @@ private:
     // (ARCHITECTURE.md section 7.1).
     //
     // A function-local static is also process-wide shared state across every
-    // Equalizer instance, which is fragile on its own. That is latent rather
-    // than active today -- GetRegistrationProperties() reports
-    // u32MaxInstances = 1 -- but a member is the right shape regardless.
+    // Equalizer instance, which is fragile on its own. That was latent once,
+    // and since 2026-12-14 it is live: GetRegistrationProperties() reports no
+    // instance limit (one instance per stream in the SFX slot), so each
+    // instance must own its DSP state.
     //
     // THREADING: LockForProcess() calls m_eq.Prepare(), which reallocates the
     // filter history and the FIR's buffers, i.e. memory APOProcess() reads.

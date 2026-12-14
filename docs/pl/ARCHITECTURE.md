@@ -1727,9 +1727,10 @@ zamiast przez własne (obecnie niedziałające) APO projektu.
 **Naprawione.** EQ to teraz jedno pole, `Equalizer::m_eq`, które
 `LockForProcess()` przygotowuje i konfiguruje, a przez które `APOProcess()`
 przepuszcza audio. Statyczna zmienna lokalna funkcji była też stanem
-współdzielonym w całym procesie przez wszystkie instancje `Equalizer`; to
-dziś problem uśpiony, a nie aktywny, bo `GetRegistrationProperties()`
-zgłasza `u32MaxInstances = 1`, ale pole składowe to i tak właściwy kształt.
+współdzielonym w całym procesie przez wszystkie instancje `Equalizer`. Był
+to problem uśpiony, dopóki `GetRegistrationProperties()` zgłaszało
+`u32MaxInstances = 1`; od §7.8 APO ma jedną instancję na strumień, więc stan
+w każdej instancji osobno jest konieczny.
 
 Jedno ograniczenie, które to wprowadza, opisane przy deklaracji pola:
 `m_eq.Prepare()` zmienia rozmiar wektora stanu każdego kanału w każdym
@@ -1868,6 +1869,33 @@ Utrwalone przez `ClassFactory_CreateInstance_SupportsAggregation` i
 odmowę: sprawdzają delegowanie `AddRef`/`QueryInterface` do obiektu
 zewnętrznego, tożsamość COM, to, że wewnętrzny `IUnknown` posiada czas życia,
 oraz `DllCanUnloadNow()`.
+
+### 7.8 Jedna instancja i brak wymogu zgodności wejścia z wyjściem: strumienie odrzucane i grane z złą częstotliwością (NAPRAWIONE w kodzie, 2026-12-14; jeszcze nie przeinstalowane)
+
+Znalezione w codziennym użyciu, z APO zainstalowanym na MAYA44 USB przez
+`installer/install_apo.ps1` (slot efektu strumienia `,5`): Spotify nie chciał
+grać, a dźwięki powiadomień Windows trzeszczały. Ani logi audio Windows, ani
+awaria niczego nie pokazały; pokazał to katalog APO. Każde inne APO na tym
+urządzeniu (Equalizer APO, własne APO Windows) rejestruje
+`MaxInstances = 0xFFFFFFFF` i `Flags = 0xD`; nasze rejestrowało `1` i `0`.
+
+- **`u32MaxInstances = 1`.** Slot efektów strumienia (SFX) przetwarza każdy
+  strumień przed miksem, z osobną instancją na strumień. Przy limicie jednej
+  instancję dostawał tylko pierwszy strumień, a drugiego, grającego w tym
+  samym czasie, nie dało się otworzyć.
+- **`APO_FLAG_NONE`.** Bez `APO_FLAG_FRAMESPERSECOND_MUST_MATCH` /
+  `SAMPLESPERFRAME_MUST_MATCH` silnik może połączyć wejście i wyjście o różnych
+  częstotliwościach i zostawić konwersję APO. `APOProcess()` kopiuje ramka po
+  ramce, więc taki strumień gra z złą częstotliwością i opróżnia bufor:
+  trzaski.
+
+**Naprawione:** brak limitu instancji, trzy flagi zgodności (bez
+`APO_FLAG_INPLACE`: wyjście to osobny bufor), a `LockForProcess()` odrzuca
+wyjście o innej częstotliwości albo liczbie kanałów niż wejście. Utrwalone
+przez `Registration_AllowsAnInstancePerStream_AndRequiresMatchingFormats` i
+`LockForProcess_RefusesAnOutputAtAnotherRateOrChannelCount`. Katalog zapisuje
+`regsvr32`, więc poprawka działa dopiero po `uninstall_apo.ps1` i ponownym
+`install_apo.ps1`; na MAYA44 nie była jeszcze odsłuchana.
 
 ---
 

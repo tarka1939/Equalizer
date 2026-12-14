@@ -852,6 +852,46 @@ void ApoProcess_ZeroInputConnectionsIsNoOp() {
         CHECK(v == -9.0f);  // untouched
 }
 
+// One instance per stream, and input = output. With u32MaxInstances = 1 in
+// the SFX slot only the first stream got an instance (Spotify could not play
+// beside another stream on the MAYA44, 2026-12-14); with APO_FLAG_NONE the
+// engine may hand a 44.1 kHz input a 48 kHz output and expect us to resample
+// (notification sounds crackled). Both values are what Equalizer APO and
+// Windows' own APOs on that endpoint register.
+void Registration_AllowsAnInstancePerStream_AndRequiresMatchingFormats() {
+    Equalizer eqObj;
+    APO_REG_PROPERTIES* props = nullptr;
+    CHECK(SUCCEEDED(eqObj.GetRegistrationProperties(&props)));
+    if (!props) return;
+    CHECK(props->u32MaxInstances == 0xFFFFFFFFu);
+    CHECK((props->Flags & APO_FLAG_FRAMESPERSECOND_MUST_MATCH) != 0);
+    CHECK((props->Flags & APO_FLAG_SAMPLESPERFRAME_MUST_MATCH) != 0);
+    CHECK((props->Flags & APO_FLAG_BITSPERSAMPLE_MUST_MATCH) != 0);
+    CHECK((props->Flags & APO_FLAG_INPLACE) == 0);   // APOProcess() writes a separate buffer
+    CoTaskMemFree(props);
+}
+
+void LockForProcess_RefusesAnOutputAtAnotherRateOrChannelCount() {
+    FakeMediaType in48(2, 48000), out44(2, 44100), out1ch(1, 48000), out48(2, 48000);
+    auto lock = [&](FakeMediaType& in, FakeMediaType& out) {
+        APO_CONNECTION_DESCRIPTOR inDesc{};
+        inDesc.Type = APO_CONNECTION_BUFFER_TYPE_ALLOCATED;
+        inDesc.u32MaxFrameCount = 480;
+        inDesc.pFormat = &in;
+        APO_CONNECTION_DESCRIPTOR outDesc = inDesc;
+        outDesc.pFormat = &out;
+        APO_CONNECTION_DESCRIPTOR* i = &inDesc;
+        APO_CONNECTION_DESCRIPTOR* o = &outDesc;
+        Equalizer eqObj;
+        const HRESULT hr = eqObj.LockForProcess(1, &i, 1, &o);
+        if (SUCCEEDED(hr)) eqObj.UnlockForProcess();
+        return hr;
+    };
+    CHECK(lock(in48, out44) == APOERR_FORMAT_NOT_SUPPORTED);
+    CHECK(lock(in48, out1ch) == APOERR_FORMAT_NOT_SUPPORTED);
+    CHECK(SUCCEEDED(lock(in48, out48)));
+}
+
 void ApoProcess_ZeroFrameCountSetsOutputFrameCountToZero() {
     Equalizer eqObj;
 
@@ -899,6 +939,8 @@ int main() {
     RUN_TEST(ApoProcess_OutputMatchesTheTenBandEngineItReplaced);
     RUN_TEST(ApoProcess_ZeroInputConnectionsIsNoOp);
     RUN_TEST(ApoProcess_ZeroFrameCountSetsOutputFrameCountToZero);
+    RUN_TEST(Registration_AllowsAnInstancePerStream_AndRequiresMatchingFormats);
+    RUN_TEST(LockForProcess_RefusesAnOutputAtAnotherRateOrChannelCount);
     RUN_TEST(PresetFile_AtLock_ReplacesTheDefaultCurve);
     RUN_TEST(PresetFile_Absent_KeepsTheDefaultCurve);
     RUN_TEST(PresetFile_ChangesWhileLocked_AreAppliedWithoutAnotherLock);

@@ -1630,9 +1630,9 @@ project's own (currently non-functional) APO.
 **Fixed.** The EQ is now a single member, `Equalizer::m_eq`, that
 `LockForProcess()` prepares and configures and `APOProcess()` runs audio
 through. A function-local static was also process-wide shared state across
-every `Equalizer` instance; that is latent rather than active today, since
-`GetRegistrationProperties()` reports `u32MaxInstances = 1`, but a member is
-the right shape regardless.
+every `Equalizer` instance. That was latent while
+`GetRegistrationProperties()` reported `u32MaxInstances = 1`; since §7.8 the
+APO has one instance per stream, so per-instance state is required.
 
 One constraint this introduces, documented on the member's declaration:
 `m_eq.Prepare()` resizes each `Biquad`'s per-channel state vector, so it
@@ -1765,6 +1765,34 @@ Pinned by `ClassFactory_CreateInstance_SupportsAggregation` and
 the refusal: they check delegation of `AddRef`/`QueryInterface` to the outer
 object, COM identity, that the inner unknown owns the lifetime, and
 `DllCanUnloadNow()`.
+
+### 7.8 One instance, and no rule that input and output match: streams refused and played at the wrong rate (FIXED in code, 2026-12-14; not yet reinstalled)
+
+Found in everyday use, with the APO installed on the MAYA44 USB by
+`installer/install_apo.ps1` (stream-effect slot `,5`): Spotify would not play
+and Windows' notification sounds crackled. Neither Windows' audio logs nor a
+crash showed anything; the APO catalog did. Every other APO on that endpoint
+(Equalizer APO, Windows' own) registers `MaxInstances = 0xFFFFFFFF` and
+`Flags = 0xD`; ours registered `1` and `0`.
+
+- **`u32MaxInstances = 1`.** The stream-effect (SFX) slot processes each
+  stream before the mix, with an instance per stream. With a limit of one,
+  only the first stream got one, and a second one at the same time could not
+  be opened.
+- **`APO_FLAG_NONE`.** Without `APO_FLAG_FRAMESPERSECOND_MUST_MATCH` /
+  `SAMPLESPERFRAME_MUST_MATCH` the engine may connect an input and an output
+  of different rates and leave the conversion to the APO. `APOProcess()`
+  copies frame for frame, so such a stream plays at the wrong rate and runs
+  its buffer dry: crackle.
+
+**Fixed:** no instance limit, the three must-match flags (not
+`APO_FLAG_INPLACE`: the output is a separate buffer), and `LockForProcess()`
+refuses an output whose rate or channel count differs from the input's.
+Pinned by `Registration_AllowsAnInstancePerStream_AndRequiresMatchingFormats`
+and `LockForProcess_RefusesAnOutputAtAnotherRateOrChannelCount`. The
+catalog is written by `regsvr32`, so the fix takes effect only after
+`uninstall_apo.ps1` and `install_apo.ps1` again; it has not been listened to
+on the MAYA44 yet.
 
 ---
 

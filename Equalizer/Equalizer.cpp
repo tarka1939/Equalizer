@@ -435,7 +435,12 @@ STDMETHODIMP Equalizer::GetRegistrationProperties(APO_REG_PROPERTIES** ppRegProp
     wcscpy_s(props->szFriendlyName, L"Equalizer");
     wcscpy_s(props->szCopyrightInfo, L"(c) Krzysztof Tarka");
     props->u32NumAPOInterfaces = 1;
-    props->u32MaxInstances = 1;
+    // No limit. In the SFX slot the engine makes one instance per stream
+    // (each app's stream is processed before the mix), so with 1 only the
+    // first stream got one: on the MAYA44 (2026-12-14) Spotify could not play
+    // while another stream ran. Every other APO on that endpoint registers
+    // 0xFFFFFFFF; each instance has its own m_eq and preset watcher.
+    props->u32MaxInstances = 0xFFFFFFFFu;
     props->iidAPOInterfaceList[0] = __uuidof(IAudioProcessingObjectRT);
     props->u32MajorVersion = 1;
     props->u32MinorVersion = 0;
@@ -443,7 +448,16 @@ STDMETHODIMP Equalizer::GetRegistrationProperties(APO_REG_PROPERTIES** ppRegProp
     props->u32MaxInputConnections = 1;
     props->u32MinOutputConnections = 1;
     props->u32MaxOutputConnections = 1;
-    props->Flags = APO_FLAG_NONE;
+    // Input and output must share rate, channel count and sample size: this
+    // APO filters, it does not convert, and APOProcess() writes as many
+    // frames as it reads. With APO_FLAG_NONE the engine may connect a 44.1 kHz
+    // input to a 48 kHz output, expecting the APO to resample; the copy then
+    // runs at the wrong rate and the stream crackles (Windows' notification
+    // sounds on the MAYA44, 2026-12-14). Equalizer APO registers 0xD (in place
+    // + the two rate / channel flags); not in place here (see APOProcess).
+    props->Flags = static_cast<APO_FLAG>(APO_FLAG_SAMPLESPERFRAME_MUST_MATCH |
+                                         APO_FLAG_FRAMESPERSECOND_MUST_MATCH |
+                                         APO_FLAG_BITSPERSAMPLE_MUST_MATCH);
 
     *ppRegProps = props;
     Diagnostics::TraceHr(L"GetRegistrationProperties", S_OK);
@@ -615,6 +629,18 @@ HRESULT Equalizer::LockForProcessChecked(UINT32 u32NumInputConnections, APO_CONN
     m_channels = wf->nChannels;
     if (m_channels == 0)
         return APOERR_INVALID_CONNECTION_FORMAT;
+
+    // The output must be the input's format: APOProcess() copies frame for
+    // frame. The registration flags ask the engine for that; refuse a lock
+    // that does not keep to it rather than play at the wrong rate.
+    IAudioMediaType* outFmt = ppOutputConnections[0]->pFormat;
+    const WAVEFORMATEX* owf = outFmt ? outFmt->GetAudioFormat() : nullptr;
+    if (!owf || !IsFloat32Format(owf) || owf->nSamplesPerSec != wf->nSamplesPerSec ||
+        owf->nChannels != wf->nChannels)
+    {
+        Diagnostics::DebugLog(L"LockForProcess: output format differs from the input");
+        return APOERR_FORMAT_NOT_SUPPORTED;
+    }
 
     // Remember the frame capacity so APOProcess() can clamp to it.
     m_maxFrameCount = ppInputConnections[0]->u32MaxFrameCount;
