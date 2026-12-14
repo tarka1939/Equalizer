@@ -330,7 +330,7 @@ Details: [`ARCHITECTURE.md`](ARCHITECTURE.md) §6,
 - Nothing plays at startup, and nothing plays without a click and a
   confirmation that names the device, method and level.
 - Acoustic tests start at **−30 dBFS** every time. The level is capped at
-  −6 dBFS and marked loud above −20 dBFS.
+  −3 dBFS and marked loud above −20 dBFS.
 - The GUI changes Equalizer APO's `config.txt` only inside a **test
   session**. A session backs up `config.txt`, then replaces it with a single
   `Include: live_test.txt` line. **Restore config.txt** puts the original

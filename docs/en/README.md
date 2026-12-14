@@ -81,7 +81,7 @@ up to 48 dB/oct, band-pass, notch, all-pass) into one Equalizer APO config.
 Safety:
 
 - Nothing plays at startup or without a confirmation.
-- The level starts at −30 dBFS and is capped at −6 dBFS.
+- The level starts at −30 dBFS and is capped at −3 dBFS.
 - `config.txt` is only changed through a backed-up test session (`Include:
   live_test.txt`).
 

@@ -82,8 +82,9 @@ public static class LiveTestSafety
     /// <summary>Where the acoustic level starts every time the GUI opens.</summary>
     public const double DefaultAcousticDb = -30.0;
     public const double MinAcousticDb = -60.0;
-    /// <summary>Hard cap for anything played into a speaker (livetest.py ACOUSTIC_MAX_AMP).</summary>
-    public const double MaxAcousticDb = -6.0;
+    /// <summary>Hard cap for anything played into a speaker (livetest.py ACOUSTIC_MAX_AMP).
+    /// -3 dBFS since 2026-12-14 (was -6), so quiet speakers can be measured at a usable level.</summary>
+    public const double MaxAcousticDb = -3.0;
     /// <summary>Above this the confirmation says, in capitals, that it is loud.</summary>
     public const double LoudAcousticDb = -20.0;
 

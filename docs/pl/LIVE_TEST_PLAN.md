@@ -367,7 +367,7 @@ L3.4 jest oceniane względem RMS ostatniego porównania *graficznego*, więc
 najpierw wykonaj przejście graficzne. Warstwową konfigurację z zakładki
 **EQ** (auto-EQ + graficzny ISO + filtry użytkownika) można zastosować
 zamiast wygenerowanej krzywej i jest wtedy porównywana jako parametryczna.
-Poziom zaczyna się od −30 dBFS szczytu i jest ograniczony do −6 dBFS.
+Poziom zaczyna się od −30 dBFS szczytu i jest ograniczony do −3 dBFS.
 Kalibrację mikrofonu, metodę (sweep / MLS / szum) i wygładzanie ustawia się w
 tej samej zakładce.
 

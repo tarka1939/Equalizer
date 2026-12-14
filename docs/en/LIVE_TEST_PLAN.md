@@ -348,7 +348,7 @@ L3.4 is judged against the RMS of the last *graphic* compare, so run the
 graphic pass first. The **EQ** tab's layered config (auto-EQ + ISO graphic +
 user filters) can be applied in place of a generated curve, and is then
 compared as parametric. The level starts at −30 dBFS peak and is capped at
-−6 dBFS. Mic calibration, method (sweep / MLS / noise) and smoothing are set
+−3 dBFS. Mic calibration, method (sweep / MLS / noise) and smoothing are set
 in the same tab.
 
 The mic is the Realtek array, uncalibrated and behind an OEM capture chain.

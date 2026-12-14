@@ -432,7 +432,7 @@ def pick_level(kind: str) -> float:
     """Amplitude multiplier that gives `kind` the RMS of a sweep at the same peak.
 
     Capped at 1: the peak never goes above what the caller asked for, so the
-    caller's -6 dBFS cap still holds. A sweep has RMS = peak/sqrt(2). MLS has
+    caller's cap (-3 dBFS in livetest.py) still holds. A sweep has RMS = peak/sqrt(2). MLS has
     RMS = peak, so it is scaled by 1/sqrt(2) (-3 dB). Peak-normalised noise
     has a crest factor of ~4-5, so its RMS is already well below a sweep's
     and it gets 1.0 -- it cannot be made as loud without raising the peak.

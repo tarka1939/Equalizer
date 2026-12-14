@@ -86,7 +86,7 @@ Equalizer APO.
 Bezpieczeństwo:
 
 - Nic nie gra przy starcie ani bez potwierdzenia.
-- Poziom zaczyna się od −30 dBFS i jest ograniczony do −6 dBFS.
+- Poziom zaczyna się od −30 dBFS i jest ograniczony do −3 dBFS.
 - `config.txt` jest zmieniany tylko w sesji testowej z kopią zapasową
   (`Include: live_test.txt`).
 

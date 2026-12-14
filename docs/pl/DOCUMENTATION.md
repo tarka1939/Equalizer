@@ -337,7 +337,7 @@ Szczegóły: [`ARCHITECTURE.md`](ARCHITECTURE.md) §6,
 - Nic nie gra przy starcie i nic nie gra bez kliknięcia i potwierdzenia,
   które podaje urządzenie, metodę i poziom.
 - Testy akustyczne za każdym razem zaczynają od **−30 dBFS**. Poziom jest
-  ograniczony do −6 dBFS i oznaczany jako głośny powyżej −20 dBFS.
+  ograniczony do −3 dBFS i oznaczany jako głośny powyżej −20 dBFS.
 - GUI zmienia `config.txt` Equalizer APO tylko w ramach **sesji
   testowej**. Sesja robi kopię `config.txt`, a potem zastępuje go jedną
   linią `Include: live_test.txt`. **Restore config.txt** przywraca

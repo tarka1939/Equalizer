@@ -152,7 +152,7 @@ dotnet publish -c Release     # production build
 dotnet test ../GUI.Tests      # fake process runner + temp folders; never plays audio
 ```
 The Measure & Test / EQ tabs never play anything without a click and a
-confirmation, start at −30 dBFS (capped at −6), and touch Equalizer APO's
+confirmation, start at −30 dBFS (capped at −3), and touch Equalizer APO's
 `config.txt` only through `EqApoSession` (backup + `Include: live_test.txt`),
 and the in-repo APO's `apo_preset.json` only through `ApoPresetFile` (the old
 file moved into the run folder; settings' `ApoPresetPath` points tests at a

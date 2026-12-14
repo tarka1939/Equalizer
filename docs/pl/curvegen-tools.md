@@ -208,7 +208,7 @@ python livetest.py compare-methods --out-dev DC04U --in-dev UMIK --amp 0.03 --ch
 ```
 
 `level`, `capture` i `compare-methods` odtwarzają dźwięk i odmawiają `--amp`
-powyżej 0,501 (−6 dBFS). `--amp` to szczyt dla każdej metody; MLS jest
+powyżej 0,708 (−3 dBFS; −6 do 2026-12-14). `--amp` to szczyt dla każdej metody; MLS jest
 odtwarzane o kolejne 3 dB ciszej (`excitation.pick_level`).
 `compare-methods` bierze jedną IR na metodę (`<prefix>_<method>.wav`),
 nakłada je na siebie (`excitation.compare_responses`), rysuje różnicę każdej

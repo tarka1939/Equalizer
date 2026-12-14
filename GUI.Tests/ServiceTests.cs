@@ -71,8 +71,9 @@ public class SafetyTests
     [Theory]
     [InlineData(-100, -60)]
     [InlineData(-30, -30)]
-    [InlineData(0, -6)]
-    [InlineData(6, -6)]
+    [InlineData(0, -3)]
+    [InlineData(6, -3)]
+    [InlineData(-4, -4)]
     public void Acoustic_IsClamped(double input, double expected) =>
         Assert.Equal(expected, LiveTestSafety.ClampAcoustic(input));
 
@@ -81,7 +82,9 @@ public class SafetyTests
     {
         Assert.Equal(1.0, LiveTestSafety.ToAmp(0), 5);
         Assert.Equal(0.03162, LiveTestSafety.ToAmp(-30), 4);
-        Assert.True(LiveTestSafety.ToAmp(LiveTestSafety.MaxAcousticDb) <= 0.5012);
+        Assert.Equal(-3.0, LiveTestSafety.MaxAcousticDb);
+        // livetest.py accepts its cap plus half a rounding step: 0.707946 + 0.000005.
+        Assert.True(LiveTestSafety.ToAmp(LiveTestSafety.MaxAcousticDb) <= 0.707951);
     }
 
     [Fact]
