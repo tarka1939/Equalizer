@@ -40,7 +40,7 @@ The GUI enforces these, and `GUI.Tests` pins them:
     for Equalizer APO to reload.
   - **End test session** puts the original back.
   - **Always press End test session before you leave.**
-- **With eq-daemon as the engine, config.txt is bypassed the same way.**
+- **With eq-daemon or the Windows APO as the engine, config.txt is bypassed the same way.**
   Start session launches `eq-daemon` (after a confirmation naming the source
   and the DAC), bypassed, and, if Equalizer APO is installed, backs up
   `config.txt` and points it at an empty `live_test.txt`: Equalizer APO
@@ -104,6 +104,18 @@ engine it names.
 | Loopback check | records the DAC's loopback | plays on the source, records the DAC's loopback, judges it against the preset; a take with an underrun or overrun is retaken |
 | End test session | puts `config.txt` back | stops `eq-daemon` (one it did not start keeps running, with the saved curve) and puts `config.txt` back |
 
+- **Windows APO** (since 2026-12-14) is the third engine: this repo's
+  `Equalizer.dll`, installed on the output device by
+  `installer\install_apo.ps1`. Start session copies its preset
+  (`%ProgramData%\SystemEqualizer\apo_preset.json`) to
+  `apo_preset.json.pre-live-test` (or notes there was none) and writes a
+  flat one; Apply writes the curve's version-2 preset (a FIR at another rate
+  than the device's mix rate is refused, as the APO would refuse it);
+  End test session puts the original back and keeps the session's last
+  preset in a `winapo-session-end` run folder. Equalizer APO is bypassed for
+  the session too: the installer takes only the stream slot, so Equalizer
+  APO still runs in the others. Loopback: L2.1 (flat) and the applied curve,
+  judged against its preset; the other L2 checks are Equalizer APO syntax.
 - **Buffer (ms)** is the daemon's target latency between the two clocks
   (default 40). Raise it if `underruns` climb in the log.
 - The **eq-daemon log** expander shows what it printed: devices, rate,

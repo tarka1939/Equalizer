@@ -81,7 +81,9 @@
                 <TextBlock Classes="Head" Text="2. Engine under test and test session"/>
                 <TextBlock Classes="Note" Text="Choose it first: the level check and every measurement play through it. Changing it during a session offers to end the session."/>
                 <ComboBox ItemsSource="{Binding EngineOptions}" SelectedIndex="{Binding EngineIndex}" HorizontalAlignment="Stretch"
-                          ToolTip.Tip="Equalizer APO: curves go to its config.txt through live_test.txt. eq-daemon: the output device above is the daemon's source (what plays there is equalised) and the DAC below is where it is heard."/>
+                          ToolTip.Tip="Equalizer APO: curves go to its config.txt through live_test.txt. eq-daemon: the output device above is the daemon's source (what plays there is equalised) and the DAC below is where it is heard. Windows APO: this repo's Equalizer.dll on the output device (installer\install_apo.ps1); curves go to its apo_preset.json."/>
+                <TextBlock Classes="Note" IsVisible="{Binding IsWinApoEngine}"
+                           Text="The output device above must be the one the APO is installed on (installer\install_apo.ps1, elevated). Equalizer APO is bypassed for the session too, since the installer leaves it in the device's other slots."/>
                 <StackPanel IsVisible="{Binding IsDaemonEngine}" Spacing="4">
                     <TextBlock Text="eq-daemon renders to (the DAC; must differ from the output device)"/>
                     <ComboBox ItemsSource="{Binding OutputDevices}" SelectedItem="{Binding SelectedSink}" HorizontalAlignment="Stretch"/>
@@ -97,9 +99,9 @@
                 <TextBlock Classes="Note" Text="{Binding SessionStatus}"/>
                 <WrapPanel>
                     <Button Content="Start test session" Command="{Binding StartSessionCommand}" Margin="0,2,4,2"
-                            ToolTip.Tip="Starts the engine with nothing applied (bypass): Equalizer APO's config.txt is backed up and pointed at an empty live_test.txt; eq-daemon is started (or a running one taken over) with its EQ off, and Equalizer APO, if installed, is bypassed the same way so it does not equalise the daemon's devices on top."/>
+                            ToolTip.Tip="Starts the engine with nothing applied (bypass): Equalizer APO's config.txt is backed up and pointed at an empty live_test.txt; eq-daemon is started (or a running one taken over) with its EQ off; the Windows APO's apo_preset.json is saved aside and made flat. With eq-daemon or the Windows APO, Equalizer APO, if installed, is bypassed the same way so it does not equalise on top."/>
                     <Button Content="End test session" Command="{Binding RestoreCommand}" Background="#4E2B2B" Margin="0,2,4,2"
-                            ToolTip.Tip="Puts config.txt back from its backup and stops eq-daemon (a daemon that was already running is handed back with its saved curve)."/>
+                            ToolTip.Tip="Puts config.txt back from its backup, stops eq-daemon (a daemon that was already running is handed back with its saved curve), and puts the Windows APO's own preset back."/>
                 </WrapPanel>
                 <Expander Header="eq-daemon log" IsVisible="{Binding IsDaemonEngine}">
                     <TextBox Text="{Binding DaemonLog, Mode=OneWay}" IsReadOnly="True" FontFamily="Consolas" MaxHeight="160" TextWrapping="NoWrap"/>

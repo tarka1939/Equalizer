@@ -42,7 +42,7 @@ GUI ich pilnuje, a `GUI.Tests` je utrwala:
     czeka 3 s, aż Equalizer APO go przeładuje.
   - **End test session** przywraca oryginał.
   - **Zawsze naciśnij End test session przed wyjściem.**
-- **Z eq-daemon jako silnikiem config.txt jest obchodzony tak samo.**
+- **Z eq-daemon albo Windows APO jako silnikiem config.txt jest obchodzony tak samo.**
   Start session uruchamia `eq-daemon` (po potwierdzeniu, które wymienia
   źródło i przetwornik) z obejściem i, jeśli Equalizer APO jest
   zainstalowany, robi kopię `config.txt` i kieruje go na pusty
@@ -109,6 +109,19 @@ zachowuje silnik, który wskazuje.
 | Kontrola loopbackiem | nagrywa loopback przetwornika | gra na źródło, nagrywa loopback przetwornika, ocenia go względem presetu; nagranie z underrunem albo overrunem jest powtarzane |
 | End test session | przywraca `config.txt` | zatrzymuje `eq-daemon` (demon, którego nie uruchomił, działa dalej z zapisaną krzywą) i przywraca `config.txt` |
 
+- **Windows APO** (od 2026-12-14) to trzeci silnik: `Equalizer.dll` z tego
+  repozytorium, zainstalowany na urządzeniu wyjściowym przez
+  `installer\install_apo.ps1`. Start session kopiuje jego preset
+  (`%ProgramData%\SystemEqualizer\apo_preset.json`) do
+  `apo_preset.json.pre-live-test` (albo zapisuje, że go nie było) i zapisuje
+  płaski; Apply zapisuje preset krzywej w wersji 2 (FIR o innej
+  częstotliwości niż częstotliwość miksu urządzenia jest odrzucany, bo APO by
+  go odrzuciło); End test session przywraca oryginał, a ostatni preset sesji
+  zostawia w folderze przebiegu `winapo-session-end`. Equalizer APO też jest
+  na czas sesji w obejściu: instalator zajmuje tylko slot strumienia, więc
+  Equalizer APO działa dalej w pozostałych. Loopback: L2.1 (płasko) i
+  zastosowana krzywa, oceniana względem jej presetu; pozostałe kontrole L2
+  sprawdzają składnię Equalizer APO.
 - **Buffer (ms)** to docelowe opóźnienie demona między dwoma zegarami
   (domyślnie 40). Zwiększ je, jeśli w logu rosną `underruns`.
 - Rozwijany **eq-daemon log** pokazuje, co wypisał: urządzenia,

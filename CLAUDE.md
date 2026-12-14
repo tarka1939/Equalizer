@@ -56,6 +56,7 @@ Equalizer/
 │   └── Services/                # LiveTestService (tool calls), EqApoSession (config.txt backup +
 │                                # Include: live_test.txt), ResultsStore (timestamped run folders), ProcessRunner,
 │                                # ApoPresetFile (the in-repo APO's apo_preset.json: install / remove, never delete),
+│                                # ApoSession (that file saved aside / flat / restored: the Windows APO engine's session),
 │                                # IpcClient (IDaemonClient: eq-daemon's JSON lines), DialogService,
 │                                # LiveTestSettings (+ LiveTestSafety level caps, ToolLocator)
 │                                # DaemonHost (IDaemonHost: start / stop eq-daemon), DaemonApply (a preset to the daemon),
@@ -627,6 +628,12 @@ English paths below; every file has a Polish twin under `docs/pl/`.
   (`SwitchEngineAsync`); the drop-down is put back by a *posted*
   `RaisePropertyChanged` (Avalonia ignores one raised inside the setter its
   binding is calling). `DaemonEngineTests` pin that with a fake `IDaemonHost`.
+  The third engine is **Windows APO** (this repo's `Equalizer.dll`,
+  `IsWinApoEngine`, settings `"winapo"`): `ApoSession` saves
+  `apo_preset.json` aside (or a `.none` marker) and writes a flat preset,
+  Apply writes the curve's preset (FIR rate checked), End puts the original
+  back; Equalizer APO is bypassed with it. `WinApoEngineTests`, presets in a
+  `TempDir` (`ApoPresetPath`), `ApoRegistered` faked.
 - **macOS and other platforms skip the `eq-daemon` target** (no CoreAudio
   backend exists), with a message rather than a configure-time failure.
 - **`daemon/pipewire_backend.cpp` is only proven against PipeWire 1.0.5.**

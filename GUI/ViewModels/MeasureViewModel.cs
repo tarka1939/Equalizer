@@ -65,7 +65,7 @@ public sealed class MeasureViewModel : ReactiveObject
         _silenceS = ClampSilence(_settings.SilenceS);
         _minSnrDb = ClampMinSnr(_settings.MinSnrDb);
         _smoothingIndex = Math.Clamp(_settings.SmoothingIndex, 0, SmoothingOptions.Count - 1);
-        _engineIndex = _settings.Engine == "eqapo" ? 0 : 1;
+        _engineIndex = _settings.Engine switch { "eqapo" => 0, "winapo" => 2, _ => 1 };
         _sinkDevice = _settings.DaemonSink;
         _daemonLatencyMs = Math.Clamp(_settings.DaemonLatencyMs, 5, 2000);
 
@@ -434,7 +434,12 @@ public sealed class MeasureViewModel : ReactiveObject
     // ── Equalizer APO session ────────────────────────────────────────────────
 
     private EqApoSession Session => new(EqApoConfigDir);
-    public string SessionStatus => IsDaemonEngine
+    public string SessionStatus => IsWinApoEngine
+        ? WinApoSession.Describe() + (WinApoSession.IsActive ? $"\nApplied: {LiveConfigLabel}" : "") +
+          (ApoRegistered() == false ? "\nEqualizer.dll is NOT in the APO catalog: install it first (installer\\install_apo.ps1)." : "") +
+          (Session.IsActive ? "\nEqualizer APO: bypassed for the session (config.txt backed up)."
+           : ApoInstalled ? "\nEqualizer APO: its own config.txt applies (bypassed once a session starts)." : "")
+        : IsDaemonEngine
         ? (DaemonUp
             ? $"eq-daemon is running: {_daemonRoute}\nApplied: {LiveConfigLabel}{_daemonHealth}"
             : "eq-daemon is not running. 'Start test session' starts it (bypassed), or uses one already running.")
@@ -453,6 +458,7 @@ public sealed class MeasureViewModel : ReactiveObject
     {
         "Equalizer APO (config.txt via live_test.txt)",
         "eq-daemon (plays to its source, renders to the DAC)",
+        "Windows APO (this repo's Equalizer.dll, apo_preset.json)",
     };
     private int _engineIndex;
     /// <summary>What applies the curves under test. During a test session a
@@ -466,7 +472,7 @@ public sealed class MeasureViewModel : ReactiveObject
         get => _engineIndex;
         set
         {
-            value = Math.Clamp(value, 0, 1);
+            value = Math.Clamp(value, 0, EngineOptions.Count - 1);
             if (value == _engineIndex) return;
             if (EngineActive)
             {
@@ -482,9 +488,12 @@ public sealed class MeasureViewModel : ReactiveObject
     {
         this.RaiseAndSetIfChanged(ref _engineIndex, value, nameof(EngineIndex));
         this.RaisePropertyChanged(nameof(IsDaemonEngine));
+        this.RaisePropertyChanged(nameof(IsWinApoEngine));
         this.RaisePropertyChanged(nameof(SessionStatus));
         this.RaisePropertyChanged(nameof(AppliedStatus));
-        LiveConfigLabel = IsDaemonEngine ? "" : ReadLiveConfigLabel();
+        LiveConfigLabel = IsDaemonEngine ? ""
+            : IsWinApoEngine ? (WinApoSession.IsActive ? "the preset an earlier session left" : "")
+            : ReadLiveConfigLabel();
         _appliedConfig = null;
     }
 
@@ -492,7 +501,7 @@ public sealed class MeasureViewModel : ReactiveObject
     /// stop or hand back eq-daemon) once the user agrees, then switch.</summary>
     public Task SwitchEngineAsync(int value) => Busy("Switch engine", async ct =>
     {
-        value = Math.Clamp(value, 0, 1);
+        value = Math.Clamp(value, 0, EngineOptions.Count - 1);
         if (value == _engineIndex) return;
         if (EngineActive)
         {
@@ -509,12 +518,20 @@ public sealed class MeasureViewModel : ReactiveObject
         StatusLine = $"Engine under test: {EngineOptions[value]}.";
     });
     public bool IsDaemonEngine => _engineIndex == 1;
+    /// <summary>This repo's APO (installer\install_apo.ps1) on the output device: curves go
+    /// to its preset file through <see cref="ApoSession"/>.</summary>
+    public bool IsWinApoEngine => _engineIndex == 2;
+    internal ApoSession WinApoSession => new(ApoPreset.Path);
 
     /// <summary>A test session is active: eq-daemon running, or Equalizer APO's
     /// config.txt backed up and pointed at live_test.txt -- which an eq-daemon
     /// session does too, so Equalizer APO does not equalise the daemon's
     /// source or DAC behind its back.</summary>
-    internal bool EngineActive => IsDaemonEngine ? DaemonUp || Session.IsActive : Session.IsActive;
+    internal bool EngineActive => IsDaemonEngine ? DaemonUp || Session.IsActive
+                                : IsWinApoEngine ? WinApoSession.IsActive || Session.IsActive
+                                : Session.IsActive;
+    /// <summary>The engine under test is up and can take a curve.</summary>
+    private bool EngineReady => IsDaemonEngine ? DaemonUp : IsWinApoEngine ? WinApoSession.IsActive : Session.IsActive;
 
     /// <summary>A daemon is under test: one this tab started, or one already
     /// running (started at sign-in) that the session took over.</summary>
@@ -721,12 +738,42 @@ public sealed class MeasureViewModel : ReactiveObject
     /// <summary>Bypass in either engine: an empty live_test.txt, or the daemon's set_enabled false.</summary>
     private async Task SetBypassAsync(CancellationToken ct)
     {
+        if (IsWinApoEngine)
+        {
+            WinApoSession.SetBypass();
+            LiveConfigLabel = Bypass;
+            await Task.Delay(WinApoReloadDelay, ct);
+            return;
+        }
         if (!IsDaemonEngine) { await SetLiveConfigAsync(() => Session.SetBypass(), Bypass, ct); return; }
         using var c = await DaemonAsync(ct);
         if (c is null) throw new InvalidOperationException("eq-daemon is not reachable");
         if (!await c.SetEnabledAsync(false, ct)) throw new InvalidOperationException("eq-daemon refused set_enabled");
         LiveConfigLabel = Bypass;
         await RefreshDaemonHealthAsync(c, ct);
+    }
+
+    /// <summary>Write a curve's preset where the Windows APO reads it. A FIR is
+    /// only right at the rate it was designed for; the APO refuses it at any
+    /// other and plays flat, so a mismatch writes nothing.</summary>
+    private async Task<bool> ApplyToWinApoAsync(string presetPath, string label, CancellationToken ct)
+    {
+        EnginePreset preset;
+        try { preset = EnginePreset.Load(presetPath); }
+        catch (Exception ex) when (ex is IOException or InvalidDataException) { StatusLine = $"Cannot read {presetPath}: {ex.Message}"; return false; }
+        if (preset.Fir is { } fir && OutputMixRate != fir.SampleRate)
+        {
+            StatusLine = OutputMixRate <= 0
+                ? "The curve has a FIR, which is only right at the device's mix rate, and that is not known: Refresh devices. Nothing written."
+                : $"{SelectedOutput?.Name} mixes at {OutputMixRate} Hz; the curve's FIR is for {fir.SampleRate} Hz, so the APO " +
+                  "would refuse it. Nothing written.";
+            return false;
+        }
+        WinApoSession.Apply(presetPath);
+        LiveConfigLabel = label;
+        StatusLine = $"Windows APO preset := {label} ({preset.Describe()}).";
+        await Task.Delay(WinApoReloadDelay, ct);
+        return true;
     }
 
     /// <summary>Send a curve's preset to the daemon and switch its EQ on.</summary>
@@ -757,7 +804,7 @@ public sealed class MeasureViewModel : ReactiveObject
         }
     }
     /// <summary>What the engine under test applies now, shown beside Apply curve / Bypass.</summary>
-    public string AppliedStatus => (IsDaemonEngine ? DaemonUp : Session.IsActive)
+    public string AppliedStatus => EngineReady
         ? $"Applied now: {(string.IsNullOrEmpty(LiveConfigLabel) ? "(unknown)" : LiveConfigLabel)}"
         : "No test session: start one in step 2 before applying a curve.";
     private const string Bypass = "bypass";
@@ -874,7 +921,8 @@ public sealed class MeasureViewModel : ReactiveObject
             if (!EngineActive)
             {
                 if (!await _dialogs.ConfirmAsync("No test session",
-                        "No Equalizer APO test session is active, so whatever your own config.txt applies right now " +
+                        "No test session is active, so whatever the engine applies right now (your own config.txt, " +
+                        "the APO's own preset) " +
                         "becomes part of the 'before' measurement.\n\nFor a clean 'before', press Cancel and use " +
                         "'Start test session (bypass)' first.", "Measure anyway"))
                     return;
@@ -882,7 +930,7 @@ public sealed class MeasureViewModel : ReactiveObject
             else if (LiveConfigLabel != Bypass)
             {
                 if (!await _dialogs.ConfirmAsync("Not bypassed",
-                        $"{(IsDaemonEngine ? "eq-daemon" : "live_test.txt")} currently applies {LiveConfigLabel}. " +
+                        $"{(IsDaemonEngine ? "eq-daemon" : IsWinApoEngine ? "The Windows APO" : "live_test.txt")} currently applies {LiveConfigLabel}. " +
                         "A 'before' measurement must be taken with nothing applied.", "Set bypass and measure"))
                     return;
                 await SetBypassAsync(ct);
@@ -979,6 +1027,7 @@ public sealed class MeasureViewModel : ReactiveObject
     public Task StartSessionAsync() => Busy(IsDaemonEngine ? "Start eq-daemon" : "Start Equalizer APO test session", async ct =>
     {
         if (IsDaemonEngine) { await StartDaemonAsync(ct); return; }
+        if (IsWinApoEngine) { await StartWinApoAsync(ct); return; }
         var s = Session;
         if (s.IsActive) { StatusLine = s.Begin(); return; }
         if (!await _dialogs.ConfirmAsync("Start test session",
@@ -989,6 +1038,37 @@ public sealed class MeasureViewModel : ReactiveObject
         StatusLine = s.Begin();
         LiveConfigLabel = Bypass;
     });
+
+    /// <summary>Whether Equalizer.dll is in the APO catalog; tests swap in a fake.</summary>
+    public Func<bool?> ApoRegistered { get; set; } = ApoPresetFile.IsApoRegistered;
+
+    /// <summary>
+    /// The Windows APO session: its preset file saved aside and made flat, and
+    /// Equalizer APO bypassed too -- the installer puts our APO in the stream
+    /// slot and leaves Equalizer APO's in the others, so both run on the device.
+    /// </summary>
+    private async Task StartWinApoAsync(CancellationToken ct)
+    {
+        var s = WinApoSession;
+        if (s.IsActive) { StatusLine = s.Begin(); BypassEqualizerApo(); return; }
+        var registered = ApoRegistered();
+        if (!await _dialogs.ConfirmAsync("Start Windows APO test session",
+                $"This copies the in-repo APO's preset\n  {s.PresetPath}\nto {Path.GetFileName(s.BackupPath)} " +
+                "(or notes that there is none) and makes it flat (bypass). Every curve applied in the session goes " +
+                "there; 'End test session' puts the original back.\n\nThe APO applies it to the device it is " +
+                "installed on (installer\\install_apo.ps1): pick that device as the output above." +
+                (registered == false ? "\n\nEqualizer.dll is NOT in the APO catalog: nothing will play through it." : "") +
+                ApoBypassNote(), "Start session"))
+            return;
+        StatusLine = s.Begin();
+        BypassEqualizerApo();
+        LiveConfigLabel = Bypass;
+        StatusLine += ApoBypassedSuffix();
+        await Task.Delay(WinApoReloadDelay, ct);
+    }
+
+    /// <summary>The APO polls its preset every 250 ms; tests set zero.</summary>
+    public TimeSpan WinApoReloadDelay { get; set; } = TimeSpan.FromSeconds(1);
 
     private async Task StartDaemonAsync(CancellationToken ct)
     {
@@ -1050,6 +1130,7 @@ public sealed class MeasureViewModel : ReactiveObject
         var what = new List<string>();
         if (IsDaemonEngine && DaemonUp)
             what.Add(_daemonAdopted ? "  the running eq-daemon is handed back (kept running, saved curve)" : "  eq-daemon is stopped");
+        if (IsWinApoEngine && WinApoSession.IsActive) what.Add("  the Windows APO's own preset is put back");
         if (Session.IsActive) what.Add($"  config.txt is put back from {EqApoSession.BackupName}");
         return string.Join("\n", what);
     }
@@ -1071,6 +1152,8 @@ public sealed class MeasureViewModel : ReactiveObject
                 this.RaisePropertyChanged(nameof(DaemonLog));
             }
         }
+        if (IsWinApoEngine && WinApoSession.IsActive)
+            msgs.Add(WinApoSession.Restore(_service.Store.CreateRunDir("winapo-session-end")));
         if (Session.IsActive) msgs.Add(Session.Restore());
         LiveConfigLabel = "";
         _appliedConfig = null;
@@ -1085,6 +1168,17 @@ public sealed class MeasureViewModel : ReactiveObject
             if (!DaemonUp) { StatusLine = "Start eq-daemon first ('Start test session')."; return; }
             if (_curvePreset is null) { StatusLine = "This curve has no eq-daemon preset: generate it again."; return; }
             if (!await ApplyToDaemonAsync(_curvePreset, CurveLabel(CurveConfig), ct)) return;
+            _appliedConfig = CurveConfig;
+            _appliedPreset = _curvePreset;
+            _appliedMode = _curveMode == "graphic" ? "graphic" : "parametric";
+            _appliedTarget = _curveTarget;
+            return;
+        }
+        if (IsWinApoEngine)
+        {
+            if (!WinApoSession.IsActive) { StatusLine = "Start a test session first, so the APO's preset is saved."; return; }
+            if (_curvePreset is null) { StatusLine = "This curve has no engine preset: generate it again."; return; }
+            if (!await ApplyToWinApoAsync(_curvePreset, CurveLabel(CurveConfig), ct)) return;
             _appliedConfig = CurveConfig;
             _appliedPreset = _curvePreset;
             _appliedMode = _curveMode == "graphic" ? "graphic" : "parametric";
@@ -1109,6 +1203,12 @@ public sealed class MeasureViewModel : ReactiveObject
     /// Equalizer APO's config.txt back, whichever of the two the session holds.</summary>
     public Task RestoreAsync() => Busy("End test session", async ct =>
     {
+        if (IsWinApoEngine)
+        {
+            if (!EngineActive) { StatusLine = "No Windows APO test session is active."; return; }
+            await EndSessionAsync(ct);
+            return;
+        }
         if (IsDaemonEngine)
         {
             if (!DaemonUp && !Session.IsActive) { StatusLine = "eq-daemon is not running; config.txt is not in a test session."; return; }
@@ -1133,6 +1233,7 @@ public sealed class MeasureViewModel : ReactiveObject
     public Task LoopbackAsync(string test) => Busy($"Loopback {test}", async ct =>
     {
         if (IsDaemonEngine) { await DaemonLoopbackAsync(test, ct); return; }
+        if (IsWinApoEngine) { await WinApoLoopbackAsync(test, ct); return; }
         if (SelectedLoopback is null) { StatusLine = "Choose the loopback (render) device first."; return; }
         if (!Session.IsActive)
         {
@@ -1226,6 +1327,42 @@ public sealed class MeasureViewModel : ReactiveObject
                                          recordDevice: SelectedSink.Name, expectPreset: preset));
         using var c = await DaemonAsync(ct);
         if (c is not null) await RefreshDaemonHealthAsync(c, ct);
+    }
+
+    /// <summary>L2 through the Windows APO: record the device's loopback and judge it
+    /// against the preset applied (L2.1: flat). The other L2 tests check Equalizer
+    /// APO's config syntax, which this engine does not read.</summary>
+    private async Task WinApoLoopbackAsync(string test, CancellationToken ct)
+    {
+        if (!WinApoSession.IsActive || SelectedLoopback is null)
+        {
+            StatusLine = "Start the Windows APO test session first, and choose the loopback device (the APO's device).";
+            return;
+        }
+        string? preset;
+        double db;
+        if (test == "L2.1") { preset = null; db = LiveTestSafety.LoopbackBypassDb; }
+        else if (test == "curve")
+        {
+            preset = _appliedPreset;
+            db = LiveTestSafety.LoopbackCurveDb;
+            if (preset is null || _appliedConfig is null) { StatusLine = "Apply a curve to the Windows APO first."; return; }
+        }
+        else
+        {
+            StatusLine = $"{test} checks Equalizer APO's config syntax; through the Windows APO only L2.1 (bypass) and " +
+                         "the applied curve are checked.";
+            return;
+        }
+        if (!await _dialogs.ConfirmAsync($"Loopback {test}",
+                $"{test} through the Windows APO: plays a sweep at {db:+0;-0} dBFS to\n  {SelectedLoopback.Name}\nand " +
+                $"records its loopback, with the APO {(preset is null ? "flat" : "applying " + LiveConfigLabel)}.\n\n" +
+                "Anything connected to it plays the sweep too.", "Play"))
+            return;
+        if (preset is null) await SetBypassAsync(ct);
+        else if (LiveConfigLabel == Bypass && !await ApplyToWinApoAsync(preset, CurveLabel(_appliedConfig!), ct)) return;
+        Add(await _service.LoopbackAsync(test, SelectedLoopback.Name, null, LiveTestSafety.ToAmp(db), OnLine, ct,
+                                         expectPreset: preset));
     }
 
     /// <summary>Stop a daemon the GUI started (the window is closing).</summary>
@@ -1434,7 +1571,7 @@ public sealed class MeasureViewModel : ReactiveObject
         _settings.SilenceS = SilenceS;
         _settings.MinSnrDb = MinSnrDb;
         _settings.SmoothingIndex = SmoothingIndex;
-        _settings.Engine = IsDaemonEngine ? "daemon" : "eqapo";
+        _settings.Engine = IsDaemonEngine ? "daemon" : IsWinApoEngine ? "winapo" : "eqapo";
         _settings.DaemonSink = _sinkDevice;
         _settings.DaemonLatencyMs = DaemonLatencyMs;
         _settings.Save(_settingsPath);
