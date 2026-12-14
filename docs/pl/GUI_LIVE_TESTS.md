@@ -79,9 +79,9 @@ GUI ich pilnuje, a `GUI.Tests` je utrwala:
 | 1 | Urządzenia | **Refresh devices** (nic nie gra) | Wybierz urządzenie odtwarzające (DAC), mikrofon i urządzenie loopbacku. Pokazane są częstotliwości miksu; wyjście i mikrofon powinny mieć te same. |
 | 2 | Silnik i sesja | Engine under test, potem **Start test session** | Status pokazuje `live_test.txt: bypass` (eq-daemon: działa, obejście, a Equalizer APO obejście). Wybierany najpierw, bo kontrola poziomu i każdy pomiar grają przez niego. |
 | 3 | Kalibracja mikrofonu | **...** obok *Mic calibration* | Status pokazuje liczbę punktów. Komora bezechowa usuwa pomieszczenie, a nie mikrofon: bez kalibracji wynik koryguje mikrofon + głośnik. |
-| 4 | Poziom | Suwak na −30, potem **Level check** | Szczyt i SNR. Podnoś poziom małymi krokami, tylko jeśli SNR jest słaby. Najpierw sprawdź wzmocnienie wzmacniacza. |
-| 5 | L3.1 Przed | Kanał *L then R* (*L, R, RL, RR* w interfejsie 4-kanałowym), nagrania 3, **Measure BEFORE** | Powtarzalność PASS: rozrzut ≤ 0,1 dB powyżej 100 Hz. Przestaw mikrofon, gdy GUI o to poprosi. Każde nagranie zaczyna się od 2 s ciszy (zachowaj ciszę): raport pokazuje ją na tle sygnału, stosunek sygnał-szum dla każdego nagrania i odpowiedź impulsową; poniżej 10 dB SNR jest martwa strefa, której auto-EQ nie koryguje. **Silence (s)** i **Noise threshold (dB SNR)** nad przyciskiem ustawiają jedno i drugie (0 = bez martwych stref); próg stosują też Generate curve i auto-EQ w karcie EQ. |
-| 6 | (opcjonalnie) Metody | **Compare methods**: sweep / MLS / szum | Nałożenie, różnica od sweepu i koherencja dla szumu. Tylko informacyjnie: bez progu zaliczenia. |
+| 4 | Poziom | Suwak na −30, potem **Level check** | Szczyt i SNR, poziom w czasie i widmo tego, co słyszał mikrofon (sweep na tle ciszy przed nim). Podnoś poziom małymi krokami, tylko jeśli SNR jest słaby. Najpierw sprawdź wzmocnienie wzmacniacza. |
+| 5 | L3.1 Przed | Kanał *L then R* (*L, R, RL, RR* w interfejsie 4-kanałowym), nagrania 3, **Measure BEFORE** | Powtarzalność PASS: rozrzut ≤ 0,1 dB powyżej 100 Hz. Przestaw mikrofon, gdy GUI o to poprosi. Każde nagranie zaczyna się od 2 s ciszy (zachowaj ciszę): raport pokazuje widmo każdego nagrania na jej tle, stosunek sygnał-szum dla każdego nagrania i odpowiedź impulsową; poniżej 10 dB SNR jest martwa strefa, której auto-EQ nie koryguje. **Silence (s)** i **Noise threshold (dB SNR)** nad przyciskiem ustawiają jedno i drugie (0 = bez martwych stref); próg stosują też Generate curve i auto-EQ w karcie EQ. |
+| 6 | (opcjonalnie) Metody | **Compare methods**: sweep / MLS / szum | Nałożenie, różnica od sweepu, widmo każdej metody przy mikrofonie na tle jej ciszy i koherencja dla szumu. Tylko informacyjnie: bez progu zaliczenia. |
 | 7 | Krzywa | Tryb **Parametric filters** (domyślny), **Correct: Whole range**, **Generate curve + predicted response** | Wykres przewidywany i RMS. Dla L3.2 i L3.4 uruchom to też raz w trybie **Graphic**. **Correct** ma domyślnie 20-300 Hz (poniżej obszaru przejściowego pomieszczenia); kryteria L3 oceniają 125 Hz-16 kHz, więc naciśnij dla nich **Whole range**. **Hybrid**, **FIR** i **Inverse** to tryby FIR z zakładki EQ (`autoeq`); dopasowują jedną krzywą, więc potrzebują jednego kanału 'before'. Opcjonalnie: **Target / house curve file** (linie `Hz dB`) zamiast płaskiej; przewidywanie, auto-EQ w zakładce EQ i porównanie AFTER mierzą wtedy odchylenie od niej, a Harman jest pomijany. Pod **Harman target** jest suwak **Blend**: 0 = płaska, 1 = pełna krzywa Harmana dla pomieszczenia (domyślnie od 2026-12-10; wcześniej GUI wysyłało domyślne 0,5 eq-curvegen, nie pokazując tego). Przewidywanie i porównanie AFTER wciąż oceniają krzywą Harmana względem płaskiej. |
 | 8 | Zastosowanie | **Apply curve** (sekcja 6, pod Generate curve) | *Applied now: curve ...*. **Take the curve off (bypass)** obok zdejmuje krzywą, a sesja trwa dalej (odsłuch A/B, nowe 'before'); Start test session tylko rozpoczyna sesję, od razu w obejściu. |
 | 9 | Kontrola L2.2 (opcjonalnie) | **Generated curve** (wiersz loopbacku) | Maks. błąd ≤ 0,25 dB: krzywa naprawdę jest w torze audio. |
@@ -177,7 +177,14 @@ Niczego nie odtwarza.
     i żaden filtr nie wychodzi za krawędzie. Domyślnie 20-300 Hz, poniżej
     obszaru przejściowego pomieszczenia (Toole, wyd. 3 12.2.3 / 13.2.3),
     gdzie pomiar jednym mikrofonem da się korygować; **Whole range** ustawia
-    20 Hz-20 kHz.
+    20 Hz-20 kHz. Dwa pola liczbowe obok suwaków ustawiają każdy koniec z
+    dokładnością do herca; wpisana wartość zostaje taka, jak wpisano, chyba
+    że zbliży się do drugiego końca bardziej niż o oktawę. Te same suwaki i
+    pola są w Measure & Test. **Filters** to największa liczba filtrów
+    trybów parametric i hybrid (1-30); wybór trybu ustawia wartość domyślną
+    tego trybu (20 albo 4), a **Filters (at most)** w Measure & Test robi
+    to samo tam (`autoeq --filters`). To górna granica: wraca mniej
+    filtrów, gdy kolejny nie poprawiłby dopasowania.
   - **Skip notches (dB, 0 = off)**, tryby FIR i inverse: dołek co najmniej
     tak głęboki względem otoczenia i nie szerszy niż 1/3 oktawy (zwykle
     znoszenie się ścieżek, którego podbicie nie wypełni) zostaje pominięty.

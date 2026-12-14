@@ -113,10 +113,13 @@ charakterystyki zmienia dźwięk bezpośredni i może pogorszyć brzmienie dobre
 głośnika [@toole2018; @toole2013]. Projekt łagodzi ten problem na kilka
 sposobów: koryguje tylko w paśmie głośnika i w zakresie wiarygodnego pomiaru,
 domyślnie wygładza pomiar przed dopasowaniem, ogranicza liczbę filtrów i w
-trybie odwrotnym pomija wąskie dołki (rozdział 6). Opcjonalnie stosuje też
+trybie FIR pomija wąskie dołki (rozdział 6). Korekcję można też ograniczyć do
+wybranego zakresu częstotliwości; w interfejsie graficznym jest to domyślnie
+20-300 Hz, czyli zakres poniżej obszaru przejściowego (rozdział 6).
+Opcjonalnie stosuje też
 ograniczenie zależne od częstotliwości: powyżej podanej częstotliwości
 przejściowej dopuszcza tylko szerokie filtry o małym podbiciu, a w trybie
-parametrycznym może pomijać wąskie dołki tak jak w trybie odwrotnym. Oba
+parametrycznym może pomijać wąskie dołki tak jak w trybie FIR. Oba
 ograniczenia są domyślnie wyłączone (rozdział 6).
 
 Osobną kwestią jest **naturalny spadek charakterystyki głośnika** na krańcach
@@ -282,15 +285,19 @@ podrozdział 2.2.1), więc takie podbicia dzwonią. Szkodzi zatem nie sama
 długość filtru, lecz szczegółowość krzywej, którą ma odwzorować. Dlatego
 w projekcie rozdzielczość zależną od częstotliwości uzyskuje się na etapie
 wyznaczania krzywej: jest ona liczona z charakterystyki wygładzonej
-ułamkowooktawowo (domyślnie 1/12 oktawy w trybie FIR i 1/24 oktawy w trybie
-odwrotnym, opcjonalnie wygładzaniem zmiennym, podrozdział 2.3). Pasmo o stałej
+ułamkowooktawowo (domyślnie 1/12 oktawy w trybach hybrydowym i FIR oraz
+1/24 oktawy w trybie odwrotnym, opcjonalnie wygładzaniem zmiennym,
+podrozdział 2.3). Pasmo o stałej
 szerokości względnej jest w górze pasma szerokie w hercach (1/24 oktawy przy
 10 kHz to ok. 290 Hz), więc gęsta filtracja grzebieniowa zostaje uśredniona,
 a w basie wąskie (ok. 3 Hz przy 100 Hz), więc mody pozostają widoczne.
-Dodatkowo tryb odwrotny pomija wąskie, głębokie dołki i ogranicza podbicia
-(rozdział 6).
+Dodatkowo tryb FIR pomija wąskie, głębokie dołki, a wszystkie tryby
+ograniczają podbicia (rozdział 6). Tryb odwrotny wypełnia każdy dołek
+odpowiedzi wygładzonej do 1/24 oktawy, a po wyłączeniu wygładzania odwraca
+surową odpowiedź; ten ostatni wariant służy do pokazania, dlaczego
+pozostałe tryby wymagają wygładzenia.
 
-Łączenie filtrów obu rodzajów jest dostępne jako tryb FIR solvera
+Łączenie filtrów obu rodzajów jest dostępne jako tryb hybrydowy solvera
 (rozdział 6): szerokie kształty realizują co najwyżej cztery filtry IIR o
 dobroci do 1,4, a szczegóły - filtr FIR. Rozważyć można też kilka filtrów FIR
 o różnych długościach dla różnych zakresów częstotliwości (długi dla basu,
@@ -338,7 +345,7 @@ próbek niezależnie od długości filtru.
 Wszystkie trzy metody zaimplementowane w projekcie polegają na odtworzeniu
 znanego sygnału pobudzenia, nagraniu odpowiedzi toru i wyznaczeniu z obu
 sygnałów odpowiedzi impulsowej. Różnią się odpornością na szum,
-nieliniowość i dryf zegarów; przegląd metod i ich porównanie podają
+nieliniowość i przesunięcie częstotliwości zegarów; przegląd metod i ich porównanie podają
 [@muller2008] oraz, dla pomiarów w warunkach wysokiego tła, [@tomczyk2010],
 który pokazuje też, że MLS i sweep dają w praktyce zbliżone wyniki. Rysunek
 2.2 pokazuje przebiegi czasowe trzech sygnałów.
@@ -375,7 +382,7 @@ dla której istnieje wydajny algorytm w dziedzinie czasu [@muller2008], np. z
 użyciem szybkiej transformaty Hadamarda [@tomczyk2010].
 Zaletą jest
 współczynnik szczytu równy 1 (największa energia przy danym poziomie
-szczytowym), wadą - rozmycie zniekształceń i dryfu zegara przetworników po
+szczytowym), wadą - rozmycie zniekształceń i skutków przesunięcia zegarów przetworników po
 całej odpowiedzi zamiast ich oddzielenia. Pomiar wymaga dwóch warunków
 [@muller2008]: okres ciągu musi być dłuższy od czasu zaniku odpowiedzi
 pomieszczenia (inaczej ogon odpowiedzi nakłada się kołowo na jej początek), a
@@ -389,6 +396,99 @@ pomiary odbywają się na niskim poziomie (od -30 dBFS), a w komorze
 bezechowej trzy metody zgodziły się w granicach 0,2 dB od 50 Hz do 20 kHz
 (rozdział 7).
 
+Wada związana z przesunięciem częstotliwości zegarów ma natomiast znaczenie
+w każdym pomiarze, w którym sygnał odtwarza jedno urządzenie, a nagrywa
+drugie, np. zewnętrzny przetwornik cyfrowo-analogowy i mikrofon laptopa. Oba
+pracują z niezależnych zegarów, więc nagranie jest odtworzonym sygnałem
+rozciągniętym lub ściśniętym w czasie o stosunek ich częstotliwości. Różnicę
+tę podaje się w ppm (*parts per million*, częściach na milion): przesunięcie
+-70 ppm oznacza, że na każdy milion próbek odtworzonych mikrofon nagrywa o 70
+próbek mniej. Korelacja kołowa zakłada, że każdy nagrany okres ma dokładnie
+$L$ próbek. Przy przesunięciu -70 ppm, zmierzonym w projekcie między
+przetwornikiem USB a mikrofonem laptopa, okres 65 535 próbek wraca krótszy o
+ok. 4,6 próbki, a odpowiedź impulsowa zostaje rozmyta na tylu próbkach, co
+działa jak filtr dolnoprzepustowy: w tym pomiarze MLS dawał od 4 do 16 kHz
+poziom o 16-23 dB niższy niż sweep. Estymator $H_1$ (następny punkt) traci w
+ten sam sposób: dzieli sygnał na odcinki i porównuje odcinek nagrania z
+odcinkiem sygnału odtworzonego o tym samym położeniu, a przy przesunięciu
+zegarów odcinki te coraz bardziej się rozjeżdżają. Sweep jedynie przesuwa się
+w częstotliwości o tę samą względną wartość, co jest pomijalne. Projekt
+mierzy więc przesunięcie z samego nagrania i usuwa je przed analizą MLS i
+szumu (funkcje `excitation.timing` i `excitation.undrift`) w trzech krokach,
+opisanych niżej: wyszukanie fragmentów sygnału w nagraniu, dopasowanie prostej
+do ich opóźnień i przepróbkowanie nagrania.
+
+**Wyszukanie fragmentów.** Z sygnału odtworzonego bierze się 32 okna po 8192
+próbki i każde wyszukuje w nagraniu korelacją wzajemną. Korelację liczy się w
+dziedzinie częstotliwości: iloczyn widm $C_k = X_{1,k}^{*} X_{2,k}$ po
+odwrotnej transformacie Fouriera daje korelację wzajemną, której maksimum
+wskazuje opóźnienie. W wariancie z ważeniem PHAT (*phase transform*) każdy
+prążek iloczynu dzieli się przez jego moduł:
+
+$$
+C'_k = \frac{X_{1,k}^{*} X_{2,k}}{\left|X_{1,k}^{*} X_{2,k}\right|}.
+$$
+
+Dla sygnału opóźnionego o $\tau$ próbek zostaje wtedy sam czynnik fazowy
+$e^{\,i 2\pi k \tau / N}$, a jego odwrotna transformata jest pojedynczym
+impulsem w miejscu $\tau$ [@itsp2022]. Zwykła korelacja wzajemna ma w tym
+miejscu maksimum o szerokości zależnej od widma sygnału (dla szumu różowego,
+z przewagą niskich częstotliwości, jest ono szerokie), a każdy prążek waży w
+niej proporcjonalnie do swojej mocy; po ważeniu PHAT wszystkie prążki ważą
+jednakowo, więc maksimum jest wąskie niezależnie od barwy sygnału i
+charakterystyki toru. Pierwsze okno szuka się tylko w obrębie jednego okresu
+MLS, bo krótsze od okresu okno pasuje do każdego z nich.
+
+**Dopasowanie prostej.** Opóźnienie $d_i$ okna $i$, położonego w chwili
+$t_i$ sygnału odtworzonego, jest przy stałym stosunku zegarów liniową
+funkcją $t_i$, a nachylenie tej prostej jest szukanym przesunięciem.
+Dopasowanie metodą najmniejszych kwadratów jest tu zawodne, ponieważ jedno
+błędnie wyszukane okno - np. gdy wczesne odbicie bliskie siłą dźwiękowi
+bezpośredniemu przerzuca maksimum korelacji na inną drogę - przesuwa całą
+prostą. Projekt stosuje więc najpierw estymator Theila (w literaturze zwany
+estymatorem Theila-Sena). Theil rozpatruje dla każdej pary punktów
+$(t_i, d_i)$, $(t_j, d_j)$, $i < j$, nachylenie
+
+$$
+\Delta(ij) = \frac{d_j - d_i}{t_j - t_i},
+$$
+
+i pokazuje, że gdy odchylenia punktów od prostej mają jednakowy ciągły
+rozkład, każda z tych $\binom{n}{2}$ wielkości ma medianę równą prawdziwemu
+nachyleniu; za oszacowanie nachylenia przyjmuje więc medianę z próby
+wszystkich $\Delta(ij)$ ([@theil1950], cz. I p. 1.3 s. 389-390, cz. III
+p. 6.1 s. 1412). Mediana nie zależy od wartości skrajnych: nawet kilka
+błędnych okien zmienia ją tylko o jedną-dwie pozycje w uporządkowanym ciągu
+nachyleń. Następnie maksimum korelacji każdego okna wyszukuje się ponownie,
+tylko w odległości do 6 próbek od tej prostej, i do tak poprawionych opóźnień
+dopasowuje się prostą metodą najmniejszych kwadratów, dokładniejszą, gdy
+błędnych punktów już nie ma. Okno odległe od prostej o więcej niż 64 próbki
+oznacza zgubiony lub powtórzony bufor, a nie przesunięcie zegarów; takiego
+nagrania nie da się skorygować, więc pomiar jest powtarzany.
+
+**Przepróbkowanie.** Nagranie jest przeliczane z powrotem do zegara
+odtwarzania dokładnie w zmierzonym stosunku, czyli trzeba znać jego wartości
+w chwilach leżących między próbkami. Sygnał o ograniczonym paśmie,
+próbkowany zgodnie z twierdzeniem o próbkowaniu, wyznaczają jego próbki w
+każdej chwili $t$ - wzorem interpolacyjnym ([@oppenheim1975], wzór (1.32),
+s. 29):
+
+$$
+x(t) = \sum_{n} x[n]\,\frac{\sin\left[\pi (t - nT)/T\right]}{\pi (t - nT)/T},
+$$
+
+czyli sumą przesuniętych funkcji $\sin(x)/x$ (*sinc*) ważonych próbkami. Suma
+ta jest nieskończona, a funkcja sinc maleje wolno, więc w praktyce bierze się
+skończoną liczbę wyrazów wokół $t$ (w projekcie 128) i mnoży je przez okno
+czasowe, które łagodnie sprowadza je do zera; samo obcięcie dałoby oscylacje
+charakterystyki (zjawisko Gibbsa). Jest to ta sama metoda okien, którą
+projektuje się filtry FIR z idealnej odpowiedzi dolnoprzepustowej. Okno
+Kaisera ma parametr pozwalający wybrać kompromis między szerokością pasma
+przejściowego a tłumieniem listków bocznych i jest bliskie optymalnemu - przy
+danym poziomie listków bocznych skupia najwięcej energii w listku głównym
+([@oppenheim1975], p. 5.5, s. 242-244). Po korekcji MLS zgodził się ze
+sweepem w granicach 0,35 dB powyżej 100 Hz (rozdział 7).
+
 ### Dwukanałowy szum i estymator H1
 
 Trzecia metoda wykorzystuje szum (biały lub różowy) i porównuje nagranie z
@@ -401,8 +501,14 @@ H_1(f) = \frac{G_{xy}(f)}{G_{xx}(f)},\qquad
 $$
 
 gdzie $G_{xx}$, $G_{yy}$ są widmowymi gęstościami mocy wejścia i wyjścia, a
-$G_{xy}$ - wzajemną gęstością widmową, estymowanymi metodą Welcha, czyli uśredniania zmodyfikowanych
-periodogramów odcinków sygnału ([@oppenheim1975], p. 11.4.3, s. 553-554). Barwa szumu znosi się w ilorazie, a funkcja koherencji
+$G_{xy}$ - wzajemną gęstością widmową. Wszystkie trzy estymuje się metodą
+Welcha ([@oppenheim1975], p. 11.4.3, s. 553-554): sygnał dzieli się na
+odcinki o jednakowej długości (mogące na siebie zachodzić), każdy odcinek mnoży
+się przez okno czasowe i oblicza jego widmo (zmodyfikowany periodogram), a
+widma wszystkich odcinków uśrednia się. Pojedynczy periodogram ma wariancję,
+która nie maleje z długością sygnału; uśrednienie wielu odcinków ją zmniejsza
+kosztem rozdzielczości częstotliwościowej, wyznaczonej długością odcinka.
+Barwa szumu znosi się w ilorazie, a funkcja koherencji
 $\gamma^2(f) \in [0, 1]$ mówi, jaką część mocy nagrania w danym paśmie
 wyjaśnia sygnał odtworzony - jest więc wbudowaną miarą jakości pomiaru.
 Wynika z niej wprost stosunek sygnału do szumu w danym paśmie,

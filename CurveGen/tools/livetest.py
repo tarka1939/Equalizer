@@ -240,18 +240,32 @@ def ir_plots(paths):
              "y_min": -100.0, "y_max": 0.0, "series": etc}]
 
 
+SPECTRUM_TITLE = "Spectrum at the microphone: the test signal and the silence before it (1/6 octave)"
+
+
+def spectrum_plot(entries, title=SPECTRUM_TITLE):
+    """[(name, freqs, signal_db, noise_db or None)] -> one plot of what the
+    microphone heard: while the test signal played (solid) and in the
+    silence before it (dashed), in the same relative dB
+    (measurement.noise_spectra), so the gap between them is the SNR and the
+    signal's shape shows the excitation, the speaker and the room together."""
+    series = []
+    for name, f, sig, noise in entries:
+        series.append({"name": f"{name}: signal", "x": f, "y": sig, "style": "solid"})
+        if noise is not None:
+            series.append({"name": f"{name}: background noise", "x": f, "y": noise,
+                           "style": "dashed"})
+    return {"title": title, "x_label": "Frequency (Hz)", "y_label": "Level (dB, relative)",
+            "log_x": True, "series": series}
+
+
 def snr_plots(stats, min_snr_db=None):
-    """The silence before each take against the signal (take 1's spectra),
-    and every take's signal-to-noise ratio with the dead-zone threshold."""
+    """Every take's spectrum against the silence before it, and every take's
+    signal-to-noise ratio with the dead-zone threshold."""
     from curvegen import measurement
     thr = measurement.DEFAULT_MIN_SNR_DB if min_snr_db is None else float(min_snr_db)
-    s0 = stats[0]
-    spectra = {"title": "Take 1 at the microphone: signal and the silence before it (1/6 octave)",
-               "x_label": "Frequency (Hz)", "y_label": "Level (dB, relative)", "log_x": True,
-               "series": [{"name": "while the test signal played", "x": s0["snr_freqs"],
-                           "y": s0["snr_signal_db"], "style": "solid"},
-                          {"name": "background noise (silence before the take)",
-                           "x": s0["snr_freqs"], "y": s0["snr_noise_db"], "style": "dashed"}]}
+    spectra = spectrum_plot([(f"take {k}", s["snr_freqs"], s["snr_signal_db"], s["snr_noise_db"])
+                             for k, s in enumerate(stats, start=1)])
     ratio = {"title": "Signal-to-noise ratio: below the line is a dead zone the auto-EQ leaves alone",
              "x_label": "Frequency (Hz)", "y_label": "SNR (dB)", "log_x": True,
              "series": [{"name": f"take {k}", "x": s["snr_freqs"], "y": s["snr_db_curve"],
@@ -663,10 +677,19 @@ def level_assessment(rec, sr, pre, dur, amp):
             "y_label": "dBFS (20 ms peak)", "log_x": False, "y_min": -100.0, "y_max": 3.0,
             "series": [{"name": "input peak", "x": t, "y": env, "style": "solid"}],
             "hlines": [{"y": 0.0, "label": "0 dBFS"}, {"y": -6.0, "label": "-6 dBFS target"}]}
+    plots = [plot]
+    from curvegen import measurement
+    try:
+        sp = measurement.noise_spectra(rec[:int(pre * sr * 0.8)],
+                                       rec[int(pre * sr):int((pre + dur) * sr)], sr)
+        plots.append(spectrum_plot([("check sweep", sp["freqs"], sp["signal_db"],
+                                     sp["noise_db"])]))
+    except ValueError:          # too short a pre-roll to say anything about the noise
+        pass
     verdict = "pass" if all(c["pass"] for c in criteria if c["pass"] is not None) else "fail"
     summary = [f"played {20 * np.log10(amp):+.1f} dBFS; input peak {peak_db:+.1f} dBFS, "
                f"noise floor {20 * np.log10(noise):+.1f} dBFS, SNR {snr:.1f} dB", advice]
-    return verdict, summary, criteria, plot, {"peak_dbfs": peak_db, "snr_db": snr,
+    return verdict, summary, criteria, plots, {"peak_dbfs": peak_db, "snr_db": snr,
                                               "noise_dbfs": 20 * np.log10(noise),
                                               "clipped": clipped, "amp": amp}
 
@@ -697,7 +720,7 @@ def level_report(out_dev, in_dev, amp, channel=None, out_channels=None, save=Non
     files = {}
     if save:
         files["played"], files["recorded"] = capture.write_signals(save, play, capture.mic(full), sr)
-    verdict, summary, criteria, plot, data = level_assessment(rec, sr, pre, LEVEL_DUR, amp)
+    verdict, summary, criteria, plots, data = level_assessment(rec, sr, pre, LEVEL_DUR, amp)
     summary.insert(0, f"out: {sd.query_devices(o)['name']} ({out_channels} ch)  "
                       f"in: {sd.query_devices(i)['name']} input {capture.IN_CHANNEL + 1}"
                       f"  {sr} Hz, channel {channel or 'all'}")
@@ -712,7 +735,7 @@ def level_report(out_dev, in_dev, amp, channel=None, out_channels=None, save=Non
                            f"{capture.IN_CHANNEL + 1}: choose it in Input channel")
     data.update(sample_rate=sr, channel=channel or "all", out_channels=out_channels,
                 in_channel=capture.IN_CHANNEL + 1, input_peaks_dbfs=peaks)
-    return make_report("level", "Level check", verdict, summary, criteria, [plot], files=files,
+    return make_report("level", "Level check", verdict, summary, criteria, plots, files=files,
                        data=data)
 
 
@@ -905,6 +928,10 @@ def methods_comparison(results, calibration=None, smoothing=6, label="", stats=N
         plots.append({"title": f"Difference from the {ref_name}", "x_label": "Frequency (Hz)",
                       "y_label": "dB", "log_x": True, "series": diff_series,
                       "hlines": [{"y": 0.0, "label": ""}]})
+    spec = [(n, s["snr_freqs"], s["snr_signal_db"], s.get("snr_noise_db"))
+            for n, s in (stats or {}).items() if s.get("snr_freqs")]
+    if spec:
+        plots.append(spectrum_plot(spec))
     coh = [(n, s["coherence_freqs"], s["coherence"]) for n, s in (stats or {}).items()
            if s.get("coherence")]
     if coh:

@@ -74,9 +74,9 @@ The GUI enforces these, and `GUI.Tests` pins them:
 | 1 | Devices | **Refresh devices** (plays nothing) | Pick the playback device (DAC), the mic and the loopback device. Mix rates are shown, and the rates of the output and the mic should match. |
 | 2 | Engine and session | Engine under test, then **Start test session** | The status shows `live_test.txt: bypass` (eq-daemon: running, bypass, and Equalizer APO bypassed). Chosen first because the level check and every measurement play through it. |
 | 3 | Mic calibration | **...** next to *Mic calibration* | Status shows the number of points. An anechoic chamber removes the room, not the mic: without calibration the result corrects mic + speaker. |
-| 4 | Level | Slider at −30, then **Level check** | Peak and SNR. Raise the level in small steps only if the SNR is poor. Check the amplifier gain first. |
-| 5 | L3.1 Before | Channel *L then R* (*L, R, RL, RR* on a 4-channel interface), takes 3, **Measure BEFORE** | Repeatability PASS: spread ≤ 0.1 dB above 100 Hz. Reposition the mic when asked. Each take starts with 2 s of silence (keep quiet): the report plots it against the signal, the signal-to-noise ratio per take, and the impulse response; below 10 dB SNR is a dead zone the auto-EQ leaves alone. **Silence (s)** and **Noise threshold (dB SNR)** above the button set both (0 = no dead zones); the threshold is also what Generate curve and the EQ tab's auto-EQ use. |
-| 6 | (optional) Methods | **Compare methods**: sweep / MLS / noise | Overlay, difference from the sweep, and coherence for noise. Information only: no pass mark. |
+| 4 | Level | Slider at −30, then **Level check** | Peak and SNR, the level over time and the spectrum the mic heard (the sweep against the pre-roll silence). Raise the level in small steps only if the SNR is poor. Check the amplifier gain first. |
+| 5 | L3.1 Before | Channel *L then R* (*L, R, RL, RR* on a 4-channel interface), takes 3, **Measure BEFORE** | Repeatability PASS: spread ≤ 0.1 dB above 100 Hz. Reposition the mic when asked. Each take starts with 2 s of silence (keep quiet): the report plots every take's spectrum against it, the signal-to-noise ratio per take, and the impulse response; below 10 dB SNR is a dead zone the auto-EQ leaves alone. **Silence (s)** and **Noise threshold (dB SNR)** above the button set both (0 = no dead zones); the threshold is also what Generate curve and the EQ tab's auto-EQ use. |
+| 6 | (optional) Methods | **Compare methods**: sweep / MLS / noise | Overlay, difference from the sweep, each method's spectrum at the mic against its silence, and coherence for noise. Information only: no pass mark. |
 | 7 | Curve | Mode **Parametric filters** (the default), **Correct: Whole range**, **Generate curve + predicted response** | Predicted plot and RMS. For L3.2 and L3.4, also run it once in **Graphic** mode. **Correct** defaults to 20-300 Hz (below the room's transition region); L3's criteria score 125 Hz-16 kHz, so press **Whole range** for them. **Hybrid**, **FIR** and **Inverse** are the EQ tab's FIR modes (`autoeq`); they fit one curve, so they need one 'before' channel. Optional: a **Target / house curve file** (`Hz dB` lines) instead of flat; the prediction, the EQ tab's auto-EQ and the AFTER comparison then measure the deviation from it, and Harman is ignored. **Harman target** has a **Blend** slider under it: 0 = flat, 1 = the full Harman in-room curve (the default since 2026-12-10; before it the GUI sent eq-curvegen's own 0.5 without showing it). The prediction and the AFTER comparison still judge a Harman curve against flat. |
 | 8 | Apply | **Apply curve** (section 6, under Generate curve) | *Applied now: curve ...*. **Take the curve off (bypass)** next to it removes the curve and keeps the session running (an A/B listen, a fresh 'before'); Start test session only ever starts one, already bypassed. |
 | 9 | L2.2 check (optional) | **Generated curve** (loopback row) | Max error ≤ 0.25 dB: the curve really is in the audio path. |
@@ -169,6 +169,13 @@ plays nothing.
     spills past the edges. Default 20-300 Hz, below the room's transition
     region (Toole, 3rd ed. 12.2.3 / 13.2.3), where a one-microphone
     measurement can be equalised; **Whole range** goes to 20 Hz-20 kHz.
+    The two number boxes beside the sliders take either end to the hertz;
+    a typed value is kept as typed unless it comes within an octave of the
+    other end. The same sliders and boxes are on Measure & Test. **Filters**
+    is the most filters parametric and hybrid fit (1-30); picking the mode
+    sets it to that mode's default (20 or 4), and Measure & Test's
+    **Filters (at most)** does the same there (`autoeq --filters`). It is
+    a ceiling: fewer come back when another filter would not improve the fit.
   - **Skip notches (dB, 0 = off)**, FIR and inverse modes: a dip at least
     this deep below its surroundings and at most 1/3 octave wide (usually
     a cancellation, which boost cannot fill) is left alone. Default 6 in

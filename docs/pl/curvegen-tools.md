@@ -212,7 +212,8 @@ powyżej 0,501 (−6 dBFS). `--amp` to szczyt dla każdej metody; MLS jest
 odtwarzane o kolejne 3 dB ciszej (`excitation.pick_level`).
 `compare-methods` bierze jedną IR na metodę (`<prefix>_<method>.wav`),
 nakłada je na siebie (`excitation.compare_responses`), rysuje różnicę każdej
-od sweepu i, dla szumu, koherencję; nie ma progu zaliczenia (metody różnią
+od sweepu, widmo każdej przy mikrofonie na tle ciszy przed nią i, dla
+szumu, koherencję; nie ma progu zaliczenia (metody różnią
 się z założenia), tylko informacyjnie największą różnicę pasm powyżej
 100 Hz. Odtwarzaniem zajmuje się `capture.measure_take(method=...)`, analizą
 `capture.recover_ir`. Podejście, które się przesterowało, którego cisza jest w

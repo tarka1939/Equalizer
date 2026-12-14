@@ -6,13 +6,18 @@ Z celu pracy (rozdział 1) wyprowadzono następujące wymagania funkcjonalne:
 
 - **WF1 - pomiar.** System odtwarza sygnał testowy wybraną metodą (sweep
   wykładniczy, MLS, szum), nagrywa go mikrofonem z wybranego wejścia i wyznacza
-  odpowiedź impulsową oraz widmo tła. Kilka pomiarów można porównać, by ocenić
-  ich powtarzalność.
+  odpowiedź impulsową oraz widmo tła. Przesunięcie zegarów przetwornika i mikrofonu
+  jest usuwane przed analizą, a podejście zepsute (przesterowane, zagłuszone
+  głośnym zdarzeniem w tle lub ze zgubionym buforem) jest odtwarzane ponownie.
+  Kilka pomiarów można porównać, by ocenić ich powtarzalność.
 - **WF2 - generowanie korekcji.** Z odpowiedzi impulsowej system wyznacza
   zestaw filtrów: graficzny (stałe pasma ISO), parametryczny (dowolna
-  częstotliwość, dobroć i wzmocnienie, z półkami) lub FIR, do krzywej
-  płaskiej, nachylonej albo wczytanej z pliku. Korekcja nie obejmuje pasma
-  poza zakresem głośnika ani zakresu o niskim stosunku sygnału do szumu.
+  częstotliwość, dobroć i wzmocnienie, z półkami), FIR albo hybrydowy (kilka
+  szerokich filtrów i FIR), do krzywej płaskiej, nachylonej albo wczytanej z
+  pliku. Korekcja nie obejmuje pasma poza zakresem głośnika ani zakresu o
+  niskim stosunku sygnału do szumu; użytkownik może ją dodatkowo ograniczyć
+  do wybranego zakresu częstotliwości (w GUI domyślnie 20-300 Hz, poniżej
+  obszaru przejściowego pomieszczenia).
 - **WF3 - korekcja osobna dla kanałów.** Każdy głośnik może mieć własną
   krzywą; wspólny preamp chroni przed przesterowaniem bez przesuwania obrazu
   stereo.
@@ -57,6 +62,11 @@ Z celu pracy (rozdział 1) wyprowadzono następujące wymagania funkcjonalne:
 - **WN7 - testowalność.** Każdy moduł ma testy automatyczne niewymagające
   sprzętu audio; to, czego nie da się sprawdzić bez sprzętu, jest objęte
   udokumentowanymi testami na żywo z kryteriami liczbowymi.
+- **WN8 - odporność na awarie.** Utrata urządzenia audio nie może trwale
+  wyłączyć korekcji: demon w Windows (most WASAPI) po odłączeniu urządzenia
+  czeka na jego powrót i
+  wznawia przetwarzanie bez ponownego uruchamiania, a niepoprawny plik
+  presetu przy starcie powoduje start z płaską krzywą, nie odmowę startu.
 
 ## Założenia i ograniczenia
 
