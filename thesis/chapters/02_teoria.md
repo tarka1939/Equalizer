@@ -386,7 +386,41 @@ $$
 gdzie $I_0$ jest zmodyfikowaną funkcją Bessela pierwszego rodzaju rzędu
 zerowego, a parametr $\beta$ (w zapisie źródła $\omega_a(N-1)/2$, typowo
 4-9) ustala kompromis między szerokością listka głównego a poziomem listków
-bocznych. Okna Kaisera są bliskie optymalnym w tym sensie, że przy danym
+bocznych.
+
+Funkcje Bessela są rozwiązaniami równania różniczkowego Bessela.
+Zmodyfikowane funkcje Bessela $I_\nu(z)$ są rozwiązaniami równania
+otrzymanego z niego przez zamianę $z$ na $\pm jz$ ([@dlmf], wzór 10.25.1):
+
+$$
+z^2 \frac{d^2 w}{dz^2} + z \frac{dw}{dz} - \left(z^2 + \nu^2\right) w = 0, \label{eq:bessel}
+$$
+
+gdzie $\nu$ jest rzędem funkcji. Funkcję pierwszego rodzaju przedstawia
+szereg potęgowy ([@dlmf], wzór 10.25.2), z którego dla rzędu $\nu = 0$
+wynika
+
+$$
+I_0(x) = \sum_{k=0}^{\infty} \frac{\left(x^2/4\right)^k}{(k!)^2}
+= 1 + \frac{x^2}{4} + \frac{x^4}{64} + \dots, \label{eq:bessel-i0}
+$$
+
+a także całka ([@dlmf], wzór 10.32.1)
+
+$$
+I_0(x) = \frac{1}{\pi}\int_0^{\pi} \cosh(x\cos\theta)\, d\theta. \label{eq:bessel-calka}
+$$
+
+Z obu postaci wynika, że dla rzeczywistego $x$ funkcja $I_0$ jest parzysta,
+przyjmuje wartość 1 dla $x = 0$ i rośnie wraz z $|x|$ coraz szybciej (każdy
+wyraz szeregu [@eq:bessel-i0] jest nieujemny). W oknie Kaisera [@eq:kaiser]
+argument funkcji $I_0$ maleje od $\beta$ w środku okna do 0 na jego
+krańcach, więc okno ma w środku wartość 1, a na krańcach $1/I_0(\beta)$. Dla
+$\beta = 0$ jest to okno prostokątne; im większe $\beta$, tym silniej okno
+wygasza krańce (dla $\beta = 9$ do ok. 0,0009), a więc tym niższe listki
+boczne i szerszy listek główny. W praktyce $I_0$ oblicza się, sumując
+kilkadziesiąt pierwszych wyrazów szeregu [@eq:bessel-i0], który dla
+argumentów rzędu 10 szybko zbiega. Okna Kaisera są bliskie optymalnym w tym sensie, że przy danym
 poziomie listków bocznych skupiają najwięcej energii w listku głównym
 ([@oppenheim1975], s. 244).
 

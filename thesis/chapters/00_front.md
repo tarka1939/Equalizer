@@ -95,6 +95,7 @@ response, real-time audio processing, Audio Processing Object, PipeWire.
 | $G$ | wzmocnienie filtru [dB] |
 | $H(z)$, $H(f)$ | funkcja przejścia, charakterystyka częstotliwościowa |
 | $h[n]$ | odpowiedź impulsowa |
+| $I_0$ | zmodyfikowana funkcja Bessela pierwszego rodzaju rzędu zerowego |
 | $L(f)$ | charakterystyka amplitudowa [dB] |
 | $M$ | długość filtru FIR [współczynniki] |
 | $Q$, $Q_m$ | dobroć filtru, dobroć modu (stosunek częstotliwości środkowej do szerokości pasma) |
