@@ -2,14 +2,16 @@
 
 ## Wymagania funkcjonalne
 
-Z celu pracy (rozdział 1) wyprowadzono następujące wymagania funkcjonalne:
+Wymagania wyprowadzono z celu pracy (rozdział 1) i z wytycznych projektowych
+W1-W10 (podrozdział 2.8); przy każdym wymaganiu podano wytyczne, z których
+wynika. Wymagania funkcjonalne:
 
 - **WF1 - pomiar.** System odtwarza sygnał testowy wybraną metodą (sweep
   wykładniczy, MLS, szum), nagrywa go mikrofonem z wybranego wejścia i wyznacza
   odpowiedź impulsową oraz widmo tła. Przesunięcie zegarów przetwornika i mikrofonu
   jest usuwane przed analizą, a podejście zepsute (przesterowane, zagłuszone
   głośnym zdarzeniem w tle lub ze zgubionym buforem) jest odtwarzane ponownie.
-  Kilka pomiarów można porównać, by ocenić ich powtarzalność.
+  Kilka pomiarów można porównać, by ocenić ich powtarzalność (W8, W9).
 - **WF2 - generowanie korekcji.** Z odpowiedzi impulsowej system wyznacza
   zestaw filtrów: graficzny (stałe pasma ISO), parametryczny (dowolna
   częstotliwość, dobroć i wzmocnienie, z półkami), FIR albo hybrydowy (kilka
@@ -17,7 +19,9 @@ Z celu pracy (rozdział 1) wyprowadzono następujące wymagania funkcjonalne:
   pliku. Korekcja nie obejmuje pasma poza zakresem głośnika ani zakresu o
   niskim stosunku sygnału do szumu; użytkownik może ją dodatkowo ograniczyć
   do wybranego zakresu częstotliwości (w GUI domyślnie 20-300 Hz, poniżej
-  obszaru przejściowego pomieszczenia).
+  obszaru przejściowego pomieszczenia). Filtry IIR mają swobodnie dobieraną
+  częstotliwość i dobroć, a filtr FIR - rozdzielczość wystarczającą do
+  odwzorowania modów pomieszczenia (W1-W5, W9, W10).
 - **WF3 - korekcja osobna dla kanałów.** Każdy głośnik może mieć własną
   krzywą; wspólny preamp chroni przed przesterowaniem bez przesuwania obrazu
   stereo.
@@ -28,7 +32,7 @@ Z celu pracy (rozdział 1) wyprowadzono następujące wymagania funkcjonalne:
   dźwięku.
 - **WF5 - weryfikacja.** Przed zastosowaniem system przewiduje
   charakterystykę po korekcji; po zastosowaniu mierzy ją ponownie i porównuje
-  z przewidywaniem.
+  z przewidywaniem (W7).
 - **WF6 - edycja ręczna.** Użytkownik może dodać własne filtry, korektor
   graficzny i dowolne punkty krzywej oraz zaimportować konfigurację Equalizer
   APO lub eksport z REW.
@@ -46,8 +50,13 @@ Z celu pracy (rozdział 1) wyprowadzono następujące wymagania funkcjonalne:
   dokładnością co najmniej 0,25 dB w zakresie 20 Hz-20 kHz (próg testów L2,
   L4 i L7), a w stanie obejścia (*bypass*) być przezroczysty.
 - **WN3 - opóźnienie.** Etap IIR nie dodaje opóźnienia; etap FIR - co najwyżej
-  jeden blok (255 próbek, 5,3 ms przy 48 kHz). Most WASAPI utrzymuje
-  konfigurowalny bufor między dwoma zegarami (domyślnie 40 ms).
+  jeden blok (255 próbek, 5,3 ms przy 48 kHz), niezależnie od długości
+  filtru (W6). Most WASAPI utrzymuje konfigurowalny bufor między dwoma
+  zegarami (domyślnie 40 ms). Przy odtwarzaniu muzyki opóźnienie samo w
+  sobie nie jest istotne, lecz dźwięk odtwarzany przez system towarzyszy
+  też obrazowi (filmy, gry); wymaganie ogranicza więc opóźnienie dodawane
+  przez korekcję do pojedynczych milisekund, a w przypadku mostu - do
+  wartości, którą użytkownik może dobrać.
 - **WN4 - bezpieczeństwo słuchu i sprzętu.** Nic nie jest odtwarzane bez
   kliknięcia i potwierdzenia, które podaje urządzenie, metodę i poziom. Testy
   akustyczne zaczynają się od -30 dBFS, poziom jest ograniczony do -6 dBFS i
@@ -83,7 +92,7 @@ Z celu pracy (rozdział 1) wyprowadzono następujące wymagania funkcjonalne:
   wszechprzepustowa, czyli faza nadmiarowa, ma płaski moduł i bierze się z
   opóźnień: z drogi dźwięku od głośnika do mikrofonu (czyste opóźnienie,
   nieszkodliwe), z silnych odbić, które sumują się z dźwiękiem bezpośrednim
-  (rozdział 2.2), oraz z filtrów zwrotnicy głośnika. Odwrotność tej części
+  (podrozdział 2.2.3), oraz z filtrów zwrotnicy głośnika. Odwrotność tej części
   jest niestabilna albo nieprzyczynowa [@neely1979], więc dałoby się ją
   przybliżyć tylko filtrem FIR z dodatkowym opóźnieniem, sprzecznym z
   wymaganiem WN3. Byłaby też ważna tylko w punkcie pomiaru: to, czy odpowiedź
@@ -93,7 +102,7 @@ Z celu pracy (rozdział 1) wyprowadzono następujące wymagania funkcjonalne:
   odpowiedzi niebędącej minimalnofazową zostaje to, czego filtr nie usunął; w
   ich eksperymencie było to słyszalne jako ton „jak dzwonek” w tle
   [@neely1979]. Dlatego projekt koryguje tylko moduł, w ograniczonym paśmie i
-  po wygładzeniu (rozdział 2).
+  po wygładzeniu (wytyczne W1-W3, podrozdział 2.8).
 - Instalacja własnego APO wymaga uprawnień administratora i, wobec braku
   podpisu cyfrowego, wyłączenia ochrony procesu `audiodg` (rozdział 6).
 

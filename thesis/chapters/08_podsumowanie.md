@@ -84,8 +84,17 @@ oraz pomijania dołków interferencyjnych.
 - Pomiar szumem różowym (H1) jest w pomieszczeniu rzeczywistym nadal o
   2,3 dB przy 8 kHz i 9,2 dB przy 16 kHz za nisko względem sweepu; nie jest
   to metoda domyślna.
-- Wszystkie warstwy korekcji są minimalnofazowe; faza nadmiarowa (np.
-  zwrotnicy głośnika) nie jest korygowana.
+- Korygowana jest wyłącznie charakterystyka amplitudowa, filtrami
+  minimalnofazowymi. Poza zakresem pracy pozostały więc zjawiska, których
+  taki filtr nie usuwa: dołki interferencyjne wynikające z odbić (np.
+  filtracja grzebieniowa od pobliskich ścian), faza nadmiarowa (np. zwrotnicy
+  głośnika), wyrównanie czasowe głośników oraz korekcja dla wielu miejsc
+  odsłuchu naraz. Środki fizyczne - ustawienie głośników i miejsca odsłuchu,
+  ustroje pochłaniające i rozpraszające - korekcja cyfrowa może uzupełnić,
+  ale nie zastąpić.
+- Długość projektowanego filtru FIR jest stała (16 384 współczynniki), więc
+  przy częstotliwościach próbkowania wyższych niż 48 kHz jego rozdzielczość
+  jest odpowiednio mniejsza, a użytkownik nie może jej zmienić.
 - Własne APO wymaga instalacji z uprawnieniami administratora i, jako
   niepodpisane, wyłączenia ochrony procesu `audiodg`; demon w Windows
   wymaga kabla wirtualnego.
@@ -108,6 +117,16 @@ oraz pomijania dołków interferencyjnych.
   bo ocena pasmowa źle traktuje wycięcia pozostawiane przez tryby korzystające z FIR;
   domyślny pozostaje tryb parametryczny.
 - Zbadanie zaniżenia pomiaru szumem różowym (H1) przy 8-16 kHz.
+- Dobór długości filtru FIR do częstotliwości próbkowania (do 65 536
+  współczynników przy 192 kHz) i możliwość jej zmiany przez użytkownika.
+- Kilka filtrów FIR o różnych długościach dla różnych zakresów
+  częstotliwości (długi dla zakresu modalnego, krótkie dla wyższych pasm)
+  albo jeden filtr o rozdzielczości zależnej od częstotliwości. Krótki filtr
+  z natury nie odwzoruje wąskich szczegółów w górze pasma, nawet gdy krzywa
+  je zawiera; podział na pasma wymaga jednak zwrotnicy i ponownego
+  zsumowania pasm, co jest źródłem błędów amplitudy i fazy w okolicy
+  częstotliwości podziału, a tę samą rolę pełni dziś wygładzanie krzywej.
+  Nie zostało to sprawdzone pomiarem.
 - Opcjonalna korekcja mieszanofazowa z jawnym budżetem opóźnienia,
   projektowana ze zmierzonej odpowiedzi impulsowej.
 - Zmierzenie ograniczenia powyżej częstotliwości przejściowej i pomijania

@@ -101,6 +101,18 @@ def main(pandoc: str) -> None:
         st["Hyperlink"].font.color.rgb = RGBColor(0, 0, 0)
     if "Source Code" in [s.name for s in st]:
         st["Source Code"].font.size = Pt(8)
+    # Wzór z numerem (filtr eqnum.lua): tabulator środkowy dla wzoru, prawy dla numeru
+    from docx.enum.style import WD_STYLE_TYPE
+    from docx.enum.text import WD_TAB_ALIGNMENT
+    if "Wzor" not in [s.name for s in st]:
+        w = st.add_style("Wzor", WD_STYLE_TYPE.PARAGRAPH)
+        w.base_style = st["Normal"]
+        width = sec.page_width - sec.left_margin - sec.right_margin
+        w.paragraph_format.tab_stops.add_tab_stop(int(width / 2), WD_TAB_ALIGNMENT.CENTER)
+        w.paragraph_format.tab_stops.add_tab_stop(width, WD_TAB_ALIGNMENT.RIGHT)
+        w.paragraph_format.alignment = WD_ALIGN_PARAGRAPH.LEFT
+        w.paragraph_format.space_before = Pt(6)
+        w.paragraph_format.space_after = Pt(6)
     doc.save(str(OUT))
     print("zapisano", OUT)
 
