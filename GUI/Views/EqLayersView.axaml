@@ -175,7 +175,7 @@
                         <CheckBox IsChecked="{Binding CurveEnabled}"/>
                         <TextBlock Classes="Head" Text="Layer 4: Curve (frequency / gain points)"/>
                     </StackPanel>
-                    <TextBlock Classes="Note" Text="Any shape: straight lines between the points on a log-frequency axis, held flat beyond the first and last. Equalizer APO gets it as a GraphicEQ line; eq-daemon as a minimum-phase FIR (4096 taps, designed for the project's sample rate). Gain within +/-30 dB."/>
+                    <TextBlock Classes="Note" Text="Any shape: straight lines between the points on a log-frequency axis, held flat beyond the first and last. Equalizer APO gets it as a GraphicEQ line; eq-daemon as a minimum-phase FIR (16384 taps, designed for the project's sample rate). Gain within +/-30 dB."/>
                     <Grid ColumnDefinitions="100,80,Auto" IsVisible="{Binding CurveEditable}">
                         <TextBlock Classes="Note" Text="Frequency (Hz)"/>
                         <TextBlock Grid.Column="1" Classes="Note" Text="Gain (dB)"/>
