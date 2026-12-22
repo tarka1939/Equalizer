@@ -8,9 +8,52 @@ package. For audiophiles and music listeners.
 akustyki pomieszczenia: pomiar, wygenerowanie krzywej korekcji, zastosowanie
 i dopracowanie — w jednym pakiecie.*
 
-**Windows:** `.\build.ps1` builds everything into `dist\` (`-Test` also runs
-every test suite) · *buduje wszystko do `dist\` (`-Test` uruchamia też
-wszystkie testy)*. Linux: [docs/en/README.md](docs/en/README.md#build).
+## What it solves
+
+A room changes what speakers sound like: reflections and standing waves boost
+some frequencies and cancel others. Correcting that usually means one program
+to measure, another to design the filters and a third to apply them. System
+Equalizer does all three:
+
+1. **Measure** the room with a microphone (sweep, MLS or noise).
+2. **Generate** a correction curve, flat or towards a target curve you choose.
+3. **Apply** it to everything the computer plays, then measure again to check.
+
+*Pomieszczenie zmienia brzmienie głośników: odbicia i fale stojące wzmacniają
+jedne częstotliwości, a tłumią inne. Zwykle do pomiaru, zaprojektowania filtrów
+i ich zastosowania potrzeba trzech osobnych programów. System Equalizer robi to
+wszystko w jednym.*
+
+| Part | Built with |
+|---|---|
+| Real-time DSP and audio daemon (WASAPI on Windows, PipeWire on Linux) | C++17 |
+| Windows audio engine plug-in (APO) | C++ |
+| Desktop GUI | C# / Avalonia |
+| Measurement analysis and curve generation (CurveGen) | Python |
+
+## Install
+
+There is no packaged release yet, so you build it from source. *Nie ma jeszcze
+gotowego wydania, program buduje się ze źródeł.*
+
+**Windows.** You need Python 3.11+, Visual Studio with "Desktop development
+with C++" and the .NET 8 SDK.
+
+```powershell
+git clone https://github.com/tarka1939/Equalizer.git
+cd Equalizer
+.\build.ps1          # builds everything into dist\ (-Test also runs every test suite)
+.\dist\GUI\EqualizerGUI.exe
+```
+
+Building changes no audio settings. To equalize everything you play, pick one
+of the two ways: [the daemon with a virtual cable](docs/en/README.md#quick-start-windows-without-equalizer-apo)
+or [the project's own APO](docs/en/README.md#windows-the-in-repo-apo-for-everyday-use).
+
+**Linux (PipeWire).** Follow the [build steps](docs/en/README.md#build), then the
+[quick start](docs/en/README.md#quick-start-linux).
+
+## Documentation
 
 | | English | Polski |
 |---|---|---|
