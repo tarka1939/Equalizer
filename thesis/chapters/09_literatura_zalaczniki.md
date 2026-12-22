@@ -7,18 +7,21 @@
 
 | Nr | Tytuł |
 |---|---|
-| 2.1 | Charakterystyki amplitudowe sekcji dwukwadratowych |
-| 2.2 | Sygnały pobudzenia stosowane w projekcie |
-| 2.3 | Krzywa docelowa Harman w projekcie |
+| 2.1 | Model pokoju: odpowiedź impulsowa i charakterystyka amplitudowa |
+| 2.2 | Charakterystyki amplitudowe sekcji dwukwadratowych |
+| 2.3 | Sygnały pobudzenia |
+| 2.4 | Dopasowanie prostej do opóźnień okien przy przesunięciu zegarów |
+| 2.5 | Interpolacja sygnału między próbkami |
 | 5.1 | Moduły systemu i przepływ danych między nimi |
 | 5.2 | Pętla korekcji z akustycznym sprzężeniem zwrotnym |
 | 5.3 | Przekazywanie konfiguracji między wątkami i tor sygnału |
 | 6.1 | Demon jako most WASAPI |
 | 6.2 | Krzywa docelowa korekcji bez ograniczenia pasma i z wygaszeniem poza pasmem głośnika |
-| 6.3 | Charakterystyka pomieszczenia syntetycznego przed korekcją i po korekcji trzema solverami |
-| 6.4 | Ograniczenie powyżej częstotliwości przejściowej na pomieszczeniu syntetycznym (model) |
-| 6.5 | Karta Measure & Test: raport porównania metod pomiaru |
-| 6.6 | Karta EQ: warstwowy projekt korekcji |
+| 6.3 | Krzywa docelowa Harman w projekcie |
+| 6.4 | Charakterystyka pomieszczenia syntetycznego przed korekcją i po korekcji trzema solverami |
+| 6.5 | Ograniczenie powyżej częstotliwości przejściowej na pomieszczeniu syntetycznym (model) |
+| 6.6 | Karta Measure & Test: raport porównania metod pomiaru |
+| 6.7 | Karta EQ: warstwowy projekt korekcji |
 | 7.1 | Największy błąd silników względem modelu CurveGen w testach cyfrowych |
 | 7.2 | Odchylenie RMS w pomieszczeniu rzeczywistym przed korekcją i po każdej krzywej (przebieg 16) |
 

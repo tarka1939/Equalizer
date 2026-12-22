@@ -56,7 +56,13 @@ void FilterBank::Process(const float* in, float* out,
 
 Przetwarzanie odbywa się filtr po filtrze w postaci bezpośredniej I, ze
 współczynnikami i stanem w podwójnej precyzji oraz próbkami zaokrąglanymi do
-float między filtrami - tak jak w Equalizer APO. Kanał spoza maski filtru
+float między filtrami - tak jak w Equalizer APO. Podwójną precyzję
+zastosowano zgodnie z wytyczną W4 (podrozdział 2.4.3): test
+`LowCornerAtHighRate_IsAccurate` pokazał, że filtr górnoprzepustowy 20 Hz
+liczony ze współczynnikami pojedynczej precyzji odbiega od wzorca o 0,15 dB
+przy częstotliwości próbkowania 96 kHz i o 0,7 dB przy 192 kHz. Te same wzory
+realizuje po stronie CurveGen funkcja `filters.biquad_response_db`, której
+użyto też do obliczenia rysunku 2.2. Kanał spoza maski filtru
 przechodzi przez niego bez zmian, a jego stan pozostaje nietknięty; tak
 realizowana jest korekcja osobna dla każdego głośnika. Po filtrach stosowane
 są wzmocnienia kanałów (do 8). Ponowne wywołanie `Prepare()` przy innej
@@ -67,7 +73,7 @@ zmiana częstotliwości strumienia nie zmienia położenia filtrów.
 
 Klasa `DSP::PartitionedConvolver` realizuje jednolicie partycjonowany splot
 metodą *overlap-add* z linią opóźniającą w dziedzinie częstotliwości
-(podrozdział 2.5). Każdy nowy blok $B$ próbek jest dopełniany zerami do $N$
+(podrozdział 2.5.3, wytyczna W6). Każdy nowy blok $B$ próbek jest dopełniany zerami do $N$
 punktów; po transformacji odwrotnej pierwsze $B$ próbek wraz z „ogonem”
 przeniesionym z poprzednich bloków tworzy wyjście, a pozostałe $N - B$ próbek
 jest dodawane do ogona dla kolejnych bloków. Przy bloku $B = 256$ ramek filtr jest dzielony na
@@ -292,28 +298,46 @@ Narzędzia pomiarowe (`CurveGen/tools/`) korzystają z biblioteki
 MAYA44 USB) otwierają strumień tylko z pełną liczbą kanałów, narzędzia próbują
 kolejno liczby kanałów zgłaszanej przez urządzenie, dwóch i jednego, i używają
 pierwszej działającej. Odpowiedź impulsową wyznaczają trzy metody z
-podrozdziału 2.6, zaimplementowane w module `excitation.py` i `sweep.py`.
+podrozdziału 2.6 (wytyczna W8), zaimplementowane w module `excitation.py` i
+`sweep.py`. Ciąg MLS ma domyślnie rząd $m = 16$, czyli okres 65 535 próbek
+(1,49 s przy 44,1 kHz), dłuższy od czasu pogłosu pokoju mieszkalnego (rzędu
+0,3-0,5 s); funkcja `excitation.mls_ir` odrzuca pierwszy okres i uśrednia
+pozostałe. Przed każdym pomiarem narzędzie nagrywa 2 s ciszy, z których
+wyznacza widmo tła (wytyczna W9, podrozdział o paśmie korekcji).
 Przed użyciem każdą zweryfikowano offline: sygnał przepuszczano przez filtr o
 znanej odpowiedzi, a odzyskaną odpowiedź porównywano z wzorcem; trzy metody
 zgadzają się w granicach 0,5 dB w zakresie 40 Hz-16 kHz.
 
-Pomiar w rzeczywistym pomieszczeniu ujawnił problem, którego test offline nie
-miał: zegary przetwornika i mikrofonu różniły się o ok. -70 ppm (części na
-milion: na milion odtworzonych próbek mikrofon nagrywał o 70 próbek mniej;
-rozdział 2). Przy pomiarze sweepem sinusoidalnym ma to znikomy wpływ, natomiast odpowiedź
-wyznaczona z MLS i z szumu ulega rozmyciu (MLS był zaniżony o 16-23 dB
-powyżej 4 kHz). Dlatego dla MLS i szumu przesunięcie jest mierzone z samego
-nagrania (`excitation.timing`): 32 okna po 8192 próbki sygnału wzbudzenia są
-odnajdywane w nagraniu korelacją ważoną PHAT, a nachylenie prostej
-przechodzącej przez ich opóźnienia daje przesunięcie. Prosta jest najpierw
-wyznaczana odpornie (estymator Theila-Sena), po czym każde okno jest
-wyszukiwane ponownie w odległości do 6 próbek od niej - bez tego wczesne
-odbicie o sile porównywalnej z dźwiękiem bezpośrednim przerzucało maksima
-korelacji między dwiema ścieżkami i zawyżało odczyt. Nagranie jest
-następnie przepróbkowywane w dokładnym stosunku zegarów filtrem sinc z oknem
-Kaisera (`undrift`). Po tej poprawce MLS zgadza się ze sweepem sinusoidalnym w
-granicach 0,35 dB powyżej 100 Hz, a trzy kolejne pomiary MLS - w granicach
-0,16 dB (rozdział 7).
+Pomiar w rzeczywistym pomieszczeniu ujawnił, że zegary przetwornika i
+mikrofonu różniły się o ok. -70 ppm, co rozmywało odpowiedź wyznaczoną z MLS
+i z szumu (rozdział 7). Dla tych metod przesunięcie zegarów jest więc
+wyznaczane z nagrania i usuwane metodą z podrozdziału 2.6.4 (funkcje
+`excitation.timing` i `excitation.undrift`), z następującymi parametrami:
+
+- **okna** - 32 okna po 8192 próbki, rozmieszczone równomiernie w sygnale
+  pobudzenia i wyszukiwane korelacją z ważeniem PHAT; pierwsze w obrębie
+  jednego okresu MLS, kolejne w odległości do 4096 próbek od położenia
+  wynikającego z pierwszego. Długość okna dobrano doświadczalnie: przy
+  16 384 próbkach samo przesunięcie zegarów (w teście 255 ppm) rozciągało
+  okno o ok. 4 próbki i zawyżało oszacowanie o 0,7 ppm, a przy 4096 próbkach
+  wyszukiwanie zawodziło w pomieszczeniu rzeczywistym. Liczby okien nie
+  badano systematycznie; 32 okna dają 496 par do estymatora Theila;
+- **prosta** - najpierw estymator Theila, potem ponowne wyszukanie każdego
+  okna w odległości do 6 próbek od tej prostej i dopasowanie metodą
+  najmniejszych kwadratów. Bez tego wczesne odbicie o sile porównywalnej z
+  dźwiękiem bezpośrednim przerzucało maksima korelacji między dwiema drogami
+  i zawyżało odczyt (-78 do -83 ppm zamiast -70, rozdział 7);
+- **przerwa w strumieniu** - okno odległe od prostej o więcej niż 64
+  próbki oznacza zgubiony lub powtórzony bufor (na stanowisku pomiarowym bufor
+  miał 480 próbek, a odbicie przesuwało okno o 15-20 próbek), więc pomiar
+  jest powtarzany;
+- **przepróbkowanie** - interpolacja wzorem [@eq:interpolacja-okno] z $2K$ =
+  128 wyrazami i oknem Kaisera o $\beta = 9$, czyli na górnej granicy typowego
+  zakresu 4-9 (podrozdział 2.5.1), co daje najsilniejsze tłumienie listków
+  bocznych kosztem szerszego pasma przejściowego, leżącego tuż pod
+  częstotliwością Nyquista, ponad pasmem korekcji. Innych okien nie
+  porównywano pomiarem; o poprawności przepróbkowania świadczy zgodność MLS
+  ze sweepem po korekcji, w granicach 0,35 dB powyżej 100 Hz (rozdział 7).
 
 Narzędzie pomiarowe odtwarza ponownie pomiar uszkodzony, łącznie najwyżej
 trzy razy: gdy któreś okno odbiega od prostej o więcej niż 64 próbki
@@ -323,7 +347,9 @@ oraz gdy 2 s ciszy nagrywane przed pomiarem są w granicach 3 dB od sygnału
 
 ### Pasmo korekcji
 
-Funkcja `flatten.passband` wyznacza zakres, w którym głośnik rzeczywiście gra:
+Zgodnie z wytycznymi W3 i W9 korekcja obejmuje tylko pasmo przenoszenia
+głośnika i zakres, w którym pomiar przewyższa szum tła. Funkcja
+`flatten.passband` wyznacza zakres, w którym głośnik rzeczywiście gra:
 od mediany poziomu w paśmie 200 Hz-2 kHz idzie na zewnątrz, aż poziom
 wygładzony do 1/3 oktawy spadnie o 10 dB, a wewnątrz każdej krawędzi stosuje
 łagodne wygaszenie szerokie na 1/3 oktawy. Odcinek poniżej tego poziomu
@@ -339,6 +365,41 @@ krańcach pasma, a automatyczny preamp wyniósł -56 dB, praktycznie wyciszając
 głośnik. Rysunek 6.2 pokazuje działanie reguły na modelu głośnika.
 
 ![Rys. 6.2. Krzywa docelowa korekcji bez ograniczenia pasma i z wygaszeniem poza pasmem głośnika (szare obszary)](figures/out/rys_pasmo.png){width=100%}
+
+### Wygładzanie i krzywa docelowa
+
+Pomiar jest przed dopasowaniem wygładzany ułamkowooktawowo (podrozdział 2.3)
+funkcją `measurement.smooth`: o stałej szerokości pasma (1/3, 1/6, 1/12, 1/24
+oktawy) albo zmiennie, w wariancie programu REW (1/48 oktawy do 100 Hz, 1/3
+oktawy od 10 kHz i przejście pomiędzy nimi) [@rew_smoothing]. Stopień
+wygładzenia zależy od trybu korekcji (podrozdział o warstwach) i może go
+zmienić użytkownik (`--fit-smoothing`).
+
+Domyślną krzywą docelową jest charakterystyka płaska (wytyczna W10).
+Użytkownik może wybrać zamiast niej krzywą preferencji Harman albo dowolną
+krzywą wczytaną z pliku tekstowego (*house curve*, pary częstotliwość -
+poziom w decybelach). Wszystkie charakterystyki są odnoszone do poziomu przy
+1 kHz. Krzywa Harman jest zapisana jedenastoma punktami w odstępach
+oktawowych, od 20 Hz do 20 kHz, a między nimi interpolowana liniowo względem
+logarytmu częstotliwości (funkcja `flatten.harman_target_db`), tak jak krzywa
+docelowa użytkownika i warstwa krzywej (polecenie `GraphicEQ` programu
+Equalizer APO); poza skrajnymi punktami wartość jest stała. Na osi
+logarytmicznej odcinki między punktami są więc prostymi (rysunek 6.3).
+Liczba punktów jest wyborem projektowym: krzywa jest gładka, więc punkty co
+oktawę wystarczają, a publikacje nie podają jej w postaci tabeli. W
+zakresie 40 Hz-10 kHz punkty odpowiadają, z dokładnością odczytu z wykresu
+(ok. 1 dB), krzywej wybranej przez wytrenowanych słuchaczy w badaniu Olive'a
+i in. z 2013 roku, opisanym przez współautorów tego badania w [@toole2026]
+(p. 12.3.6, rys. 12.17) i przedstawionej przez Toole'a (rys. 12.7 w
+[@toole2018]): ok. +4 dB przy 40 Hz i spadek o 4-5 dB przy 10 kHz
+względem 1 kHz. Na krańcach pasma wartości w projekcie odbiegają od tego
+wykresu: poniżej ok. 25 Hz krzywa na wykresie gwałtownie opada, a przy
+20 kHz kończy się ok. 1,5 dB wyżej niż przyjęte w projekcie -9 dB. Parametr
+`harman_blend` (od 0 - krzywa płaska - do 1 - pełna krzywa Harman) pozwala
+wybrać krzywą pośrednią; w wierszu poleceń domyślnie wynosi 0,5, a w GUI
+ustawia go suwak, domyślnie na 1.
+
+![Rys. 6.3. Krzywa docelowa Harman w projekcie: 11 zapisanych punktów, krzywa interpolowana i krzywa pośrednia (harman_blend = 0,5)](figures/out/rys_harman.png){width=95%}
 
 ### Solver korekcji graficznej
 
@@ -381,7 +442,9 @@ stałym blokiem splotu $B = 256$ (podrozdział o warstwach).
 ### Solver parametryczny
 
 Mody pomieszczenia nie leżą w środkach pasm ISO, a wąski mod wymaga filtru o
-dużej dobroci umieszczonego dokładnie na nim. Solver parametryczny
+dużej dobroci umieszczonego dokładnie na nim (wytyczna W4). Domyślny zakres
+dobroci solvera, 0,5-12, obejmuje z zapasem dobroć modów w pokoju
+mieszkalnym (ok. 7 dla modu przy 40 Hz, podrozdział 2.2.1). Solver parametryczny
 (`parametric.py`) wybiera dla każdego filtru częstotliwość, dobroć i
 wzmocnienie. Działa zachłannie z łącznym dopracowaniem:
 
@@ -398,7 +461,7 @@ Reszta jest centrowana, ponieważ stałe przesunięcie w decybelach to głośno�
 a nie kształt. Wyjątkiem od kryterium zatrzymania są filtry wypełniające wąski
 dołek - dołek szeroki na 1/6 oktawy ledwie wpływa na RMS całego pasma, lecz
 jest słyszalny. Reguła ta pozostaje w napięciu z zasadą omijania dołków
-interferencyjnych (rozdział 2) [@toole2018]: solver parametryczny wypełnia
+interferencyjnych (wytyczna W2, podrozdział 2.2.2): solver parametryczny wypełnia
 dołek o głębokości od 1 dB, o ile mieszczą go ograniczenia wzmocnienia i
 dobroci, i nie odróżnia dołka interferencyjnego od modalnego. Dlatego
 wykrywanie wąskich wycięć, domyślne w trybie FIR (podrozdział o warstwach),
@@ -406,11 +469,11 @@ można włączyć także w trybie parametrycznym (`--notch-depth`, np. 6 dB): do
 głęboki względem średniej z oktawy i nie szerszy niż 1/3 oktawy jest wtedy
 dla dopasowania zastąpiony tą średnią. Domyślnie opcja jest wyłączona.
 Solver próbuje też wariantu z półką dolną i górną (LSC, HSC)
-dla szerokiego kształtu i wybiera lepszy wynik. Rysunek 6.3 porównuje trzy
+dla szerokiego kształtu i wybiera lepszy wynik. Rysunek 6.4 porównuje trzy
 podejścia na syntetycznym pomieszczeniu z dwoma modami basowymi i kilkoma
 szerszymi nierównomiernościami; wykres policzono kodem projektu.
 
-![Rys. 6.3. Charakterystyka pomieszczenia syntetycznego przed korekcją i po korekcji trzema solverami (model)](figures/out/rys_solvery.png){width=100%}
+![Rys. 6.4. Charakterystyka pomieszczenia syntetycznego przed korekcją i po korekcji trzema solverami (model)](figures/out/rys_solvery.png){width=100%}
 
 Korektor graficzny, niezależnie od solvera, nie jest w stanie stłumić wąskich
 modów (RMS ok. 1,8 dB), natomiast korekcja parametryczna sprowadza odchylenie
@@ -431,7 +494,7 @@ wzmocnienie jako ułamki wartości dopuszczalnych przy danej częstotliwości, a
 przy wyłączonej opcji wynik jest identyczny jak bez niej.
 
 Opcję sprawdzono na syntetycznym pomieszczeniu z testu
-`tests/test_transition.py` (rysunek 6.4): dwa pomieszczenia (A i B), w każdym
+`tests/test_transition.py` (rysunek 6.5): dwa pomieszczenia (A i B), w każdym
 pięć punktów odsłuchu z tymi samymi modami i odbiciami o różnych
 opóźnieniach. Korekcję dopasowano w punkcie 0 przy wygładzaniu zmiennym i
 oceniono w pozostałych czterech. Bez ograniczenia korekcja odwzorowuje
@@ -446,7 +509,7 @@ Przy domyślnym wygładzaniu 1/3 oktawy, które usuwa większość śladów odbi
 ograniczenie zmienia niewiele. Pomiaru w rzeczywistym pomieszczeniu jeszcze nie
 wykonano, dlatego ograniczenie jest domyślnie wyłączone.
 
-![Rys. 6.4. Ograniczenie powyżej częstotliwości przejściowej na pomieszczeniu syntetycznym: korekcja z punktu A0 bez ograniczenia i z nim (a) oraz odchylenie w pozostałych punktach odsłuchu (b) (model)](figures/out/rys_przejscie.png){width=100%}
+![Rys. 6.5. Ograniczenie powyżej częstotliwości przejściowej na pomieszczeniu syntetycznym: korekcja z punktu A0 bez ograniczenia i z nim (a) oraz odchylenie w pozostałych punktach odsłuchu (b) (model)](figures/out/rys_przejscie.png){width=100%}
 
 ### Warstwowy projekt korekcji
 
@@ -470,6 +533,23 @@ decybelach po logarytmie częstotliwości (tak jak `GraphicEQ` w Equalizer APO)
 i przekształcana w minimalnofazowy filtr FIR o 16 384 współczynnikach metodą
 składania cepstrum rzeczywistego na 16-krotnie nadpróbkowanej siatce; od
 20 Hz w górę odbiega od krzywej o mniej niż 0,016 dB przy 44,1 i 48 kHz.
+Długość 16 384 wynika z wymaganej rozdzielczości w zakresie modalnym
+(wytyczna W5, podrozdział 2.5.2): 2,9 Hz przy 48 kHz. Na końcu filtru
+stosowane jest łagodne wygaszenie typu podniesiony cosinus na ostatniej 1/16
+długości, które zapobiega skokowi na końcu odpowiedzi. Długość projektowana
+jest stała, niezależnie od częstotliwości próbkowania, więc przy 96 kHz
+rozdzielczość wynosi 5,9 Hz; silnik przyjmuje filtry do 65 536
+współczynników, co pozwoliłoby zachować rozdzielczość 2,9 Hz do 192 kHz, ale
+CurveGen nie dobiera jeszcze długości do częstotliwości próbkowania, a
+użytkownik nie może jej zmienić (rozdział 8). Rozdzielczość zależną od
+częstotliwości daje natomiast wygładzanie krzywej przed projektem filtru
+(podrozdział 2.5.2): 1/12 oktawy w trybach hybrydowym i FIR oraz 1/24 oktawy
+w trybie odwrotnym. Faza minimalna filtrów jest sprawdzana testem
+`test_a_long_biquad_chain_has_exactly_the_minimum_phase_of_its_curve`
+(`CurveGen/tests/test_filters.py`): łańcuch pięćdziesięciu losowych filtrów
+PK, LSC i HSC o wzmocnieniach do ±12 dB jest porównywany z odpowiedzią
+minimalnofazową wyznaczoną z samego modułu tego łańcucha; fazy różnią się o
+mniej niż $10^{-6}$ stopnia w paśmie 20 Hz-20 kHz (podrozdział 2.4.4).
 
 Warstwę `auto` można zbudować w czterech trybach (`--mode`); domyślny jest
 tryb parametryczny:
@@ -498,7 +578,7 @@ domyślną zależną od trybu. Jest to górna granica, nie liczba dokładna: sol
 kończy wcześniej, gdy kolejny filtr nie poprawia już dopasowania w mierzalny
 sposób.
 
-Niezależnie od trybu użytkownik może zawęzić **zakres korekcji**
+Niezależnie od trybu użytkownik może zawęzić **zakres korekcji** (wytyczna W1)
 (`--correct-range LO HI` poleceń `autoeq` i `eqapo`). Zakres zawęża przedział
 wiarygodnego pomiaru, więc poza nim każdy tryb zostawia 0 dB, tak jak w
 martwej strefie, a dopasowanie jest nadal oceniane w całym paśmie - filtr nie
@@ -509,7 +589,7 @@ dokładnie 0 dB, a tryb parametryczny mieści się w 0,65 dB w paśmie
 300-400 Hz. W wierszu poleceń zakres domyślnie nie jest ograniczony; w GUI
 domyślnie wynosi 20-300 Hz, czyli leży poniżej obszaru przejściowego
 pomieszczenia, w którym korekcja na podstawie pomiaru jednym mikrofonem ma
-sens (rozdział 2).
+sens (podrozdział 2.2).
 
 ### Eksport do Equalizer APO i import
 
@@ -579,20 +659,20 @@ Obie karty mają też pole największej liczby filtrów, aktywne w trybach
 parametrycznym i hybrydowym; wybór trybu ustawia w nim wartość domyślną
 (20 albo 4), którą użytkownik może zmienić w zakresie 1-30.
 
-Rysunek 6.5 przedstawia kartę Measure & Test z otwartą sesją pomiarową: po
+Rysunek 6.6 przedstawia kartę Measure & Test z otwartą sesją pomiarową: po
 lewej kolejne kroki sesji, po prawej lista przebiegów i raport wybranego z nich -
 porównanie trzech metod pomiaru (sweep, MLS, szum różowy) dla jednego
 głośnika, różnice między metodami oraz koherencję pomiaru szumem.
 
-![Rys. 6.5. Karta Measure & Test: raport porównania metod pomiaru z sesji testowej](figures/out/gui_measure.png){width=100%}
+![Rys. 6.6. Karta Measure & Test: raport porównania metod pomiaru z sesji testowej](figures/out/gui_measure.png){width=100%}
 
-Rysunek 6.6 przedstawia kartę EQ z projektem zbudowanym na pomiarze
+Rysunek 6.7 przedstawia kartę EQ z projektem zbudowanym na pomiarze
 pomieszczenia: dziesięć filtrów automatycznego korektora, trzy pasma korektora
 graficznego, dwa filtry użytkownika i trzypunktową krzywą. Wykresy pokazują
 wkład każdej warstwy i ich sumę oraz charakterystykę zmierzoną i
 przewidywaną po korekcji, a pod nimi - wygenerowaną konfigurację Equalizer APO.
 
-![Rys. 6.6. Karta EQ: warstwowy projekt korekcji z wykresami i wygenerowaną konfiguracją](figures/out/gui_eq.png){width=100%}
+![Rys. 6.7. Karta EQ: warstwowy projekt korekcji z wykresami i wygenerowaną konfiguracją](figures/out/gui_eq.png){width=100%}
 
 ### Bezpieczeństwo użytkownika
 

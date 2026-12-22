@@ -330,7 +330,156 @@ def fig_run16():
     save(fig, "rys_przebieg16")
 
 
+# -- Rozdział 2: model pomieszczenia, przesunięcie zegarów, interpolacja -----
+
+ROOM = (5.0, 4.0, 2.5)        # wymiary pokoju z przykładu w podrozdziale 2.2.1 [m]
+ROOM_T60 = 0.4                # czas pogłosu [s]
+ROOM_SRC = (0.6, 0.5, 0.9)    # głośnik
+ROOM_RCV = (3.3, 1.7, 1.1)    # słuchacz
+C_SOUND = 343.0
+
+
+def _room_modes(fmax):
+    """Mody pokoju prostopadłościennego o sztywnych ścianach (wzór 2.4)."""
+    Lx, Ly, Lz = ROOM
+    out = []
+    nx_max, ny_max, nz_max = (int(2 * fmax * L / C_SOUND) + 1 for L in ROOM)
+    for nx in range(nx_max + 1):
+        for ny in range(ny_max + 1):
+            for nz in range(nz_max + 1):
+                if nx == ny == nz == 0:
+                    continue
+                f = C_SOUND / 2 * np.sqrt((nx / Lx) ** 2 + (ny / Ly) ** 2 + (nz / Lz) ** 2)
+                if f > fmax:
+                    continue
+                psi = 1.0
+                for n, L, a, b in zip((nx, ny, nz), ROOM, ROOM_SRC, ROOM_RCV):
+                    psi *= np.cos(n * np.pi * a / L) * np.cos(n * np.pi * b / L) * (2.0 if n else 1.0)
+                out.append((f, psi, (nx, ny, nz)))
+    return out
+
+
+def fig_room():
+    """Rys. 2.1: model pokoju jako suma modów (charakterystyka i odpowiedź impulsowa)."""
+    delta = 6.91 / ROOM_T60                      # stała tłumienia: 60 dB w czasie T60
+    modes = _room_modes(1500)
+    f = np.geomspace(20, 1000, 3000)
+    w = 2 * np.pi * f
+    H = np.zeros_like(f, dtype=complex)
+    for fn, psi, _ in modes:
+        wn = 2 * np.pi * fn
+        H += psi * w / (wn ** 2 - w ** 2 + 2j * delta * w)
+    L = 20 * np.log10(np.abs(H))
+    L -= np.median(L[(f > 300) & (f < 1000)])
+    fs_schroeder = 2000 * np.sqrt(ROOM_T60 / np.prod(ROOM))
+
+    fs_ir = 4000
+    t = np.arange(int(0.6 * fs_ir)) / fs_ir
+    h = np.zeros_like(t)
+    for fn, psi, _ in modes:
+        if fn < 500:
+            h += psi * np.exp(-delta * t) * np.sin(2 * np.pi * fn * t)
+    h /= np.max(np.abs(h))
+
+    fig, (a0, a1) = plt.subplots(1, 2, figsize=(6.3, 2.6), gridspec_kw={"width_ratios": [1, 1.6]})
+    a0.plot(t * 1000, h, lw=0.4, color=C[0])
+    a0.set_xlabel("Czas [ms]")
+    a0.set_ylabel("Amplituda (unormowana)")
+    a0.set_title("Odpowiedź impulsowa (mody do 500 Hz)", fontsize=8)
+    a1.plot(f, L, lw=0.7, color=C[0])
+    log_axis(a1, 20, 1000)
+    a1.set_xticks([20, 50, 100, 200, 500, 1000])
+    a1.set_xticklabels(["20", "50", "100", "200", "500", "1k"])
+    from matplotlib.ticker import NullFormatter
+    a1.xaxis.set_minor_formatter(NullFormatter())
+    a1.axvline(fs_schroeder, color=C[1], ls="--", lw=0.9)
+    a1.text(fs_schroeder * 1.06, -30, f"$f_S$ ≈ {fs_schroeder:.0f} Hz",
+            color=C[1], fontsize=7)
+    a1.axvspan(20, fs_schroeder, color=C[0], alpha=0.05)
+    a1.set_ylim(-52, 15)
+    kinds = {1: ("osiowe", C[1]), 2: ("styczne", C[2]), 3: ("ukośne", C[3])}
+    seen = set()
+    last_label = 0.0
+    for fn, psi, n in sorted(modes):
+        if fn > fs_schroeder:
+            break
+        k = sum(1 for v in n if v)
+        name, col = kinds[k]
+        a1.plot([fn, fn], [-52, -46], color=col, lw=0.9,
+                label=None if k in seen else f"mody {name}")
+        seen.add(k)
+        if fn < 100 and fn > last_label * 1.06:
+            last_label = fn
+            a1.text(fn, -45, f"{n[0]}{n[1]}{n[2]}", rotation=90, fontsize=5.5,
+                    ha="center", va="bottom", color=col)
+    a1.legend(fontsize=6.5, loc="upper left", ncol=3, handlelength=1.0)
+    a1.set_ylabel("Poziom [dB]")
+    a1.set_title("Charakterystyka amplitudowa; u dołu częstotliwości modów", fontsize=8)
+    fig.tight_layout()
+    save(fig, "rys_pomieszczenie")
+
+
+def fig_clock_offset():
+    """Rys. 2.4: prosta dopasowana do opóźnień okien, MNK i estymator Theila."""
+    from scipy.stats import theilslopes
+
+    rng = np.random.default_rng(3)
+    fs = 48000
+    eps = -70e-6
+    t = np.linspace(0.5, 11.5, 32) * fs                 # położenia okien [próbki]
+    d = eps * t + rng.normal(0, 0.15, t.size)            # opóźnienie względem d0 [próbki]
+    bad = 6
+    d[bad] += 17.0                                       # okno przerzucone na odbicie
+    ls = np.polyfit(t, d, 1)
+    ts = theilslopes(d, t)
+    fig, ax = plt.subplots(figsize=(6.3, 2.6))
+    ax.plot(t / fs, d, "o", ms=3, color=C[0], label="opóźnienia okien")
+    ax.plot(t[bad] / fs, d[bad], "o", ms=6, mfc="none", color=C[1], label="okno błędnie wyszukane")
+    tt = np.array([0, 12]) * fs
+    ax.plot(tt / fs, np.polyval(ls, tt), color=C[1], lw=1,
+            label=f"najmniejsze kwadraty: {ls[0] * 1e6:.0f} ppm")
+    ax.plot(tt / fs, ts.slope * tt + ts.intercept, color=C[2], lw=1.2, ls="--",
+            label=f"estymator Theila: {ts.slope * 1e6:.0f} ppm")
+    ax.set_xlabel("Położenie okna w sygnale pobudzenia [s]")
+    ax.set_ylabel("Opóźnienie względem $d_0$ [próbki]")
+    ax.legend(fontsize=7, loc="upper right")
+    fig.tight_layout()
+    save(fig, "rys_przesuniecie")
+
+
+def fig_interpolation():
+    """Rys. 2.5: interpolacja sumą funkcji sinc i jądro obcięte oknem Kaisera."""
+    n = np.arange(-6, 7)
+    x = 0.8 * np.sin(2 * np.pi * 0.11 * n + 0.4) + 0.4 * np.sin(2 * np.pi * 0.27 * n)
+    t = np.linspace(-6, 6, 1200)
+    fig, (a0, a1) = plt.subplots(1, 2, figsize=(6.3, 2.6))
+    total = np.zeros_like(t)
+    for k, xk in zip(n, x):
+        comp = xk * np.sinc(t - k)
+        total += comp
+        a0.plot(t, comp, lw=0.4, color="0.6")
+    a0.plot(t, total, lw=1.1, color=C[0], label="suma funkcji sinc")
+    a0.stem(n, x, linefmt=C[1], markerfmt="o", basefmt=" ", label="próbki $x[n]$")
+    a0.set_xlabel("Czas [okresy próbkowania $T$]")
+    a0.set_title("Próbki i przesunięte funkcje sinc", fontsize=8)
+    a0.legend(fontsize=7, loc="lower left")
+    K, beta = 8, 9.0
+    u = np.linspace(-10, 10, 2000)
+    win = np.where(np.abs(u) < K, np.i0(beta * np.sqrt(np.clip(1 - (u / K) ** 2, 0, None))) / np.i0(beta), 0.0)
+    a1.plot(u, np.sinc(u), lw=0.8, color="0.5", label="sinc (nieskończona)")
+    a1.plot(u, np.sinc(u) * win, lw=1.1, color=C[0], label=f"z oknem Kaisera, 2K = {2 * K}, β = {beta:g}")
+    a1.plot(u, win, lw=0.7, ls="--", color=C[2], label="okno Kaisera")
+    a1.set_xlabel("$(t - nT)/T$")
+    a1.set_title("Funkcja interpolująca", fontsize=8)
+    a1.legend(fontsize=7, loc="upper right")
+    fig.tight_layout()
+    save(fig, "rys_interpolacja")
+
+
 if __name__ == "__main__":
+    fig_room()
+    fig_clock_offset()
+    fig_interpolation()
     fig_biquads()
     fig_solvers()
     fig_run1()

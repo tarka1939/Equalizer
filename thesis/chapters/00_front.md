@@ -7,9 +7,10 @@ operacyjny, a następnie pozwala sprawdzić efekt ponownym pomiarem. Mikrofon
 zamyka w ten sposób pętlę akustycznego sprzężenia zwrotnego: głośnik -
 pomieszczenie - mikrofon - krzywa korekcji - głośnik. Zrealizowany system składa
 się z czterech współpracujących modułów: wspólnego rdzenia cyfrowego
-przetwarzania sygnałów w C++17 (kaskada do 128 filtrów dwukwadratowych liczona
-w podwójnej precyzji oraz splot partycjonowany dla filtrów FIR do 65 536
-współczynników), dwóch hostów czasu rzeczywistego (obiektu Audio Processing
+przetwarzania sygnałów w języku C++ (kaskada filtrów dwukwadratowych liczona
+w podwójnej precyzji oraz minimalnofazowy filtr FIR realizowany splotem
+partycjonowanym, o długości wynikającej z wymaganej rozdzielczości w zakresie
+modów pomieszczenia), dwóch hostów czasu rzeczywistego (obiektu Audio Processing
 Object ładowanego przez silnik audio Windows oraz demona `eq-daemon` z backendami
 PipeWire i WASAPI, sterowanego protokołem JSON), narzędzia CurveGen w Pythonie
 (pomiar metodami sweepu wykładniczego, MLS i dwukanałowego szumu z estymatorem
@@ -42,9 +43,10 @@ automatically derives a correction curve, applies it to all audio played by the
 operating system, and lets the user check the result with a new measurement.
 The microphone thus closes an acoustic feedback loop: loudspeaker - room -
 microphone - correction curve - loudspeaker. The system consists of four
-cooperating modules: a shared C++17 digital signal processing core (a cascade of
-up to 128 biquad filters computed in double precision and a uniformly
-partitioned convolver for FIR filters of up to 65,536 taps), two real-time hosts
+cooperating modules: a shared C++ digital signal processing core (a cascade of
+biquad filters computed in double precision and a minimum-phase FIR filter run
+by partitioned convolution, its length set by the resolution needed for the
+room's modes), two real-time hosts
 (an Audio Processing Object loaded by the Windows audio engine and the
 `eq-daemon` process with PipeWire and WASAPI back ends, controlled over a JSON
 protocol), the CurveGen tool in Python (measurement by exponential sweep, MLS
@@ -80,39 +82,54 @@ response, real-time audio processing, Audio Processing Object, PipeWire.
 
 | Oznaczenie | Znaczenie |
 |---|--------|
+| $A$ | chłonność akustyczna pomieszczenia [m²] |
+| $B$ | rozmiar bloku przetwarzania [próbki] |
+| $c$ | prędkość dźwięku [m/s] |
+| $\Delta f$ | rozdzielczość częstotliwościowa filtru FIR [Hz] |
+| $\Delta f_m$ | szerokość pasma połówkowej mocy modu [Hz] |
+| $\varepsilon$ | względna różnica częstotliwości zegarów [ppm] |
 | $f$ | częstotliwość [Hz] |
-| $f_s$ | częstotliwość próbkowania [Hz] |
 | $f_c$, Fc | częstotliwość środkowa lub graniczna filtru [Hz] |
-| $Q$ | dobroć filtru (stosunek częstotliwości środkowej do szerokości pasma) |
+| $f_s$ | częstotliwość próbkowania [Hz] |
+| $f_S$ | częstotliwość przejściowa (Schroedera) pomieszczenia [Hz] |
 | $G$ | wzmocnienie filtru [dB] |
 | $H(z)$, $H(f)$ | funkcja przejścia, charakterystyka częstotliwościowa |
 | $h[n]$ | odpowiedź impulsowa |
-| $B$ | rozmiar bloku przetwarzania [próbki] |
+| $I_0$ | zmodyfikowana funkcja Bessela pierwszego rodzaju rzędu zerowego |
+| $L(f)$ | charakterystyka amplitudowa [dB] |
 | $M$ | długość filtru FIR [współczynniki] |
+| $Q$, $Q_m$ | dobroć filtru, dobroć modu (stosunek częstotliwości środkowej do szerokości pasma) |
+| $T_{60}$ | czas pogłosu [s] |
+| $V$ | objętość pomieszczenia [m³] |
 | $\gamma^2(f)$ | funkcja koherencji |
-| APO | Audio Processing Object - wtyczka silnika audio Windows |
-| C/A | przetwornik cyfrowo-analogowy (DAC) |
-| COM | Component Object Model |
-| dBFS | decybele względem pełnej skali cyfrowej |
+| AP | filtr wszechprzepustowy (*all-pass*) |
+| APO | obiekt przetwarzania dźwięku, wtyczka silnika audio Windows (*Audio Processing Object*) |
+| BP | filtr pasmowoprzepustowy (*band-pass*) |
+| C/A | przetwornik cyfrowo-analogowy (*digital-to-analog converter*, DAC) |
+| COM | model obiektów komponentowych Windows (*Component Object Model*) |
+| dBFS | decybele względem pełnej skali cyfrowej (*decibels relative to full scale*) |
 | DSP | cyfrowe przetwarzanie sygnałów (*digital signal processing*) |
-| FFT | szybka transformata Fouriera |
-| FIR | filtr o skończonej odpowiedzi impulsowej |
-| GUI | graficzny interfejs użytkownika |
+| FDL | linia opóźniająca w dziedzinie częstotliwości (*frequency-domain delay line*) |
+| FFT | szybka transformata Fouriera (*fast Fourier transform*) |
+| FIR | filtr o skończonej odpowiedzi impulsowej (*finite impulse response*) |
+| GUI | graficzny interfejs użytkownika (*graphical user interface*) |
 | H1 | estymator charakterystyki toru z widm wzajemnych wejścia i wyjścia |
-| HP, LP, BP | filtr górno-, dolno- i pasmowoprzepustowy |
-| IIR | filtr o nieskończonej odpowiedzi impulsowej |
-| IPC | komunikacja międzyprocesowa |
+| HP, LP | filtr górno- i dolnoprzepustowy (*high-pass*, *low-pass*) |
+| IIR | filtr o nieskończonej odpowiedzi impulsowej (*infinite impulse response*) |
+| IPC | komunikacja międzyprocesowa (*inter-process communication*) |
 | IR | odpowiedź impulsowa (*impulse response*) |
-| JSON | JavaScript Object Notation - tekstowy format danych |
+| JSON | tekstowy format danych (*JavaScript Object Notation*) |
 | LSC, HSC | półka dolna i górna (*low / high shelf*) |
 | MLS | ciąg o maksymalnej długości (*maximum length sequence*) |
-| MVVM | wzorzec Model-View-ViewModel |
+| MVVM | wzorzec architektury interfejsu model - widok - model widoku (*Model-View-ViewModel*) |
+| NO | filtr zaporowy (*notch*) |
+| PHAT | ważenie fazowe uogólnionej korelacji wzajemnej (*phase transform*) |
 | PK | filtr szczytowy (*peaking*) |
-| ppm | części na milion (*parts per million*), np. odchyłka częstotliwości zegara |
-| REW | Room EQ Wizard - program do pomiarów akustycznych |
-| RMS | wartość skuteczna (średniokwadratowa) |
+| ppm | części na milion (*parts per million*) |
+| REW | program do pomiarów akustycznych Room EQ Wizard |
+| RMS | wartość skuteczna (*root mean square*) |
 | RT | czas rzeczywisty (*real time*) |
-| SNR | stosunek sygnału do szumu |
-| USB | Universal Serial Bus |
-| VM | maszyna wirtualna |
-| WASAPI | Windows Audio Session API |
+| SNR | stosunek sygnału do szumu (*signal-to-noise ratio*) |
+| USB | uniwersalna magistrala szeregowa (*Universal Serial Bus*) |
+| VM | maszyna wirtualna (*virtual machine*) |
+| WASAPI | interfejs programowy sesji audio Windows (*Windows Audio Session API*) |

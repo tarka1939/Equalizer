@@ -31,6 +31,7 @@ pole” (spis jest polem, Pandoc go nie wypełnia).
 | `styles/reference.docx` | style Worda (`make_reference_docx.py` go odtwarza) |
 | `styles/postprocess_docx.py` | strona tytułowa, pusta strona 2, numeracja stron, tabele |
 | `styles/pg-header.tex`, `pg-before.tex` | odpowiednik dla LaTeX-a |
+| `styles/eqnum.lua` | numeruje wzory `$$ ... $$` jako (rozdział.numer); etykieta `\label{eq:nazwa}` we wzorze, odwołanie `[@eq:nazwa]` w tekście |
 | `figures/make_figures.py` | wykresy liczone funkcjami `curvegen` |
 | `figures/*.svg` → `figures/out/*.png` | diagramy (`svg_to_png.ps1`) |
 | `title/` | **poza repozytorium** - dane osobowe, patrz niżej |
@@ -48,8 +49,8 @@ Bez nich budowanie działa, ale strona tytułowa jest zastępcza.
 
 ## Do uzupełnienia przez autora
 
-- Opcjonalnie zdjęcia stanowiska pomiarowego. Zrzuty ekranu GUI (Rys. 6.4,
-  6.5: `figures/out/gui_*.png`) są gotowe; przy zmianie GUI trzeba je zrobić
+- Opcjonalnie zdjęcia stanowiska pomiarowego. Zrzuty ekranu GUI (Rys. 6.6,
+  6.7: `figures/out/gui_*.png`) są gotowe; przy zmianie GUI trzeba je zrobić
   ponownie.
 - Dziedzina OECD w streszczeniu - sprawdzić z opiekunem.
 - Testy L7.5, L7.6 i uruchamianie przy logowaniu - po ich wykonaniu
