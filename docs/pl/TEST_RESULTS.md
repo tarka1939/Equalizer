@@ -1390,6 +1390,52 @@ tym przebiegu: charakterystyka wygładzona do 1/6 oktawy, co 1/6 oktawy od
 
 ---
 
+## Przebieg 17 — 2026-12-14, na żywo: własny głośnik w komorze bezechowej, APO z repozytorium, sprawdzone miernikiem klasy 1 NTi XL2
+
+**Układ:** komora bezechowa, jeden głośnik na wyjściu L interfejsu ESI MAYA44
+USB (4 kan., 48 kHz), mikrofon pomiarowy na jego wejściu Line 1, bez pliku
+kalibracji mikrofonu. Silnik: APO z repozytorium (`Equalizer.dll`) na MAYA44.
+Obok drugi przyrząd: NTi Audio XL2 (FW4.21 Type Approved) z własnym
+mikrofonem M2230, kalibrowany przez użytkownika 2025-11-12; według
+specyfikacji NTi klasa 1 IEC 61672, filtry tercjowe klasy 1 IEC 61260.
+**Pliki:** `Documents\SystemEqualizer\LiveTests\20261214-112240\` (107 kroków)
+i raporty miernika (21 zapisów SLM, 8 FFT), poza repozytorium. Porównanie
+liczy `thesis/figures/przebieg17.py` -> `przebieg17.json`.
+
+### Wyniki
+
+| # | Test | Werdykt | Liczby |
+|---|---|---|---|
+| 1 | Przed (MLS, -5 dBFS, krok 08) | ❌ FAIL (na granicy) | rozrzut powyżej 100 Hz 0,15 dB (limit 0,1), średnio 0,06; SNR 43 dB |
+| 2 | Po, tryb odwrotny, pierwsze trzy próby (kroki 11-16) | ❌ FAIL | charakterystyka jak bez korekcji, błąd modelu ponad 8 dB: krzywa nie docierała do głośnika. Przyczyny nie ma w dzienniku |
+| 3 | Po, odwrotny, cel płaski (kroki 17-18) | ✅ PASS | ocena gęsta RMS 100 Hz-13,5 kHz 3,85 -> **1,74 dB** (przewidywane 1,69); błąd modelu 0,29 dB; rozrzut 0,01 dB |
+| 4 | Po, odwrotny, cel Harman (kroki 20-21) | ✅ PASS | błąd modelu 0,28 dB |
+| 5 | XL2 wobec programu, bez korekcji (krok 91) | ✅ zgodne | 20 pasm 125 Hz-10 kHz: szum biały **0,26 dB** RMS, maks. -0,63 (6,3 kHz); różowy 0,25, maks. +0,57 (8 kHz) |
+| 6 | XL2 wobec programu, z korekcją (krok 103, podejście 3) | ✅ zgodne | biały **0,16 dB** RMS, maks. -0,34 (10 kHz); różowy 0,18, maks. -0,44 (160 Hz) |
+| 7 | Odchylenie od płaskiej według XL2 | ℹ️ | 3,36 -> **0,13 dB** RMS (biały), 3,31 -> 0,18 (różowy); program podaje 3,19 -> 0,10 |
+| 8 | Różnica z korekcją - bez według XL2 wobec FIR | ✅ zgodne | 0,20 dB RMS (biały), 0,21 (różowy), maks. 0,56 przy 6,3 kHz |
+
+**Jak porównano:** miernik podaje poziomy szumu z ważeniem A w pasmach
+tercjowych, program odpowiedź impulsową. Jej widmo mocy jest mnożone przez
+widmo szumu i krzywą A i sumowane w tych samych pasmach; każdą parę wyrównuje
+jedna stała, więc sprawdzany jest kształt, a nie dB SPL.
+
+### Ograniczenia
+
+- To, czy w danym zapisie miernika korekcja działała, odczytano z jego widma
+  (drugi stan pasuje o ponad 2,5 dB RMS gorzej): zapisane przełączenia nie
+  tłumaczą wszystkich zapisów, a zegar miernika spieszy się o ok. 1 h.
+- Z trzech podejść programu z korekcją (krok 103, szum różowy) jedno nie miało
+  sygnału, a jedno było przesterowane; użyto jednego. Zgadza się z iloczynem
+  kroku 91 i FIR do 0,32 dB w paśmie.
+- Zapisy miernika trwają 3-14 s; trzysekundowy odbiega o 0,39 dB RMS, pozostałe
+  o 0,14-0,27.
+- Przy 100 Hz i 16 kHz, na zboczach głośnika, XL2 wskazuje o 0,8-1,3 dB mniej.
+- Trzech dalszych zapisów (014-016, pasma oktawowe lub inny poziom) nie użyto.
+- Nie zanotowano odległości mikrofonów ani modelu mikrofonu programu.
+
+---
+
 ## Załącznik — narzędzia przechwytywania
 
 Napisane na potrzeby tego przebiegu i **teraz część repozytorium**, w

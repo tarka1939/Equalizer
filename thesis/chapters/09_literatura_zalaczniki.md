@@ -24,6 +24,7 @@
 | 6.7 | Karta EQ: warstwowy projekt korekcji |
 | 7.1 | Największy błąd silników względem modelu CurveGen w testach cyfrowych |
 | 7.2 | Odchylenie RMS w pomieszczeniu rzeczywistym przed korekcją i po każdej krzywej (przebieg 16) |
+| 7.3 | Miernik NTi XL2 z mikrofonem M2230 a pomiar programem w komorze bezechowej (przebieg 17) |
 
 # WYKAZ TABEL {.unnumbered}
 
@@ -37,8 +38,9 @@
 | 7.1 | Poziomy weryfikacji |
 | 7.2 | Testy automatyczne |
 | 7.3 | Pętla korekcji w pomieszczeniu rzeczywistym (przebieg 16, seria końcowa) |
-| 7.4 | Defekty wykryte w testach na żywo, do których odwołuje się praca |
-| 7.5 | Spełnienie wymagań |
+| 7.4 | Charakterystyka głośnika w komorze bezechowej według miernika XL2 i według programu (przebieg 17) |
+| 7.5 | Defekty wykryte w testach na żywo, do których odwołuje się praca |
+| 7.6 | Spełnienie wymagań |
 
 # Załącznik A: Protokół sterujący eq-daemon {#zalacznik-a .unnumbered}
 

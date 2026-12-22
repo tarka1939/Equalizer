@@ -1330,6 +1330,51 @@ passband the auto-EQ finds (16.1 kHz here), relative to its mean level
 
 ---
 
+## Run 17 — 2026-12-14, live: own speaker in the anechoic chamber, the in-repo APO, checked with an NTi XL2 class 1 meter
+
+**Setup:** anechoic chamber, one speaker on output L of the ESI MAYA44 USB
+(4 ch, 48 kHz), a measurement microphone on its Line input 1, no microphone
+calibration file. Engine: the in-repo APO (`Equalizer.dll`) on the MAYA44.
+Beside it a second instrument: NTi Audio XL2 (FW4.21 Type Approved) with its
+own M2230 microphone, user calibrated 2025-11-12; per NTi's specifications
+class 1 of IEC 61672, 1/3-octave filters class 1 of IEC 61260. **Files:**
+`Documents\SystemEqualizer\LiveTests\20261214-112240\` (107 steps) and the
+meter's own reports (21 SLM records, 8 FFT), not in the repo. The comparison
+is `thesis/figures/przebieg17.py` -> `przebieg17.json`.
+
+### Results
+
+| # | Test | Verdict | Numbers |
+|---|---|---|---|
+| 1 | Before (MLS, -5 dBFS, step 08) | ❌ FAIL (borderline) | spread above 100 Hz 0.15 dB (limit 0.1), mean 0.06; SNR 43 dB |
+| 2 | After, inverse mode, first three tries (steps 11-16) | ❌ FAIL | the response was the uncorrected one, model error over 8 dB: the curve was not reaching the speaker. The cause is not in the log |
+| 3 | After, inverse, flat target (steps 17-18) | ✅ PASS | dense RMS 100 Hz-13.5 kHz 3.85 -> **1.74 dB** (predicted 1.69); model error 0.29 dB; spread 0.01 dB |
+| 4 | After, inverse, Harman target (steps 20-21) | ✅ PASS | model error 0.28 dB |
+| 5 | XL2 against the software, no correction (step 91) | ✅ agree | 20 bands 125 Hz-10 kHz: white **0.26 dB** RMS, max -0.63 (6.3 kHz); pink 0.25, max +0.57 (8 kHz) |
+| 6 | XL2 against the software, corrected (step 103 take 3) | ✅ agree | white **0.16 dB** RMS, max -0.34 (10 kHz); pink 0.18, max -0.44 (160 Hz) |
+| 7 | Flatness by the XL2 | ℹ️ | 3.36 -> **0.13 dB** RMS (white), 3.31 -> 0.18 (pink); the software says 3.19 -> 0.10 |
+| 8 | On minus off by the XL2 against the FIR | ✅ agree | 0.20 dB RMS (white), 0.21 (pink), max 0.56 at 6.3 kHz |
+
+**How they were compared:** the meter gives A-weighted 1/3-octave levels of
+noise, the software an impulse response. Its power spectrum is multiplied by
+the noise spectrum and the A curve and summed in the same bands; one constant
+aligns each pair, so this checks the shape, not dB SPL.
+
+### Limits
+
+- Whether the correction was on in a meter record was read from its spectrum
+  (the other state fits over 2.5 dB RMS worse): the logged switches do not
+  explain every record, and the meter's clock runs about 1 h ahead.
+- Of the three corrected software takes (step 103, pink noise) one had no
+  signal and one clipped; one is used. It matches step 91 times the FIR to
+  0.32 dB per band.
+- Meter records are 3-14 s; the 3 s one is 0.39 dB RMS off, the rest 0.14-0.27.
+- At 100 Hz and 16 kHz, on the speaker's slopes, the XL2 reads 0.8-1.3 dB lower.
+- Three more records (014-016, octave bands or another level) were not used.
+- Microphone distances and the model of the software's microphone were not noted.
+
+---
+
 ## Appendix — capture tooling
 
 Written for this run and **now part of the repo**, at

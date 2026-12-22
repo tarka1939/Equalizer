@@ -4,11 +4,13 @@ Uruchomienie (z katalogu głównego repozytorium):
     .venv\\Scripts\\python thesis\\figures\\make_figures.py
 
 Każdy wykres trafia do thesis/figures/out/<nazwa>.png (300 dpi). Dane
-pomiarowe (przebiegi 1, 4-6, 14, 15, 16) są przepisane z docs/pl/TEST_RESULTS.md;
+pomiarowe (przebiegi 1, 4-6, 14, 15, 16) są przepisane z docs/pl/TEST_RESULTS.md,
+przebieg 17 pochodzi z przebieg17.json (liczy go przebieg17.py z nagrań);
 wszystko inne jest liczone tu, tymi samymi funkcjami, których używa program.
 """
 from __future__ import annotations
 
+import json
 import sys
 from pathlib import Path
 
@@ -330,6 +332,41 @@ def fig_run16():
     save(fig, "rys_przebieg16")
 
 
+def fig_run17():
+    """Przebieg 17: XL2 z mikrofonem M2230 wobec programu, pasma tercjowe
+    (przebieg17.json, liczony skryptem przebieg17.py)."""
+    data = json.loads(Path(__file__).with_name("przebieg17.json").read_text("utf-8"))
+    f = np.array(data["bands_hz"])
+    s = data["series"]
+    lo, hi = f[data["used"][0]] / 10 ** 0.05, f[data["used"][1] - 1] * 10 ** 0.05
+    show = slice(12, 35)  # 100 Hz-16 kHz
+    fig, (a, b) = plt.subplots(2, 1, figsize=(6.3, 4.6), sharex=True, gridspec_kw={"height_ratios": [1.6, 1]})
+    for ax in (a, b):
+        ax.axvspan(85, lo, color="0.93", lw=0)
+        ax.axvspan(hi, 18500, color="0.93", lw=0)
+    for key, c, name in (("white_off", C[1], "bez korekcji"), ("white_on", C[0], "z korekcją")):
+        a.plot(f[show], s[key]["program_db"][show], color=c, lw=1.3, label=f"program, {name}")
+        a.plot(f[show], s[key]["xl2_db"][show], color=c, ls="", marker="o", ms=4.5, mfc="none",
+               label=f"XL2 + M2230, {name}")
+    a.set_ylabel("Poziom względny [dB]")
+    a.set_title("(a) charakterystyka w pasmach 1/3 oktawy, szum biały", fontsize=8)
+    a.legend(fontsize=7, loc="lower center", ncol=2)
+    for key, c, m, name in (("white_off", C[1], "o", "biały, bez korekcji"), ("pink_off", C[1], "^", "różowy, bez korekcji"),
+                            ("white_on", C[0], "o", "biały, z korekcją"), ("pink_on", C[0], "^", "różowy, z korekcją")):
+        d = np.array(s[key]["xl2_db"]) - np.array(s[key]["program_db"])
+        b.plot(f[show], d[show], color=c, lw=0.8, marker=m, ms=3, ls="-" if m == "o" else "--", label=name)
+    b.axhline(0, color="k", lw=0.6)
+    b.set_ylim(-2, 2)
+    b.set_ylabel("Różnica [dB]")
+    b.set_title("(b) XL2 minus program", fontsize=8)
+    b.legend(fontsize=6.5, loc="upper center", ncol=4, columnspacing=1)
+    log_axis(b)
+    b.set_xlim(85, 18500)
+    a.set_xlabel("")
+    fig.tight_layout()
+    save(fig, "rys_miernik")
+
+
 # -- Rozdział 2: model pomieszczenia, przesunięcie zegarów, interpolacja -----
 
 ROOM = (5.0, 4.0, 2.5)        # wymiary pokoju z przykładu w podrozdziale 2.2.1 [m]
@@ -484,6 +521,7 @@ if __name__ == "__main__":
     fig_solvers()
     fig_run1()
     fig_run16()
+    fig_run17()
     fig_verification()
     fig_excitation()
     fig_rolloff()
