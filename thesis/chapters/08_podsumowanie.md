@@ -44,7 +44,7 @@ korekcji zgadzała się z przewidywaniem modelu w granicach 0,03 dB.
 Wyniki programu potwierdził przyrząd niezależny od projektu. W komorze
 bezechowej charakterystyka głośnika wyznaczona przez program pokryła się ze
 wskazaniami miernika NTi Audio XL2 z mikrofonem M2230 (klasa 1 według IEC
-61672) z różnicą 0,16-0,26 dB RMS i najwyżej 0,63 dB w paśmie 1/3 oktawy, od
+61672), pracującego z tym samym mikrofonem i tymi samymi sygnałami, z różnicą 0,16-0,26 dB RMS i najwyżej 0,63 dB w paśmie 1/3 oktawy, od
 125 Hz do 10 kHz. Według tego samego miernika korekcja nałożona przez własne
 APO zmniejszyła odchylenie charakterystyki od płaskiej z 3,36 do 0,13 dB RMS.
 
@@ -88,8 +88,9 @@ oraz pomijania dołków interferencyjnych.
 - Bez skalibrowanego mikrofonu korekcja obejmuje także charakterystykę
   mikrofonu; oba pomiary w pomieszczeniu rzeczywistym wykonano
   nieskalibrowanym zestawem mikrofonów laptopa. Porównanie z miernikiem
-  klasy 1 wykonano innym mikrofonem, w komorze bezechowej, więc nie
-  usuwa ono tego ograniczenia dla mikrofonu laptopa.
+  klasy 1 wykonano w komorze bezechowej z mikrofonem miernika, wspólnym dla
+  obu przyrządów. Sprawdza ono więc program, a nie mikrofon, i nie usuwa tego
+  ograniczenia dla mikrofonu laptopa.
 - Pomiar szumem różowym (H1) jest w pomieszczeniu rzeczywistym nadal o
   2,3 dB przy 8 kHz i 9,2 dB przy 16 kHz za nisko względem sweepu; nie jest
   to metoda domyślna.

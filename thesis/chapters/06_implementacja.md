@@ -57,7 +57,7 @@ void FilterBank::Process(const float* in, float* out,
 Przetwarzanie odbywa się filtr po filtrze w postaci bezpośredniej I, ze
 współczynnikami i stanem w podwójnej precyzji oraz próbkami zaokrąglanymi do
 float między filtrami - tak jak w Equalizer APO. Podwójną precyzję
-zastosowano zgodnie z wytyczną W4 (podrozdział 2.4.3): test
+zastosowano zgodnie z wytyczną W4 (podrozdział 2.4.4): test
 `LowCornerAtHighRate_IsAccurate` pokazał, że filtr górnoprzepustowy 20 Hz
 liczony ze współczynnikami pojedynczej precyzji odbiega od wzorca o 0,15 dB
 przy częstotliwości próbkowania 96 kHz i o 0,7 dB przy 192 kHz. Te same wzory
@@ -526,7 +526,7 @@ których odpowiedzi (w decybelach) się sumują:
 : Tabela 6.2. Warstwy projektu korekcji
 
 Typy, których silnik nie ma bezpośrednio (np. półka określona częstotliwością
-narożną i nachyleniem albo filtr Butterwortha 48 dB/okt.), są rozwijane do
+narożną i nachyleniem albo filtr Butterwortha 48 dB/okt., podrozdział 2.4.3), są rozwijane do
 sekcji dwukwadratowych dokładnie tak, jak robi to Equalizer APO, więc wszystkie
 silniki wykonują ten sam łańcuch. Warstwa krzywej jest interpolowana liniowo w
 decybelach po logarytmie częstotliwości (tak jak `GraphicEQ` w Equalizer APO)
@@ -549,7 +549,7 @@ w trybie odwrotnym. Faza minimalna filtrów jest sprawdzana testem
 (`CurveGen/tests/test_filters.py`): łańcuch pięćdziesięciu losowych filtrów
 PK, LSC i HSC o wzmocnieniach do ±12 dB jest porównywany z odpowiedzią
 minimalnofazową wyznaczoną z samego modułu tego łańcucha; fazy różnią się o
-mniej niż $10^{-6}$ stopnia w paśmie 20 Hz-20 kHz (podrozdział 2.4.4).
+mniej niż $10^{-6}$ stopnia w paśmie 20 Hz-20 kHz (podrozdział 2.4.5).
 
 Warstwę `auto` można zbudować w czterech trybach (`--mode`); domyślny jest
 tryb parametryczny:

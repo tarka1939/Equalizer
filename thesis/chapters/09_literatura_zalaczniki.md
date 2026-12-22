@@ -24,7 +24,7 @@
 | 6.7 | Karta EQ: warstwowy projekt korekcji |
 | 7.1 | Największy błąd silników względem modelu CurveGen w testach cyfrowych |
 | 7.2 | Odchylenie RMS w pomieszczeniu rzeczywistym przed korekcją i po każdej krzywej (przebieg 16) |
-| 7.3 | Miernik NTi XL2 z mikrofonem M2230 a pomiar programem w komorze bezechowej (przebieg 17) |
+| 7.3 | Miernik NTi XL2 a pomiar programem w komorze bezechowej, wspólny mikrofon M2230 (przebieg 17) |
 
 # WYKAZ TABEL {.unnumbered}
 

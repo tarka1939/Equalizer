@@ -297,6 +297,26 @@ korektory graficzne 10- i 31-pasmowe, których częstotliwości środkowe (31,5;
 dobroci $Q_m \approx 7$ (podrozdział 2.2.1) jest więc węższy niż pasmo
 tercjowe i do jego korekcji potrzebny jest filtr o porównywalnej dobroci.
 
+### Filtr Butterwortha
+
+Filtry dolno-, górno- i pasmowoprzepustowe o stromszych zboczach projektuje
+się często jako **filtry Butterwortha**. Są to filtry o charakterystyce
+amplitudowej maksymalnie płaskiej w paśmie przepustowym: nie ma ona zafalowań,
+a poza pasmem opada monotonicznie. Kwadrat charakterystyki analogowego filtru
+dolnoprzepustowego rzędu $N$ o częstotliwości granicznej $f_c$ wynosi
+([@oppenheim1975], p. 5.2.1, s. 211-212)
+
+$$
+|H(f)|^2 = \frac{1}{1 + (f/f_c)^{2N}}. \label{eq:butterworth}
+$$
+
+Przy $f = f_c$ tłumienie wynosi 3 dB niezależnie od rzędu, a powyżej
+$f_c$ zbocze dąży do $6N$ dB na oktawę. Rząd $N$ określa więc stromość zbocza:
+im jest wyższy, tym bliżej filtrowi do idealnego, który przepuszcza całe pasmo
+i niczego poza nim. Filtr rzędu $N = 2$ to pojedyncza sekcja dwukwadratowa LP o
+dobroci $Q = 1/\sqrt{2} \approx 0{,}707$, a filtry wyższych rzędów parzystych są
+kaskadą takich sekcji o różnych dobrociach.
+
 ### Precyzja numeryczna
 
 Współczynniki filtru zapisane ze skończoną precyzją różnią się od
@@ -774,7 +794,7 @@ Wymagania w rozdziale 4 powołują się na nie oznaczeniami W1-W10.
   swobodnie dobieranej częstotliwości i dobroci rzędu dobroci modów (do ok.
   10), a nie stałe pasma korektora graficznego (podrozdziały 2.2.1 i 2.4.2);
   współczynniki i stan filtrów należy liczyć w podwójnej precyzji
-  (podrozdział 2.4.3).
+  (podrozdział 2.4.4).
 - **W5 - filtr FIR.** Filtr FIR do korekcji w zakresie modalnym musi mieć
   rozdzielczość ok. 3 Hz, czyli 16 384 współczynniki przy 48 kHz i
   proporcjonalnie więcej przy wyższych częstotliwościach próbkowania;
@@ -782,7 +802,7 @@ Wymagania w rozdziale 4 powołują się na nie oznaczeniami W1-W10.
   (podrozdziały 2.3 i 2.5.2).
 - **W6 - faza i opóźnienie.** Filtry powinny być minimalnofazowe, a filtr FIR
   realizowany splotem partycjonowanym, którego opóźnienie nie zależy od
-  długości filtru (podrozdziały 2.4.4 i 2.5.3).
+  długości filtru (podrozdziały 2.4.5 i 2.5.3).
 - **W7 - przewidywanie wyniku.** Charakterystykę po korekcji można
   przewidzieć jako sumę zmierzonej charakterystyki i charakterystyk filtrów
   [@eq:suma]; weryfikacja korekcji powinna porównywać pomiar z tym

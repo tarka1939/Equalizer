@@ -333,7 +333,7 @@ def fig_run16():
 
 
 def fig_run17():
-    """Przebieg 17: XL2 z mikrofonem M2230 wobec programu, pasma tercjowe
+    """Przebieg 17: XL2 wobec programu (wspólny mikrofon M2230), pasma tercjowe
     (przebieg17.json, liczony skryptem przebieg17.py)."""
     data = json.loads(Path(__file__).with_name("przebieg17.json").read_text("utf-8"))
     f = np.array(data["bands_hz"])
@@ -347,12 +347,12 @@ def fig_run17():
     for key, c, name in (("white_off", C[1], "bez korekcji"), ("white_on", C[0], "z korekcją")):
         a.plot(f[show], s[key]["program_db"][show], color=c, lw=1.3, label=f"program, {name}")
         a.plot(f[show], s[key]["xl2_db"][show], color=c, ls="", marker="o", ms=4.5, mfc="none",
-               label=f"XL2 + M2230, {name}")
+               label=f"XL2, {name}")
     a.set_ylabel("Poziom względny [dB]")
-    a.set_title("(a) charakterystyka w pasmach 1/3 oktawy, szum biały", fontsize=8)
+    a.set_title("(a) charakterystyka w pasmach 1/3 oktawy, pobudzenie MLS", fontsize=8)
     a.legend(fontsize=7, loc="lower center", ncol=2)
-    for key, c, m, name in (("white_off", C[1], "o", "biały, bez korekcji"), ("pink_off", C[1], "^", "różowy, bez korekcji"),
-                            ("white_on", C[0], "o", "biały, z korekcją"), ("pink_on", C[0], "^", "różowy, z korekcją")):
+    for key, c, m, name in (("white_off", C[1], "o", "MLS, bez korekcji"), ("pink_off", C[1], "^", "szum różowy, bez korekcji"),
+                            ("white_on", C[0], "o", "MLS, z korekcją"), ("pink_on", C[0], "^", "szum różowy, z korekcją")):
         d = np.array(s[key]["xl2_db"]) - np.array(s[key]["program_db"])
         b.plot(f[show], d[show], color=c, lw=0.8, marker=m, ms=3, ls="-" if m == "o" else "--", label=name)
     b.axhline(0, color="k", lw=0.6)

@@ -307,12 +307,13 @@ mógłby pozostać niezauważony. W trzecim przebiegu akustycznym (przebieg 17,
 niezależnym od projektu.
 
 **Stanowisko.** W komorze bezechowej ustawiono jeden głośnik, zasilany z
-wyjścia L interfejsu ESI MAYA44 USB (48 kHz). Program nagrywał sygnał
-mikrofonu pomiarowego z wejścia liniowego tego samego interfejsu, bez pliku
-kalibracji. Przyrządem odniesienia był analizator NTi Audio XL2
-(oprogramowanie 4.21 w wersji „Type Approved”) z własnym mikrofonem M2230,
-kalibrowany przez użytkownika 12 listopada 2025 r. Według producenta taki
-zestaw spełnia wymagania klasy 1 normy IEC 61672 dla mierników poziomu
+wyjścia L interfejsu ESI MAYA44 USB (48 kHz). Przyrządem odniesienia był analizator NTi Audio XL2 z
+mikrofonem pomiarowym M2230. Ten sam mikrofon służył do pomiarów programem,
+który nagrywał jego sygnał z wejścia liniowego tego samego interfejsu, bez
+pliku kalibracji. Według nagłówków raportów zapisanych przez miernik miał on
+oprogramowanie 4.21 w wersji „Type Approved” (z zatwierdzeniem typu), a tor z
+mikrofonem był ostatnio kalibrowany przez użytkownika 12 listopada 2025 r.
+Według producenta taki zestaw spełnia wymagania klasy 1 normy IEC 61672 dla mierników poziomu
 dźwięku, a jego filtry tercjowe - klasy 1 normy IEC 61260 [@ntixl2].
 
 **Korekcja.** Zastosowano tryb odwrotny z płaską krzywą docelową: jeden filtr
@@ -320,12 +321,28 @@ FIR o 16 384 współczynnikach, bez filtrów IIR. Nakładało go na dźwięk sys
 własne APO projektu, a więc docelowa droga przetwarzania w systemie Windows,
 a nie cyfrowa symulacja użyta w przebiegu 14.
 
-**Sposób porównania.** Oba przyrządy mierzą co innego. Miernik podaje
-równoważny poziom dźwięku z ważeniem A w pasmach 1/3 oktawy, gdy głośnik
-odtwarza szum biały lub różowy; program wyznacza odpowiedź impulsową z
-sygnału MLS lub szumu różowego. Wynik programu sprowadzono więc do postaci
-wyniku miernika: widmo mocy odpowiedzi pomnożono przez widmo danego szumu i
-krzywą ważenia A, a następnie zsumowano w tych samych pasmach. Program nie zna
+**Sposób porównania.** Miernik i program analizowały te same nagrane sygnały
+pobudzające: sekwencję MLS, której widmo jest białe, oraz szum różowy.
+Potwierdza to korelacja nagrań dźwięku zapisanych przez miernik z sygnałami
+odtwarzanymi przez program: w każdym z porównywanych zapisów występuje jedna z
+tych dwóch sekwencji. Różny jest natomiast sposób analizy. Miernik podaje
+równoważny poziom dźwięku z ważeniem A w pasmach 1/3 oktawy, a program
+wyznacza z nagrania odpowiedź impulsową. Wynik programu sprowadzono więc do
+postaci wyniku miernika: widmo mocy odpowiedzi pomnożono przez widmo
+pobudzenia i krzywą ważenia A, a następnie zsumowano w tych samych pasmach. Filtr
+tercjowy miernika przybliżono pasmowoprzepustowym filtrem Butterwortha
+trzeciego rzędu, czyli filtrem o płaskim paśmie przepustowym i monotonicznie
+opadających zboczach (podrozdział 2.4.3). Dla pasma o częstotliwości środkowej
+$f_c$ ma on postać
+
+$$
+|H(f)|^2 = \frac{1}{1 + \left[Q_t\left(\dfrac{f}{f_c} - \dfrac{f_c}{f}\right)\right]^{6}},\qquad
+Q_t = \frac{1}{10^{0{,}05} - 10^{-0{,}05}} \approx 4{,}33, \label{eq:tercja}
+$$
+
+która wynika z podstawienia do wzoru [@eq:butterworth] rzędu $N = 3$ i
+przekształcenia pasma dolnoprzepustowego w pasmowe; na granicach
+tercji, $f_c \cdot 10^{\pm 0{,}05}$, tłumienie wynosi 3 dB. Program nie zna
 bezwzględnego poziomu ciśnienia akustycznego, dlatego w każdej parze wyrównano
 średni poziom jedną stałą. Porównanie dotyczy zatem kształtu charakterystyki,
 czyli tej wielkości, na której opiera się korekcja, a nie wskazań w dB SPL.
@@ -335,43 +352,45 @@ widma, ponieważ dziennik programu nie odnotował wszystkich przełączeń; drug
 możliwy stan pasował do każdego zapisu o ponad 2,5 dB RMS gorzej, więc
 przypisanie jest jednoznaczne.
 
-| Sygnał miernika | Stan | Zapisy | Różnica XL2 - program: RMS | Różnica: największa | Odchylenie od płaskiej: XL2 | Odchylenie od płaskiej: program |
+| Pobudzenie | Stan | Zapisy | Różnica XL2 - program: RMS | Różnica: największa | Odchylenie od płaskiej: XL2 | Odchylenie od płaskiej: program |
 |-----|-----|----|----|-------|-----|-----|
-| szum biały | bez korekcji | 5 | 0,26 dB | -0,63 dB (6,3 kHz) | 3,36 dB | 3,19 dB |
+| MLS | bez korekcji | 5 | 0,26 dB | -0,63 dB (6,3 kHz) | 3,36 dB | 3,19 dB |
 | szum różowy | bez korekcji | 2 | 0,25 dB | +0,57 dB (8 kHz) | 3,31 dB | 3,18 dB |
-| szum biały | z korekcją | 7 | 0,16 dB | -0,34 dB (10 kHz) | **0,13 dB** | 0,10 dB |
+| MLS | z korekcją | 7 | 0,16 dB | -0,34 dB (10 kHz) | **0,13 dB** | 0,10 dB |
 | szum różowy | z korekcją | 4 | 0,18 dB | -0,44 dB (160 Hz) | **0,18 dB** | 0,11 dB |
 
 : Tabela 7.4. Charakterystyka głośnika w komorze bezechowej według miernika XL2 i według programu (przebieg 17; pasma 1/3 oktawy, 125 Hz-10 kHz, średnia z zapisów; odchylenie RMS względem średniego poziomu)
 
-![Rys. 7.3. Miernik NTi XL2 z mikrofonem M2230 a pomiar programem w komorze bezechowej: (a) charakterystyka głośnika bez korekcji i z korekcją, (b) różnica obu przyrządów; szare pola - pasma poza oceną (przebieg 17)](figures/out/rys_miernik.png){width=100%}
+![Rys. 7.3. Miernik NTi XL2 a pomiar programem w komorze bezechowej, wspólny mikrofon M2230: (a) charakterystyka głośnika bez korekcji i z korekcją, (b) różnica obu przyrządów; szare pola - pasma poza oceną (przebieg 17)](figures/out/rys_miernik.png){width=100%}
 
 **Wyniki.** Charakterystyka wyznaczona przez program pokrywa się ze wskazaniami
 miernika klasy 1 (tabela 7.4, rysunek 7.3): różnica RMS wynosi 0,16-0,26 dB, a
 w żadnym z 20 pasm nie przekracza 0,63 dB, podczas gdy sama charakterystyka
-głośnika bez korekcji zmienia się w tym zakresie o ponad 13 dB. Zgodność zachodzi dla
-obu rodzajów szumu i w obu stanach korekcji, mimo że przyrządy różniły się
-mikrofonem, sygnałem pobudzającym i sposobem analizy. Wynikają z tego trzy
-wnioski:
+głośnika bez korekcji zmienia się w tym zakresie o ponad 13 dB. Zgodność zachodzi dla obu pobudzeń i w obu stanach korekcji.
+Mikrofon i sygnały pobudzające były wspólne, więc różnice mogą pochodzić tylko
+z tego, co w obu pomiarach było odrębne: toru nagrywania, sposobu analizy i
+warunków kolejnych pomiarów. Wynikają z tego trzy wnioski:
 
 - **Pomiar jest wiarygodny.** Program odtwarza kształt charakterystyki,
   łącznie ze spadkiem o ponad 10 dB między pasmami 8 i 6,3 kHz, tak jak
-  przyrząd odniesienia. W tym zakresie częstotliwości brak pliku kalibracji
-  mikrofonu programu nie zniekształcił więc wyniku o więcej niż podane różnice.
+  przyrząd odniesienia. Potwierdza to poprawność nagrywania i całej
+  analizy w programie, od dekonwolucji po uśrednianie w pasmach. Nie jest to
+  natomiast sprawdzenie mikrofonu: jego charakterystyka wchodzi jednakowo do
+  obu wyników, więc jej ewentualny błąd nie ujawniłby się w różnicy. Za
+  dokładność mikrofonu odpowiada klasa zestawu XL2 z M2230.
 - **Korekcja działa w polu akustycznym, a nie tylko w modelu.** Według
   miernika odchylenie charakterystyki od płaskiej zmalało z 3,36 do 0,13 dB
-  RMS (szum biały), a wszystkie pasma zmieściły się w około ±0,25 dB od średniej.
+  RMS (MLS), a wszystkie pasma zmieściły się w około ±0,25 dB od średniej.
 - **Silnik nakłada zadaną krzywą.** Zmiana poziomów między stanem bez korekcji
   a stanem z korekcją, zmierzona wyłącznie miernikiem, różni się od
-  charakterystyki filtru FIR o 0,20 dB RMS dla szumu białego i 0,21 dB dla
-  różowego (najwięcej 0,56 dB przy 6,3 kHz). W tym porównaniu mikrofon,
-  głośnik i widmo szumu skracają się.
+  charakterystyki filtru FIR o 0,20 dB RMS dla MLS i 0,21 dB dla szumu różowego (najwięcej 0,56 dB przy 6,3 kHz). W tym porównaniu mikrofon,
+  głośnik i widmo pobudzenia skracają się.
 
 Największe różnice występują przy 6,3 i 8 kHz bez korekcji, na zboczach
 głębokiego wycięcia charakterystyki głośnika (około 6 kHz). W takim miejscu
 wynik w paśmie silnie zależy od kształtu zboczy filtru tercjowego, które w
-obliczeniach przybliżono filtrem Butterwortha trzeciego rzędu, oraz od
-położenia mikrofonu; po korekcji, gdy wycięcia nie ma, różnice te maleją.
+obliczeniach są tylko przybliżone (wzór [@eq:tercja]), oraz od położenia
+mikrofonu, jeśli zmieniło się ono między pomiarami; po korekcji, gdy wycięcia nie ma, różnice te maleją.
 Poza ocenianym zakresem, na stromych spadkach przy 100 Hz i 16 kHz, miernik
 wskazywał o 0,8-1,3 dB mniej niż program.
 
@@ -380,17 +399,15 @@ podejściu szumem różowym: pierwsze z trzech nie zawierało sygnału, a drugie
 było przesterowane. Podejście to różni się jednak od iloczynu
 charakterystyki bez korekcji i filtru FIR najwyżej o 0,32 dB w pasmach. Zapisy
 miernika były krótkie (3-14 s); najkrótszy odbiega od programu o 0,39 dB RMS,
-pozostałe o 0,14-0,27 dB. Nie zanotowano odległości i wzajemnego położenia
-mikrofonów, a zgodność potwierdzono dla jednego głośnika i jednego kanału.
+pozostałe o 0,14-0,27 dB. Nie zanotowano odległości mikrofonu od głośnika ani tego, czy przy
+przełączaniu między przyrządami pozostał on w tym samym miejscu, a zgodność potwierdzono dla jednego głośnika i jednego kanału.
 
 **Pętla programu w tej samej sesji.** Przed użyciem miernika wykonano
-pełną pętlę w programie. W ocenie gęstej, od 100 Hz do 13,5 kHz, odchylenie
-zmalało z 3,85 do 1,74 dB RMS przy przewidywaniu 1,69 dB; pozostała część
+pełną pętlę w programie. W ocenie gęstej, czyli liczonej co 1/6 oktawy na
+charakterystyce wygładzonej do 1/6 oktawy, względem jej średniego poziomu
+(podrozdział 7.5.1), odchylenie w zakresie od 100 Hz do 13,5 kHz zmalało z 3,85 do 1,74 dB RMS przy przewidywaniu 1,69 dB; pozostała część
 pochodzi głównie ze spadków na krańcach pasma głośnika, których korekcja nie
-wypełnia. Trzy wcześniejsze pomiary „po” wykazały charakterystykę identyczną
-z niekorygowaną, a program ocenił je jako niezaliczone (błąd modelu ponad
-8 dB): korekcja nie docierała jeszcze do głośnika. Ponowny pomiar wykrył więc
-sytuację, której sama konfiguracja nie ujawnia.
+wypełnia.
 
 ## Defekty wykryte przez testy na żywo
 
@@ -444,7 +461,7 @@ kończyć się pomiarem tego, co rzeczywiście dociera do przetwornika.
 | WF2 generowanie | spełnione | pomieszczenie rzeczywiste 4,39 → 0,84 dB (przebieg 16); komora 1,31 → 0,49 dB (przebieg 14) i, według miernika XL2, 3,36 → 0,13 dB (przebieg 17) |
 | WF3 kanały | spełnione | L2 i L7: krzywe osobne dla kanałów do 0,1 dB |
 | WF4 czas rzeczywisty | spełnione | L4, L5, L7; zmiana krzywej bez restartu |
-| WF5 weryfikacja | spełnione | pomiary „po” w granicach 0,03 dB od przewidywania (komora, przebieg 14); skutek korekcji potwierdzony niezależnym miernikiem do 0,21 dB RMS (przebieg 17); w pomieszczeniu błąd modelu 0,5-0,6 dB w pasmach (poza wycięciem trybu hybrydowego), do 0,15 dB w ocenie gęstej |
+| WF5 weryfikacja | spełnione | pomiary „po” w granicach 0,03 dB od przewidywania (komora, przebieg 14); skutek korekcji potwierdzony miernikiem klasy 1 do 0,21 dB RMS (przebieg 17); w pomieszczeniu błąd modelu 0,5-0,6 dB w pasmach (poza wycięciem trybu hybrydowego), do 0,15 dB w ocenie gęstej |
 | WF6 edycja ręczna | spełnione | testy warstw i importu, do 1e-6 dB względem modelu |
 | WF7 sterowanie | spełnione | testy IPC na obu platformach |
 | WN1 RT | spełnione | przegląd kodu i testy; 10 min bez zdarzeń bufora (L7.4) |
