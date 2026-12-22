@@ -1254,11 +1254,13 @@ passband the auto-EQ finds (16.1 kHz here), relative to its mean level
   but for FIR mode (1.86 dB at 125 Hz, in the notch it leaves alone), and
   the dense after/predicted pairs agree within 0.15 dB.
 - The scores disagree on which curve is flattest. FIR mode is within about
-  +-0.5 dB of 0 from 250 Hz to 13 kHz on the plot and best on the dense
-  score, but its 1 kHz and 125 / 250 Hz bands fall in notches it leaves
-  alone, so the band score ranks it fourth. Inverse is flat within about
-  +-1 dB from 300 Hz to 12 kHz and scores 3.20 dB on the bands for the same
-  reason. The parametric second pass (17 filters, 12 of them at Q 4-12) is
+  +-1 dB of 0 from 280 Hz to 13 kHz on the plot and best on the dense
+  score, but its 125 / 250 Hz bands fall in notches it leaves alone and
+  16 kHz on the speaker's roll-off (-4.49 dB), so the band score ranks it
+  third. Inverse is flat within about +-0.5 dB from 300 Hz to 12 kHz only
+  outside the notches it leaves; the one at 1 kHz lowers the reference, so
+  the 500 Hz and 2-8 kHz bands read 2.3-3.4 dB high and it scores 3.20 dB on the bands.
+  (Corrected 2026-12-22 from the curves in the reports.) The parametric second pass (17 filters, 12 of them at Q 4-12) is
   best on the bands and second on the dense score.
 - The curves' preamps (-2.5 to -12 dB) lower the level at the same
   -20 dBFS, so the takes after them had 9-25 dB SNR against 20-32 before.
@@ -1352,7 +1354,7 @@ is `thesis/figures/przebieg17.py` -> `przebieg17.json`.
 | 1 | Before (MLS, -5 dBFS, step 08) | ❌ FAIL (borderline) | spread above 100 Hz 0.15 dB (limit 0.1), mean 0.06; SNR 43 dB |
 | 2 | After, inverse mode, first three tries (steps 11-16) | ❌ FAIL | the response was the uncorrected one, model error over 8 dB: the curve was not reaching the speaker. The cause is not in the log |
 | 3 | After, inverse, flat target (steps 17-18) | ✅ PASS | dense RMS 100 Hz-13.5 kHz 3.85 -> **1.74 dB** (predicted 1.69); model error 0.29 dB; spread 0.01 dB |
-| 4 | After, inverse, Harman target (steps 20-21) | ✅ PASS | model error 0.28 dB |
+| 4 | After, inverse, Harman target (steps 20-21) | ✅ PASS | model error 0.28 dB; dense score against the Harman curve 4.24 -> **1.51 dB** (predicted 1.46; `thesis/figures/petle.py`) |
 | 5 | XL2 against the software, no correction (step 91) | ✅ agree | 20 bands 125 Hz-10 kHz: MLS **0.26 dB** RMS, max -0.63 (6.3 kHz); pink 0.25, max +0.57 (8 kHz) |
 | 6 | XL2 against the software, corrected (step 103 take 3) | ✅ agree | MLS **0.16 dB** RMS, max -0.34 (10 kHz); pink 0.18, max -0.44 (160 Hz) |
 | 7 | Flatness by the XL2 | ℹ️ | 3.36 -> **0.13 dB** RMS (MLS), 3.31 -> 0.18 (pink); the software says 3.19 -> 0.10 |

@@ -5,7 +5,8 @@ Uruchomienie (z katalogu głównego repozytorium):
 
 Każdy wykres trafia do thesis/figures/out/<nazwa>.png (300 dpi). Dane
 pomiarowe (przebiegi 1, 4-6, 14, 15, 16) są przepisane z docs/pl/TEST_RESULTS.md,
-przebieg 17 pochodzi z przebieg17.json (liczy go przebieg17.py z nagrań);
+przebieg 17 pochodzi z przebieg17.json (liczy go przebieg17.py z nagrań), a
+krzywe pętli z przebiegów 16 i 17 z petle.json (petle.py, z raportów programu);
 wszystko inne jest liczone tu, tymi samymi funkcjami, których używa program.
 """
 from __future__ import annotations
@@ -332,6 +333,71 @@ def fig_run16():
     save(fig, "rys_przebieg16")
 
 
+def _loop_panel(ax, f, c):
+    """Przed / przewidywanie / po jednej krzywej, 0 dB = średnia w zakresie oceny."""
+    lo, hi = c["range_hz"]
+    ax.axvspan(20, lo, color="0.94", lw=0)
+    ax.axvspan(hi, 20000, color="0.94", lw=0)
+    ax.axhline(0, color="k", lw=0.5)
+    ax.plot(f, c["before"], color=C[1], lw=0.9, label="przed korekcją")
+    ax.plot(f, c["after"], color=C[0], lw=1.3, label="po korekcji (pomiar)")
+    ax.plot(f, c["predicted"], color="k", lw=0.8, ls=(0, (3, 2)), label="przewidywanie modelu")
+
+
+def _loop_ticks(ax):
+    from matplotlib.ticker import NullFormatter
+    log_axis(ax)
+    ax.xaxis.set_minor_formatter(NullFormatter())
+    ax.set_xticks([20, 100, 1000, 10000])
+    ax.set_xticklabels(["20", "100", "1k", "10k"])
+
+
+def fig_run16_curves():
+    """Rys. 7.3: przebieg 16, charakterystyki przed / po dla każdej krzywej."""
+    data = json.loads(Path(__file__).with_name("petle.json").read_text("utf-8"))
+    f = np.array(data["freq_hz"])
+    fig, axes = plt.subplots(3, 2, figsize=(6.3, 6.6), sharex=True, sharey=True)
+    for i, (ax, c) in enumerate(zip(axes.flat, data["run16"].values())):
+        _loop_panel(ax, f, c)
+        _loop_ticks(ax)
+        rms = f"{c['rms_before_db']:.2f} → {c['rms_after_db']:.2f} dB".replace(".", ",")
+        ax.set_title(f"({'abcde'[i]}) {c['title']}: {rms}", fontsize=7.5)
+        ax.set_ylim(-15, 15)
+        ax.set_xlabel("")
+    for ax in (axes[1, 1], axes[2, 0]):
+        ax.set_xlabel("Częstotliwość [Hz]")
+        ax.tick_params(labelbottom=True)
+    for ax in axes[:, 0]:
+        ax.set_ylabel("Poziom względny [dB]")
+    last = axes[2, 1]
+    last.axis("off")
+    last.legend(*axes[0, 0].get_legend_handles_labels(), fontsize=8, loc="center")
+    fig.subplots_adjust(hspace=0.24, wspace=0.08)
+    save(fig, "rys_przebieg16_krzywe")
+
+
+def fig_run17_loop():
+    """Rys. 7.5: przebieg 17, pętla programu w komorze, cel płaski i Harman."""
+    data = json.loads(Path(__file__).with_name("petle.json").read_text("utf-8"))
+    f = np.array(data["freq_hz"])
+    flat, harman = data["run17"].values()
+    fig, (a, b) = plt.subplots(1, 2, figsize=(6.3, 3.1), sharey=True)
+    for ax, c in ((a, flat), (b, harman)):
+        _loop_panel(ax, f, c)
+        _loop_ticks(ax)
+    lo, hi = harman["range_hz"]
+    t = flatten.harman_target_db(f)
+    grid = lo * 2 ** (np.arange(int(np.log2(hi / lo) * 6) + 1) / 6)
+    b.plot(f, t - flatten.harman_target_db(grid).mean(), color=C[2], lw=1, label="krzywa docelowa")
+    a.set_ylabel("Poziom względny [dB]")
+    a.set_ylim(-35, 15)
+    a.set_title("(a) cel płaski", fontsize=8)
+    b.set_title("(b) cel: krzywa Harman", fontsize=8)
+    fig.legend(*b.get_legend_handles_labels(), fontsize=7, loc="lower center", ncol=4)
+    fig.tight_layout(rect=(0, 0.07, 1, 1))
+    save(fig, "rys_przebieg17_petla")
+
+
 def fig_run17():
     """Przebieg 17: XL2 wobec programu (wspólny mikrofon pomiarowy), pasma tercjowe
     (przebieg17.json, liczony skryptem przebieg17.py)."""
@@ -521,7 +587,9 @@ if __name__ == "__main__":
     fig_solvers()
     fig_run1()
     fig_run16()
+    fig_run16_curves()
     fig_run17()
+    fig_run17_loop()
     fig_verification()
     fig_excitation()
     fig_rolloff()

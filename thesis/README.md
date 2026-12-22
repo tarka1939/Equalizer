@@ -33,7 +33,8 @@ pole” (spis jest polem, Pandoc go nie wypełnia).
 | `styles/pg-header.tex`, `pg-before.tex` | odpowiednik dla LaTeX-a |
 | `styles/eqnum.lua` | numeruje wzory `$$ ... $$` jako (rozdział.numer); etykieta `\label{eq:nazwa}` we wzorze, odwołanie `[@eq:nazwa]` w tekście |
 | `figures/make_figures.py` | wykresy liczone funkcjami `curvegen` |
-| `figures/przebieg17.py` → `przebieg17.json` | porównanie z miernikiem XL2 (rys. 7.3, tabela 7.4), liczone z nagrań spoza repozytorium |
+| `figures/przebieg17.py` → `przebieg17.json` | porównanie z miernikiem XL2 (rys. 7.4, tabela 7.4), liczone z nagrań spoza repozytorium |
+| `figures/petle.py` → `petle.json` | krzywe przed / po z raportów programu, przebiegi 16 i 17 (rys. 7.3 i 7.5), spoza repozytorium |
 | `figures/*.svg` → `figures/out/*.png` | diagramy (`svg_to_png.ps1`) |
 | `title/` | **poza repozytorium** - dane osobowe, patrz niżej |
 

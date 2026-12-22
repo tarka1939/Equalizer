@@ -228,18 +228,24 @@ błąd modelu wyniósł 0,5-0,6 dB, z wyjątkiem trybu hybrydowego (1,86 dB przy
 125 Hz, w wycięciu, które ten tryb celowo zostawia), a w ocenie gęstej
 zmierzone i przewidziane wartości zgadzały się w 0,15 dB (tabela 7.3,
 rysunek 7.2). Każdy tryb zmniejszył odchylenie, ale obie oceny różnią się co
-do tego, który najbardziej. Tryb hybrydowy utrzymał charakterystykę w około
-±0,5 dB od 250 Hz do 13 kHz i wygrał w ocenie gęstej, lecz jego pasma 1 kHz
-oraz 125 i 250 Hz wypadają w pozostawionych wycięciach, więc w ocenie
-pasmowej zajął czwarte miejsce. Z tego samego powodu krzywa odwrotna, płaska
-w około ±1 dB od 300 Hz do 12 kHz, dostała w pasmach 3,20 dB. Ocena pasmowa
-waży bowiem pojedynczy punkt (a punkt 1 kHz przesuwa wszystkie pozostałe)
-jako jedną ósmą wyniku. Drugie przejście parametryczne (17 filtrów, 12 o Q
+do tego, który najbardziej. Powody widać na rysunku 7.3, który przedstawia
+charakterystyki wyznaczone przez program przed korekcją i po niej. Tryb hybrydowy utrzymał
+charakterystykę w około ±1 dB od 280 Hz do 13 kHz i wygrał w ocenie gęstej,
+lecz w ocenie pasmowej zajął trzecie miejsce: pasma 125 i 250 Hz wypadają w
+pozostawionych wycięciach, a pasmo 16 kHz na spadku głośnika, którego korekcja nie
+wypełnia (-4,49 dB). Krzywa odwrotna jest od 300 Hz do 12 kHz płaska w około
+±0,5 dB, ale tylko poza wycięciami, które w tej serii pomijała (w tym zakresie około 430 Hz, 1, 5 i 8,5 kHz). Wycięcie przy 1 kHz obniża
+poziom odniesienia, więc pasma 500 Hz oraz 2, 4 i 8 kHz wypadają o
+2,3-3,4 dB za wysoko i cała krzywa dostała w pasmach
+3,20 dB. Ocena pasmowa waży bowiem pojedynczy punkt (a punkt 1 kHz przesuwa
+wszystkie pozostałe) jako jedną ósmą wyniku. Drugie przejście parametryczne (17 filtrów, 12 o Q
 od 4 do 12) wygrało w ocenie pasmowej i było drugie w gęstej. Przedwzmocnienia
 krzywych (od -2,5 do -12 dB) obniżały poziom nagrania, więc pomiary „po”
 miały SNR 9-25 dB wobec 20-32 dB przed korekcją. W czasie całej serii demon
 nie naliczył żadnego przepełnienia bufora i jedno niedopełnienie, zanim
 nałożono pierwszą krzywą.
+
+![Rys. 7.3. Charakterystyki w pomieszczeniu rzeczywistym zmierzone programem przed korekcją i po nałożeniu każdej krzywej (przebieg 16), wygładzone do 1/6 oktawy; 0 dB - średni poziom w zakresie oceny gęstej, w tytułach RMS w tej ocenie, szare pola - częstotliwości poza nią](figures/out/rys_przebieg16_krzywe.png){width=100%}
 
 Kilka rzeczy pozostało otwartych:
 
@@ -365,10 +371,10 @@ przypisanie jest jednoznaczne.
 
 : Tabela 7.4. Charakterystyka głośnika w komorze bezechowej według miernika XL2 i według programu (przebieg 17; pasma 1/3 oktawy, 125 Hz-10 kHz, średnia z zapisów; odchylenie RMS względem średniego poziomu)
 
-![Rys. 7.3. Miernik NTi XL2 a pomiar programem w komorze bezechowej, wspólny mikrofon pomiarowy: (a) charakterystyka głośnika bez korekcji i z korekcją, (b) różnica obu przyrządów; szare pola - pasma poza oceną (przebieg 17)](figures/out/rys_miernik.png){width=100%}
+![Rys. 7.4. Miernik NTi XL2 a pomiar programem w komorze bezechowej, wspólny mikrofon pomiarowy: (a) charakterystyka głośnika bez korekcji i z korekcją, (b) różnica obu przyrządów; szare pola - pasma poza oceną (przebieg 17)](figures/out/rys_miernik.png){width=100%}
 
 **Wyniki.** Charakterystyka wyznaczona przez program pokrywa się ze wskazaniami
-miernika klasy 1 (tabela 7.4, rysunek 7.3): różnica RMS wynosi 0,16-0,26 dB, a
+miernika klasy 1 (tabela 7.4, rysunek 7.4): różnica RMS wynosi 0,16-0,26 dB, a
 w żadnym z 20 pasm nie przekracza 0,63 dB, podczas gdy sama charakterystyka
 głośnika bez korekcji zmienia się w tym zakresie o ponad 13 dB. Zgodność zachodzi dla obu pobudzeń i w obu stanach korekcji.
 Mikrofon i sygnały pobudzające były wspólne, więc różnice mogą pochodzić tylko
@@ -408,7 +414,14 @@ pełną pętlę w programie. W ocenie gęstej, czyli liczonej co 1/6 oktawy na
 charakterystyce wygładzonej do 1/6 oktawy, względem jej średniego poziomu
 (podrozdział 7.5.1), odchylenie w zakresie od 100 Hz do 13,5 kHz zmalało z 3,85 do 1,74 dB RMS przy przewidywaniu 1,69 dB; pozostała część
 pochodzi głównie ze spadków na krańcach pasma głośnika, których korekcja nie
-wypełnia.
+wypełnia. Między tymi spadkami, od 115 Hz do 10,8 kHz, zmierzona
+charakterystyka mieści się w ±1 dB, a wycięcie około 6 kHz, sięgające
+wcześniej -11 dB, zostało wypełnione (rysunek 7.5a). Drugą krzywą wyznaczono dla
+krzywej docelowej Harman (podrozdział 6.4.3; rysunek 7.5b): odchylenie od niej, liczone tak
+samo, zmalało z 4,24 do 1,51 dB RMS przy przewidywaniu 1,46 dB. W obu
+przypadkach błąd modelu w ocenie pasmowej nie przekroczył 0,3 dB.
+
+![Rys. 7.5. Pętla korekcji programu w komorze bezechowej, tryb odwrotny: (a) cel płaski, (b) cel - krzywa Harman; wygładzenie 1/6 oktawy, 0 dB - średni poziom w zakresie oceny gęstej, szare pola - częstotliwości poza nią (przebieg 17)](figures/out/rys_przebieg17_petla.png){width=100%}
 
 ## Defekty wykryte przez testy na żywo
 

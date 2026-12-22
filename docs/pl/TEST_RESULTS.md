@@ -1309,11 +1309,14 @@ tym przebiegu: charakterystyka wygładzona do 1/6 oktawy, co 1/6 oktawy od
   to 0,5-0,6 dB poza trybem fir (1,86 dB przy 125 Hz, w zostawionym
   wycięciu), a gęste pary po/przewidywane zgadzają się w 0,15 dB.
 - Oceny nie zgadzają się, która krzywa jest najbardziej płaska. Tryb fir
-  mieści się na wykresie w około +-0,5 dB wokół 0 od 250 Hz do 13 kHz i
-  wygrywa w ocenie gęstej, ale jego pasma 1 kHz i 125 / 250 Hz wypadają w
-  wycięciach, które zostawia, więc ocena pasmowa daje mu czwarte miejsce.
-  Inverse jest płaski w około +-1 dB od 300 Hz do 12 kHz, a w pasmach
-  dostaje 3,20 dB z tego samego powodu. Drugie przejście parametryczne
+  mieści się na wykresie w około +-1 dB wokół 0 od 280 Hz do 13 kHz i
+  wygrywa w ocenie gęstej, ale jego pasma 125 / 250 Hz wypadają w
+  wycięciach, które zostawia, a 16 kHz na spadku głośnika (-4,49 dB), więc
+  ocena pasmowa daje mu trzecie miejsce. Inverse jest płaski w około
+  +-0,5 dB od 300 Hz do 12 kHz tylko poza wycięciami, które zostawia; to
+  przy 1 kHz obniża poziom odniesienia, więc pasma 500 Hz i 2-8 kHz wypadają o
+  2,3-3,4 dB za wysoko i dostaje w pasmach 3,20 dB. (Poprawione 2026-12-22 z
+  krzywych w raportach.) Drugie przejście parametryczne
   (17 filtrów, 12 z Q 4-12) wygrywa w pasmach i jest drugie w ocenie gęstej.
 - Przedwzmocnienia krzywych (-2,5 do -12 dB) obniżają poziom przy tych
   samych -20 dBFS, więc podejścia po nich miały SNR 9-25 dB wobec 20-32
@@ -1412,7 +1415,7 @@ liczy `thesis/figures/przebieg17.py` -> `przebieg17.json`.
 | 1 | Przed (MLS, -5 dBFS, krok 08) | ❌ FAIL (na granicy) | rozrzut powyżej 100 Hz 0,15 dB (limit 0,1), średnio 0,06; SNR 43 dB |
 | 2 | Po, tryb odwrotny, pierwsze trzy próby (kroki 11-16) | ❌ FAIL | charakterystyka jak bez korekcji, błąd modelu ponad 8 dB: krzywa nie docierała do głośnika. Przyczyny nie ma w dzienniku |
 | 3 | Po, odwrotny, cel płaski (kroki 17-18) | ✅ PASS | ocena gęsta RMS 100 Hz-13,5 kHz 3,85 -> **1,74 dB** (przewidywane 1,69); błąd modelu 0,29 dB; rozrzut 0,01 dB |
-| 4 | Po, odwrotny, cel Harman (kroki 20-21) | ✅ PASS | błąd modelu 0,28 dB |
+| 4 | Po, odwrotny, cel Harman (kroki 20-21) | ✅ PASS | błąd modelu 0,28 dB; ocena gęsta względem krzywej Harman 4,24 -> **1,51 dB** (przewidywane 1,46; `thesis/figures/petle.py`) |
 | 5 | XL2 wobec programu, bez korekcji (krok 91) | ✅ zgodne | 20 pasm 125 Hz-10 kHz: MLS **0,26 dB** RMS, maks. -0,63 (6,3 kHz); różowy 0,25, maks. +0,57 (8 kHz) |
 | 6 | XL2 wobec programu, z korekcją (krok 103, podejście 3) | ✅ zgodne | MLS **0,16 dB** RMS, maks. -0,34 (10 kHz); różowy 0,18, maks. -0,44 (160 Hz) |
 | 7 | Odchylenie od płaskiej według XL2 | ℹ️ | 3,36 -> **0,13 dB** RMS (MLS), 3,31 -> 0,18 (różowy); program podaje 3,19 -> 0,10 |
