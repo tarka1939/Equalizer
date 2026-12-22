@@ -25,7 +25,9 @@ rzeczywistym pomieszczeniu, z korekcją nakładaną przez `eq-daemon` na
 przetworniku USB, dwa przejścia pętli korekcji parametrycznej zmniejszyły
 odchylenie RMS charakterystyki w pasmach 1/3 oktawy powyżej 100 Hz z 4,39 dB
 do 1,28 dB, a następnie do 0,84 dB (najgorsze pasmo 1,23 dB), a zmierzony
-wynik obu krzywych różnił się od przewidywanego najwyżej o 0,63 dB. Praca opisuje
+wynik obu krzywych różnił się od przewidywanego najwyżej o 0,63 dB. W komorze
+bezechowej charakterystyka głośnika zmierzona programem zgadzała się ze wskazaniami
+miernika klasy 1 (NTi XL2) z różnicą do 0,26 dB RMS w pasmach od 125 Hz do 10 kHz. Praca opisuje
 również defekty wykryte dopiero przez pomiary na żywo i sposób ich usunięcia.
 
 **Słowa kluczowe:** korekcja akustyki pomieszczenia, korektor systemowy, filtr
@@ -61,7 +63,9 @@ model. In a real room, with the correction applied by `eq-daemon` on a USB DAC,
 two passes of the parametric correction loop reduced the RMS deviation of the
 response in 1/3-octave bands above 100 Hz from 4.39 dB to 1.28 dB and then to
 0.84 dB (worst band 1.23 dB), and both curves measured within 0.63 dB of their
-prediction. The thesis also describes the defects that only the live
+prediction. In an anechoic chamber the loudspeaker response measured by the software
+agreed with a class 1 sound level meter (NTi XL2) to within 0.26 dB RMS in the
+bands from 125 Hz to 10 kHz. The thesis also describes the defects that only the live
 measurements revealed and how they were removed.
 
 **Keywords:** room correction, system-wide equalizer, biquad filter, impulse

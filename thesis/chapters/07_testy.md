@@ -97,7 +97,7 @@ końcowego `Channel: all`, która zgodnie z modelem „przecieka” na kolejną)
 Przy pełnej skali odchylenie wyniosło 0,135 dB, co przypisano ogranicznikowi
 wyjściowemu silnika Windows, a nie projektowi. Dopiero ten test ujawnił, że
 wcześniej każda konfiguracja parametryczna była przez Equalizer APO czytana
-błędnie (defekt F20, tabela 7.4).
+błędnie (defekt F20, tabela 7.5).
 
 **L4 - własne APO.** W maszynie wirtualnej i na komputerze użytkownika
 `Equalizer.dll` załadowane przez `audiodg.exe` zastosowało wbudowaną krzywą
@@ -129,7 +129,7 @@ wyjściem (pętla zwrotna 32-bit float): obejście, krzywa osobna dla kanałów 
 FIR o 16 384 współczynnikach zmieściły się każde w 0,001 dB od modelu.
 Test L7.5 (odłączenie i ponowne podłączenie przetwornika) za pierwszym razem
 nie przeszedł: po odłączeniu demon na dobre przestawał przetwarzać dźwięk,
-choć jego proces i potok działały dalej (F27, tabela 7.4). Po poprawce demon
+choć jego proces i potok działały dalej (F27, tabela 7.5). Po poprawce demon
 uruchomiony bez przetwornika czekał na niego, sprawdzając co 1 s, a po
 podłączeniu otworzył strumień, przy czym krzywa z FIR wysłana w międzyczasie
 nadal działała.
@@ -180,7 +180,7 @@ Sygnałem pomiarowym była sekwencja MLS (rząd 16, 4 okresy) o poziomie
 szczytowym -20 dBFS, poprzedzona 2 s ciszy do oszacowania szumu tła.
 
 Zanim pomiar w pomieszczeniu dał wiarygodne liczby, ujawnił trzy defekty
-samej metody (tabela 7.4). Najpoważniejsze było przesunięcie zegarów (F28): przetwornik
+samej metody (tabela 7.5). Najpoważniejsze było przesunięcie zegarów (F28): przetwornik
 i mikrofon to dwa urządzenia o zegarach różniących się o około -70 ppm, co
 rozmywało odpowiedź impulsową z MLS. Przed poprawką MLS odbiegał od sweepu
 powyżej 100 Hz najwyżej o 22,73 dB (RMS 11,37 dB), a szum różowy o 13,34 dB
@@ -294,9 +294,121 @@ Każdy pomiar „po” trafił w przewidywanie modelu, co potwierdza, że pętla
 zamyka się na rzeczywistym sprzęcie. Przebieg ujawnił jednak dwa problemy: przy
 -30 dBFS powtarzalność wyniosła 0,12 dB zamiast wymaganych 0,1 dB (F24), a
 solver parametryczny przegrał z graficznym, zużywając filtry na znoszącą się
-parę w górze pasma (F23; oba w tabeli 7.4). Po tym przebiegu solver otrzymał półki oraz wagę
+parę w górze pasma (F23; oba w tabeli 7.5). Po tym przebiegu solver otrzymał półki oraz wagę
 zerową na krawędziach pasma głośnika; przewidywany wynik dla tego samego
 pomieszczenia spadł z 1,32 dB do 0,36 dB.
+
+### Komora bezechowa: porównanie z miernikiem klasy 1
+
+Poprzednie pomiary akustyczne oceniały program jego własnymi narzędziami: ten
+sam kod wyznaczał korekcję i sprawdzał jej skutek, więc wspólny błąd pomiaru
+mógłby pozostać niezauważony. W trzecim przebiegu akustycznym (przebieg 17,
+14 grudnia 2026 r.) efekt korekcji zmierzono dlatego także przyrządem
+niezależnym od projektu.
+
+**Stanowisko.** W komorze bezechowej ustawiono jeden głośnik,
+Silvercrest SLXL20 A1, zasilany z wyjścia L interfejsu ESI MAYA44 USB
+(48 kHz), a w odległości 1 m od niego mikrofon pomiarowy. Przyrządem
+odniesienia był analizator NTi Audio XL2. Oba przyrządy korzystały z tego
+samego mikrofonu, który przez całe porównanie stał w tym samym miejscu;
+program nagrywał jego sygnał z wejścia liniowego tego samego interfejsu, bez
+pliku kalibracji. Według nagłówków raportów zapisanych przez miernik miał on
+oprogramowanie 4.21 w wersji „Type Approved” (z zatwierdzeniem typu), a tor z
+mikrofonem był ostatnio kalibrowany przez użytkownika 12 listopada 2025 r.
+Według
+producenta miernik w tej wersji, w zestawie z przewidzianym do niego
+mikrofonem pomiarowym, spełnia wymagania klasy 1 normy IEC 61672 dla mierników poziomu
+dźwięku, a jego filtry tercjowe - klasy 1 normy IEC 61260 [@ntixl2].
+
+**Korekcja.** Zastosowano tryb odwrotny z płaską krzywą docelową: jeden filtr
+FIR o 16 384 współczynnikach, bez filtrów IIR. Nakładało go na dźwięk systemu
+własne APO projektu, a więc docelowa droga przetwarzania w systemie Windows,
+a nie cyfrowa symulacja użyta w przebiegu 14.
+
+**Sposób porównania.** Miernik i program analizowały te same nagrane sygnały
+pobudzające: sekwencję MLS, której widmo jest białe, oraz szum różowy.
+Potwierdza to korelacja nagrań dźwięku zapisanych przez miernik z sygnałami
+odtwarzanymi przez program: w każdym z porównywanych zapisów występuje jedna z
+tych dwóch sekwencji. Różny jest natomiast sposób analizy. Miernik podaje
+równoważny poziom dźwięku z ważeniem A w pasmach 1/3 oktawy, a program
+wyznacza z nagrania odpowiedź impulsową. Wynik programu sprowadzono więc do
+postaci wyniku miernika: widmo mocy odpowiedzi pomnożono przez widmo
+pobudzenia i krzywą ważenia A, a następnie zsumowano w tych samych pasmach. Filtr
+tercjowy miernika przybliżono pasmowoprzepustowym filtrem Butterwortha
+trzeciego rzędu, czyli filtrem o płaskim paśmie przepustowym i monotonicznie
+opadających zboczach (podrozdział 2.4.3). Dla pasma o częstotliwości środkowej
+$f_c$ ma on postać
+
+$$
+|H(f)|^2 = \frac{1}{1 + \left[Q_t\left(\dfrac{f}{f_c} - \dfrac{f_c}{f}\right)\right]^{6}},\qquad
+Q_t = \frac{1}{10^{0{,}05} - 10^{-0{,}05}} \approx 4{,}33, \label{eq:tercja}
+$$
+
+która wynika z podstawienia do wzoru [@eq:butterworth] rzędu $N = 3$ i
+przekształcenia pasma dolnoprzepustowego w pasmowe; na granicach
+tercji, $f_c \cdot 10^{\pm 0{,}05}$, tłumienie wynosi 3 dB. Program nie zna
+bezwzględnego poziomu ciśnienia akustycznego, dlatego w każdej parze wyrównano
+średni poziom jedną stałą. Porównanie dotyczy zatem kształtu charakterystyki,
+czyli tej wielkości, na której opiera się korekcja, a nie wskazań w dB SPL.
+Objęto nim 20 pasm od 125 Hz do 10 kHz i 18 zapisów miernika: 7 bez korekcji i
+11 z korekcją. Czy podczas danego zapisu korekcja działała, odczytano z jego
+widma, ponieważ dziennik programu nie odnotował wszystkich przełączeń; drugi
+możliwy stan pasował do każdego zapisu o ponad 2,5 dB RMS gorzej, więc
+przypisanie jest jednoznaczne.
+
+| Pobudzenie | Stan | Zapisy | Różnica XL2 - program: RMS | Różnica: największa | Odchylenie od płaskiej: XL2 | Odchylenie od płaskiej: program |
+|-----|-----|----|----|-------|-----|-----|
+| MLS | bez korekcji | 5 | 0,26 dB | -0,63 dB (6,3 kHz) | 3,36 dB | 3,19 dB |
+| szum różowy | bez korekcji | 2 | 0,25 dB | +0,57 dB (8 kHz) | 3,31 dB | 3,18 dB |
+| MLS | z korekcją | 7 | 0,16 dB | -0,34 dB (10 kHz) | **0,13 dB** | 0,10 dB |
+| szum różowy | z korekcją | 4 | 0,18 dB | -0,44 dB (160 Hz) | **0,18 dB** | 0,11 dB |
+
+: Tabela 7.4. Charakterystyka głośnika w komorze bezechowej według miernika XL2 i według programu (przebieg 17; pasma 1/3 oktawy, 125 Hz-10 kHz, średnia z zapisów; odchylenie RMS względem średniego poziomu)
+
+![Rys. 7.3. Miernik NTi XL2 a pomiar programem w komorze bezechowej, wspólny mikrofon pomiarowy: (a) charakterystyka głośnika bez korekcji i z korekcją, (b) różnica obu przyrządów; szare pola - pasma poza oceną (przebieg 17)](figures/out/rys_miernik.png){width=100%}
+
+**Wyniki.** Charakterystyka wyznaczona przez program pokrywa się ze wskazaniami
+miernika klasy 1 (tabela 7.4, rysunek 7.3): różnica RMS wynosi 0,16-0,26 dB, a
+w żadnym z 20 pasm nie przekracza 0,63 dB, podczas gdy sama charakterystyka
+głośnika bez korekcji zmienia się w tym zakresie o ponad 13 dB. Zgodność zachodzi dla obu pobudzeń i w obu stanach korekcji.
+Mikrofon i sygnały pobudzające były wspólne, więc różnice mogą pochodzić tylko
+z tego, co w obu pomiarach było odrębne: toru nagrywania, sposobu analizy i
+warunków kolejnych pomiarów. Wynikają z tego trzy wnioski:
+
+- **Pomiar jest wiarygodny.** Program odtwarza kształt charakterystyki,
+  łącznie ze spadkiem o ponad 10 dB między pasmami 8 i 6,3 kHz, tak jak
+  przyrząd odniesienia. Potwierdza to poprawność nagrywania i całej
+  analizy w programie, od dekonwolucji po uśrednianie w pasmach. Nie jest to
+  natomiast sprawdzenie mikrofonu: jego charakterystyka wchodzi jednakowo do
+  obu wyników, więc jej ewentualny błąd nie ujawniłby się w różnicy.
+- **Korekcja działa w polu akustycznym, a nie tylko w modelu.** Według
+  miernika odchylenie charakterystyki od płaskiej zmalało z 3,36 do 0,13 dB
+  RMS (MLS), a wszystkie pasma zmieściły się w około ±0,25 dB od średniej.
+- **Silnik nakłada zadaną krzywą.** Zmiana poziomów między stanem bez korekcji
+  a stanem z korekcją, zmierzona wyłącznie miernikiem, różni się od
+  charakterystyki filtru FIR o 0,20 dB RMS dla MLS i 0,21 dB dla szumu różowego (najwięcej 0,56 dB przy 6,3 kHz). W tym porównaniu mikrofon,
+  głośnik i widmo pobudzenia skracają się.
+
+Największe różnice występują przy 6,3 i 8 kHz bez korekcji, na zboczach
+głębokiego wycięcia charakterystyki głośnika (około 6 kHz). W takim miejscu
+wynik w paśmie silnie zależy od kształtu zboczy filtru tercjowego, które w
+obliczeniach są tylko przybliżone (wzór [@eq:tercja]); po korekcji, gdy wycięcia nie ma, różnice te maleją.
+Poza ocenianym zakresem, na stromych spadkach przy 100 Hz i 16 kHz, miernik
+wskazywał o 0,8-1,3 dB mniej niż program.
+
+**Zastrzeżenia.** Pomiar programem z korekcją opiera się na jednym udanym
+podejściu szumem różowym: pierwsze z trzech nie zawierało sygnału, a drugie
+było przesterowane. Podejście to różni się jednak od iloczynu
+charakterystyki bez korekcji i filtru FIR najwyżej o 0,32 dB w pasmach. Zapisy
+miernika były krótkie (3-14 s); najkrótszy odbiega od programu o 0,39 dB RMS,
+pozostałe o 0,14-0,27 dB. Zgodność potwierdzono dla jednego głośnika, jednego kanału i jednego położenia mikrofonu.
+
+**Pętla programu w tej samej sesji.** Przed użyciem miernika wykonano
+pełną pętlę w programie. W ocenie gęstej, czyli liczonej co 1/6 oktawy na
+charakterystyce wygładzonej do 1/6 oktawy, względem jej średniego poziomu
+(podrozdział 7.5.1), odchylenie w zakresie od 100 Hz do 13,5 kHz zmalało z 3,85 do 1,74 dB RMS przy przewidywaniu 1,69 dB; pozostała część
+pochodzi głównie ze spadków na krańcach pasma głośnika, których korekcja nie
+wypełnia.
 
 ## Defekty wykryte przez testy na żywo
 
@@ -304,7 +416,7 @@ Najcenniejszym wynikiem weryfikacji okazały się defekty, których nie wykryły
 testy jednostkowe, ponieważ testy te opierały się na tym samym błędnym
 założeniu co kod. Ustalenia testów na żywo są numerowane w dokumentacji
 projektu (F1-F22 w tabeli ustaleń pliku `LIVE_TEST_PLAN.md`, F23-F30 w opisach
-przebiegów w pliku `TEST_RESULTS.md`); tabela 7.4 zawiera wszystkie, do których odwołuje się ta praca, a pozostałe dotyczą
+przebiegów w pliku `TEST_RESULTS.md`); tabela 7.5 zawiera wszystkie, do których odwołuje się ta praca, a pozostałe dotyczą
 głównie stanowiska testowego, maszyn wirtualnych i kryteriów samych testów.
 Wiersz #3 to zgłoszenie nr 3 w systemie zgłoszeń repozytorium.
 
@@ -328,7 +440,7 @@ Wiersz #3 to zgłoszenie nr 3 w systemie zgłoszeń repozytorium.
 | F29 | zgubiony bufor w strumieniu pomiarowym | przesunięcie odczytane jako +1939 ppm, odpowiedź o 5 dB błędna przy 500 Hz | pomieszczenie (przebieg 16); takie podejście jest powtarzane, test |
 | F30 | powiadomienia Windows mieszane z sygnałem testowym przez most | podejścia przesterowane przy +17 dBFS | pomieszczenie (przebieg 16); tryb „Nie przeszkadzać”, powtarzanie przesterowanych i zagłuszonych podejść, test |
 
-: Tabela 7.4. Defekty wykryte w testach na żywo, do których odwołuje się praca
+: Tabela 7.5. Defekty wykryte w testach na żywo, do których odwołuje się praca
 
 Dwa z nich zasługują na komentarz. Defekt F17 był niewidoczny dla każdego
 dostępnego wcześniej sygnału: rejestracja kończyła się sukcesem, a proces
@@ -346,11 +458,11 @@ kończyć się pomiarem tego, co rzeczywiście dociera do przetwornika.
 
 | Wymaganie | Ocena | Podstawa |
 |----|---|----------|
-| WF1 pomiar | spełnione | trzy metody zgodne do 0,2 dB w komorze bezechowej; w pomieszczeniu MLS zgodny ze sweepem do 0,35 dB (szum różowy tylko do 4 kHz) |
-| WF2 generowanie | spełnione | pomieszczenie rzeczywiste 4,39 → 0,84 dB (przebieg 16); komora 1,31 → 0,49 dB |
+| WF1 pomiar | spełnione | zgodność z miernikiem klasy 1 (XL2) do 0,26 dB RMS w pasmach 1/3 oktawy, 125 Hz-10 kHz (przebieg 17); trzy metody zgodne do 0,2 dB w komorze bezechowej; w pomieszczeniu MLS zgodny ze sweepem do 0,35 dB (szum różowy tylko do 4 kHz) |
+| WF2 generowanie | spełnione | pomieszczenie rzeczywiste 4,39 → 0,84 dB (przebieg 16); komora 1,31 → 0,49 dB (przebieg 14) i, według miernika XL2, 3,36 → 0,13 dB (przebieg 17) |
 | WF3 kanały | spełnione | L2 i L7: krzywe osobne dla kanałów do 0,1 dB |
 | WF4 czas rzeczywisty | spełnione | L4, L5, L7; zmiana krzywej bez restartu |
-| WF5 weryfikacja | spełnione | pomiary „po” w granicach 0,03 dB od przewidywania (komora); w pomieszczeniu błąd modelu 0,5-0,6 dB w pasmach (poza wycięciem trybu hybrydowego), do 0,15 dB w ocenie gęstej |
+| WF5 weryfikacja | spełnione | pomiary „po” w granicach 0,03 dB od przewidywania (komora, przebieg 14); skutek korekcji potwierdzony miernikiem klasy 1 do 0,21 dB RMS (przebieg 17); w pomieszczeniu błąd modelu 0,5-0,6 dB w pasmach (poza wycięciem trybu hybrydowego), do 0,15 dB w ocenie gęstej |
 | WF6 edycja ręczna | spełnione | testy warstw i importu, do 1e-6 dB względem modelu |
 | WF7 sterowanie | spełnione | testy IPC na obu platformach |
 | WN1 RT | spełnione | przegląd kodu i testy; 10 min bez zdarzeń bufora (L7.4) |
@@ -358,7 +470,7 @@ kończyć się pomiarem tego, co rzeczywiście dociera do przetwornika.
 | WN4 bezpieczeństwo | spełnione | testy GUI |
 | WN8 odporność na awarie | spełnione | L7.5 w przebiegu 16 (po poprawce F27): demon czeka na odłączony przetwornik i wznawia pracę z tą samą krzywą; test startu z niepoprawnym presetem |
 
-: Tabela 7.5. Spełnienie wymagań
+: Tabela 7.6. Spełnienie wymagań
 
 Nie wykonano jeszcze pełnego przebiegu w GUI z demonem i mikrofonem (L7.6)
 ani testu uruchamiania przy logowaniu po ponownym starcie systemu. Są one
