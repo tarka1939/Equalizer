@@ -617,7 +617,7 @@ tryb parametryczny:
 Trybem domyślnym jest parametryczny, ponieważ jego krzywą można obejrzeć i
 poprawić filtr po filtrze, nie wnosi opóźnienia i można go zastosować w każdym z
 trzech silników niezależnie od częstotliwości próbkowania. Wyniki pomiarów
-wszystkich trybów poza FIR podano w podrozdziale 7.5.1
+wszystkich trybów poza FIR podano w podrozdziale 7.5.1.
 
 Każdy tryb pomija zakresy poza pasmem głośnika i poniżej progu szumu (dalej:
 martwe strefy) i ogranicza podbicia do maksymalnego wzmocnienia; tryby bez filtrów
