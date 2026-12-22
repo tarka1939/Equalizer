@@ -4,7 +4,7 @@
 
 KATALOG_LIVETESTS zawiera serie 20261210-room4 (przebieg 16) i 20261214-112240
 (przebieg 17). Nagrania i raporty nie są w repozytorium, więc krzywe trafiają do
-petle.json, z którego make_figures.py rysuje rys. 7.3 i 7.5.
+petle.json, z którego make_figures.py rysuje rys. 7.4 i 7.6.
 
 Krzywe są przepisane z raportów narzędzia livetest.py (polecenie compare:
 "przed", przewidywanie, "po"; wygładzenie 1/6 oktawy). Raporty przebiegu 17

@@ -111,9 +111,9 @@ $$
 
 Dla pokoju z przykładu $f_S \approx 180$ Hz. Wzór zakłada pole dyfuzyjne,
 którego mały, wytłumiony pokój mieszkalny nie ma, dlatego $f_S$ należy
-traktować jako środek obszaru przejściowego, a nie ostrą granicę; dla
-typowego pokoju mieszkalnego obszar ten leży w okolicy 200-400 Hz
-[@toole2018]. W dalszej części pracy „zakres modalny” oznacza pasmo poniżej
+traktować jako orientacyjne położenie obszaru przejściowego, a nie ostrą
+granicę; w typowym pokoju mieszkalnym obszar ten leży w okolicy 200-400 Hz
+[@toole2018], a więc nieco wyżej, niż wynika ze wzoru. W dalszej części pracy „zakres modalny” oznacza pasmo poniżej
 obszaru przejściowego.
 
 Rysunek 2.1 ilustruje te zależności na modelu pokoju z przykładu:
@@ -153,10 +153,12 @@ odstępach $1/\tau$, tym głębsze, im $r$ jest bliższe jedności; zjawisko to
 nazywa się filtracją grzebieniową. Opóźnienie $\tau$ zależy od położenia
 głośnika i słuchacza względem przegród, więc położenie dołków zmienia się przy
 przesunięciu punktu odsłuchu. Z zależności [@eq:interferencja] wynika też, że
-takiego dołka nie da się usunąć filtrem w torze sygnału: filtr zmienia
-jednakowo obie składowe, więc ich znoszenie się w punkcie pomiaru pozostaje,
-a podbicie zwiększa poziom w pozostałych punktach pomieszczenia i zużywa
-zapas wysterowania [@toole2018].
+filtr w torze sygnału nie usuwa przyczyny takiego dołka: zmienia jednakowo obie
+składowe, więc nadal się one znoszą. Podbiciem o czynnik $1/(1 - r)$ można
+wyrównać charakterystykę najwyżej w jednym punkcie, w pozostałych punktach
+pomieszczenia podbicie zwiększa wtedy poziom ponad pożądany, a do tego zużywa
+zapas wysterowania, czyli odstęp sygnału od pełnej skali [@toole2018]. Dla
+$r = 0{,}9$ byłoby to podbicie aż o 20 dB.
 
 ### Odbicia i faza minimalna
 
@@ -176,9 +178,26 @@ czy jest ona minimalnofazowa, przy różnych współczynnikach odbicia ścian i
 położeniach źródła i odbiornika. Odpowiedź była minimalnofazowa tylko przy
 współczynniku odbicia ścian poniżej ok. 37%, podczas gdy typowe ściany
 odbijają 70-90% energii [@neely1979]. Odpowiedź niebędącą minimalnofazową
-można zapisać jako iloczyn części minimalnofazowej i wszechprzepustowej; filtr
-korygujący charakterystykę amplitudową odwraca tylko część minimalnofazową
-[@neely1979].
+można zapisać jako iloczyn części minimalnofazowej i wszechprzepustowej
+[@neely1979]:
+
+$$
+H(f) = H_{\min}(f)\, H_{\mathrm{ap}}(f), \qquad |H_{\mathrm{ap}}(f)| = 1. \label{eq:rozklad}
+$$
+
+Część minimalnofazową $H_{\min}$ wyznacza sam moduł charakterystyki i to ją
+odwraca filtr korygujący charakterystykę amplitudową. Część wszechprzepustowa
+$H_{\mathrm{ap}}$ nie zmienia amplitud, a jedynie fazy; tę dodatkową fazę nazywa
+się **fazą nadmiarową**. Bierze się ona z opóźnień: z drogi dźwięku od głośnika do
+mikrofonu (czyste opóźnienie, nieszkodliwe), z silnych odbić sumujących się z
+dźwiękiem bezpośrednim oraz z filtrów zwrotnicy, które dzielą sygnał między
+przetworniki głośnika. Odwrotność części wszechprzepustowej jest niestabilna albo
+nieprzyczynowa [@neely1979], więc można ją przybliżyć tylko filtrem FIR
+wnoszącym dodatkowe opóźnienie. Byłaby też ważna tylko w punkcie pomiaru,
+ponieważ to, czy odpowiedź jest minimalnofazowa, zależało w badaniu Neely'ego i
+Allena także od położenia źródła i odbiornika. Po odwróceniu samej części
+minimalnofazowej pozostaje to, czego filtr nie usunął; w ich eksperymencie było
+to słyszalne jako ton „jak dzwonek” w tle [@neely1979].
 
 W zakresie powyżej obszaru przejściowego charakterystyka zmierzona jednym
 mikrofonem jest sumą dźwięku bezpośredniego i wielu odbić, a jej kształt
@@ -272,15 +291,15 @@ nich m.in. Equalizer APO [@eqapo_src]. Dla filtru szczytowego (PK) przy
 częstotliwości próbkowania $f_s$:
 
 $$
-\omega_0 = \frac{2\pi f_c}{f_s},\qquad \alpha = \frac{\sin\omega_0}{2Q},\qquad A = 10^{G/40}, \label{eq:rbj-param}
+\omega_0 = \frac{2\pi f_c}{f_s},\qquad \alpha = \frac{\sin\omega_0}{2Q},\qquad A_G = 10^{G/40}, \label{eq:rbj-param}
 $$
 
 $$
-b_0 = 1 + \alpha A,\quad b_1 = -2\cos\omega_0,\quad b_2 = 1 - \alpha A,\quad
-a_0 = 1 + \frac{\alpha}{A},\quad a_1 = -2\cos\omega_0,\quad a_2 = 1 - \frac{\alpha}{A}, \label{eq:rbj-pk}
+b_0 = 1 + \alpha A_G,\quad b_2 = 1 - \alpha A_G,\quad b_1 = a_1 = -2\cos\omega_0,\quad
+a_0 = 1 + \frac{\alpha}{A_G},\quad a_2 = 1 - \frac{\alpha}{A_G}, \label{eq:rbj-pk}
 $$
 
-a wszystkie współczynniki dzieli się przez $a_0$. Przy $G = 0$ dB jest $A = 1$,
+a wszystkie współczynniki dzieli się przez $a_0$. Przy $G = 0$ dB jest $A_G = 1$,
 więc licznik i mianownik są identyczne i filtr nie zmienia sygnału.
 Analogiczne wzory opisują półki dolną i górną (LSC, HSC), filtry dolno- i
 górnoprzepustowe (LP, HP), pasmowoprzepustowy (BP), zaporowy (NO) i
@@ -327,11 +346,11 @@ częstotliwości granicznej, których bieguny skupiają się w pobliżu punktu
 $z = 1$ ([@oppenheim1975], p. 4.6.1, s. 166-168). W sekcji dwukwadratowej
 bieguny zbliżają się do $z = 1$, gdy $\omega_0$ maleje, czyli gdy maleje
 stosunek $f_c/f_s$. Dla filtru 20 Hz przy $f_s$ = 192 kHz jest $\omega_0
-\approx 6{,}5\cdot10^{-4}$, więc $\cos\omega_0$ różni się od jedności o ok.
-$2\cdot10^{-7}$ - mniej więcej o tyle, ile wynosi względna precyzja liczby
-zmiennoprzecinkowej pojedynczej precyzji (24 bity mantysy). Współczynnik $a_1
-= -2\cos\omega_0$ zapisany w tej precyzji traci więc niemal całą informację o
-położeniu bieguna. Podwójna precyzja (53 bity mantysy) zapewnia w tym
+\approx 6{,}5\cdot10^{-4}$, więc współczynnik $a_1 = -2\cos\omega_0$ różni się od
+-2 o ok. $4{,}3\cdot10^{-7}$. Liczby zmiennoprzecinkowe pojedynczej precyzji (24
+bity mantysy) są w tym miejscu osi rozmieszczone co $1{,}2\cdot10^{-7}$, więc na
+zapis całej tej różnicy przypadają niespełna cztery kroki i informacja o
+położeniu bieguna zostaje niemal utracona. Podwójna precyzja (53 bity mantysy) zapewnia w tym
 przypadku zapas ok. dziewięciu cyfr dziesiętnych.
 
 ### Faza minimalna kaskady
@@ -374,33 +393,34 @@ i nie może zawierać szczegółów węższych niż rząd $\Delta f$
 ([@oppenheim1975], p. 5.4, s. 237). Wielkość $\Delta f$ nazywa się dalej
 rozdzielczością częstotliwościową filtru. Filtr FIR o symetrycznej
 odpowiedzi impulsowej ma fazę liniową, czyli opóźnia sygnał o $(M-1)/2$
-próbek; filtr minimalnofazowy o tej samej charakterystyce amplitudowej, który
-można wyznaczyć metodą cepstrum rzeczywistego [@oppenheim1975], ma opóźnienie
+próbek; filtr minimalnofazowy o tej samej charakterystyce amplitudowej, który można wyznaczyć z cepstrum rzeczywistego, czyli odwrotnej transformaty
+Fouriera logarytmu modułu charakterystyki [@oppenheim1975], ma opóźnienie
 znacznie mniejsze.
 
 Filtry FIR projektuje się m.in. metodą okien ([@oppenheim1975], p. 5.5,
 s. 239-244). Pożądana charakterystyka $H_d$ wyznacza odpowiedź impulsową
 $h_d[n]$ o nieskończonej długości; na przykład idealny filtr dolnoprzepustowy
 o częstotliwości granicznej $\omega_c$ (wzmocnienie 1 w paśmie $|\omega| \le
-\omega_c$, 0 poza nim, z opóźnieniem $\alpha$ próbek) ma odpowiedź impulsową
+\omega_c$, 0 poza nim, z opóźnieniem $D$ próbek) ma odpowiedź impulsową
 ([@oppenheim1975], s. 244):
 
 $$
-h_d[n] = \frac{\sin\left[\omega_c (n-\alpha)\right]}{\pi (n-\alpha)}. \label{eq:idealny-lp}
+h_d[n] = \frac{\sin\left[\omega_c (n-D)\right]}{\pi (n-D)}. \label{eq:idealny-lp}
 $$
 
 Filtr o skończonej długości otrzymuje się, mnożąc $h_d[n]$ przez okno
 $w[n]$ o długości $M$. Samo obcięcie (okno prostokątne) daje wokół każdej
-nieciągłości $H_d$ oscylacje charakterystyki (zjawisko Gibbsa), których
-pierwszy listek boczny leży tylko ok. 13 dB poniżej listka głównego; okna
-łagodnie wygaszane do zera (np. Hanninga, Hamminga, Blackmana) zmniejszają
+nieciągłości $H_d$ oscylacje charakterystyki (zjawisko Gibbsa), ponieważ w widmie
+tego okna, obok głównego maksimum (listka głównego), występują maksima boczne,
+z których pierwsze leży tylko ok. 13 dB niżej; okna
+łagodnie wygaszane ku końcom (np. Hanninga, Hamminga, Blackmana) zmniejszają
 listki boczne kosztem szerszego listka głównego, czyli szerszego pasma
 przejściowego ([@oppenheim1975], s. 242). Kompromis ten można regulować
 płynnie oknem Kaisera ([@oppenheim1975], s. 242-244):
 
 $$
-w[n] = \frac{I_0\!\left[\beta\sqrt{1 - \left(\dfrac{n-\alpha}{\alpha}\right)^2}\,\right]}{I_0(\beta)},
-\qquad 0 \le n \le M-1,\quad \alpha = \frac{M-1}{2}, \label{eq:kaiser}
+w[n] = \frac{I_0\!\left[\beta\sqrt{1 - \left(\dfrac{n-D}{D}\right)^2}\,\right]}{I_0(\beta)},
+\qquad 0 \le n \le M-1,\quad D = \frac{M-1}{2}, \label{eq:kaiser}
 $$
 
 gdzie $I_0$ jest zmodyfikowaną funkcją Bessela pierwszego rodzaju rzędu
@@ -413,10 +433,10 @@ Zmodyfikowane funkcje Bessela $I_\nu(z)$ są rozwiązaniami równania
 otrzymanego z niego przez zamianę $z$ na $\pm jz$ ([@dlmf], wzór 10.25.1):
 
 $$
-z^2 \frac{d^2 w}{dz^2} + z \frac{dw}{dz} - \left(z^2 + \nu^2\right) w = 0, \label{eq:bessel}
+z^2 \frac{d^2 u}{dz^2} + z \frac{du}{dz} - \left(z^2 + \nu^2\right) u = 0, \label{eq:bessel}
 $$
 
-gdzie $\nu$ jest rzędem funkcji. Funkcję pierwszego rodzaju przedstawia
+gdzie $u(z)$ jest szukaną funkcją, a $\nu$ - jej rzędem. Funkcję pierwszego rodzaju przedstawia
 szereg potęgowy ([@dlmf], wzór 10.25.2), z którego dla rzędu $\nu = 0$
 wynika
 
@@ -459,7 +479,10 @@ M \ge \frac{f_s}{\Delta f} = \frac{2\,f_s}{\Delta f_m}, \label{eq:dlugosc-fir}
 $$
 
 czyli przy $f_s$ = 48 kHz od ok. 13 000 do ok. 22 000 współczynników.
-Najbliższa potęga dwójki, 16 384, daje rozdzielczość 2,9 Hz. Przy tej samej
+Leżąca w tym przedziale potęga dwójki, 16 384, daje rozdzielczość 2,9 Hz.
+Spełnia ona przyjęte kryterium do czasu pogłosu ok. 0,375 s; przy 0,5 s
+rozdzielczość jest o jedną trzecią gorsza od wymaganej, więc długość ta jest
+kompromisem między dokładnością dla najwęższych modów a kosztem obliczeń. Przy tej samej
 rozdzielczości długość rośnie proporcjonalnie do $f_s$: 32 768
 współczynników przy 96 kHz i 65 536 przy 192 kHz.
 
@@ -497,8 +520,7 @@ $P = \lceil M/B \rceil$ fragmentów po $B$ współczynników; widma ostatnich
 $P$ bloków wejścia przechowuje się w linii opóźniającej w dziedzinie
 częstotliwości (FDL) i na każdy blok wykonuje się jedną FFT w przód, $P$
 mnożeń zespolonych z akumulacją oraz jedną FFT odwrotną ([@wefers2015],
-p. 5.2, s. 108-111; [@battenberg2011]). Koszt na próbkę jest wtedy
-proporcjonalny do długości filtru, $O(M)$, ze stałą znacznie mniejszą niż
+p. 5.2, s. 108-111; [@battenberg2011]). Koszt na próbkę jest wtedy przy ustalonym bloku proporcjonalny do długości filtru, $O(M)$, ze stałą znacznie mniejszą niż
 przy splocie bezpośrednim, zarówno w wariancie *overlap-save*, jak i
 *overlap-add* ([@wefers2015], s. 113), a opóźnienie wynosi jeden blok
 niezależnie od długości filtru.
@@ -566,8 +588,8 @@ sygnału do szumu w zakresie modalnym, w którym korekcja jest najważniejsza
 
 ### Ciąg o maksymalnej długości (MLS)
 
-MLS to binarny ciąg pseudolosowy o wartościach $\pm 1$ i okresie $L = 2^m -
-1$ próbek, generowany $m$-bitowym rejestrem przesuwnym ze sprzężeniem
+MLS to binarny ciąg pseudolosowy o wartościach $\pm 1$ i okresie
+$N_{\mathrm{MLS}} = 2^m - 1$ próbek, generowany $m$-bitowym rejestrem przesuwnym ze sprzężeniem
 zwrotnym. Jego kołowa funkcja autokorelacji jest niemal idealną deltą, więc
 odpowiedź impulsową otrzymuje się przez kołową korelację wzajemną nagrania
 (uśrednionego po okresach) z ciągiem, dla której istnieje wydajny algorytm
@@ -578,8 +600,8 @@ odpowiedzi impulsowej zamiast ich oddzielenia. Pomiar wymaga dwóch warunków
 [@muller2008]: okres ciągu musi być dłuższy od czasu zaniku odpowiedzi
 pomieszczenia (inaczej ogon odpowiedzi nakłada się kołowo na jej początek), a
 pierwszy okres trzeba odrzucić, bo układ nie jest jeszcze w stanie ustalonym.
-Uśrednienie $P$ okresów, w których szum jest nieskorelowany, zwiększa
-stosunek sygnału do szumu $P$-krotnie, czyli o $10\log_{10}P$ dB (o 3 dB przy
+Uśrednienie $R$ okresów, w których szum jest nieskorelowany, zwiększa
+stosunek sygnału do szumu $R$-krotnie, czyli o $10\log_{10}R$ dB (o 3 dB przy
 każdym podwojeniu liczby okresów).
 
 ### Pomiar szumem i estymator H1
@@ -622,7 +644,7 @@ wartość $\varepsilon$, podawaną w częściach na milion (ppm, *parts per
 million*): przy $\varepsilon = -70$ ppm na każdy milion próbek odtworzonych
 przypada 999 930 próbek nagranych. Nagranie jest więc sygnałem odtworzonym
 ściśniętym lub rozciągniętym w czasie, a jego opóźnienie względem pobudzenia
-rośnie liniowo:
+zmienia się liniowo:
 
 $$
 d(t) = d_0 + \varepsilon\, t, \label{eq:opoznienie}
@@ -632,16 +654,17 @@ gdzie $d_0$ jest opóźnieniem na początku nagrania (droga dźwięku i bufory
 urządzeń), a $t$ - czasem od początku pobudzenia, oba wyrażone w próbkach.
 
 Skutek zależy od metody pomiaru. Korelacja kołowa w metodzie MLS zakłada, że
-każdy nagrany okres ma dokładnie $L$ próbek; przy przesunięciu $\varepsilon$
-okres jest dłuższy lub krótszy o $\varepsilon L$ próbek (np. o 4,6 próbki
-dla $L$ = 65 535 i $\varepsilon = -70$ ppm). Uśrednione okresy są względem
-siebie przesunięte, więc odpowiedź impulsowa zostaje rozmyta na tylu
-próbkach, co działa jak filtr dolnoprzepustowy i zaniża wynik w górze pasma.
+każdy nagrany okres ma dokładnie $N_{\mathrm{MLS}}$ próbek; przy przesunięciu
+$\varepsilon$ okres jest dłuższy lub krótszy o $|\varepsilon| N_{\mathrm{MLS}}$ próbek
+(np. o 4,6 próbki dla $N_{\mathrm{MLS}}$ = 65 535 i $\varepsilon = -70$ ppm).
+Przesunięcia kolejnych uśrednianych okresów się dodają, więc odpowiedź impulsowa
+zostaje rozmyta na ok. $R\,|\varepsilon| N_{\mathrm{MLS}}$ próbkach (ok. 14 przy trzech
+okresach), co działa jak filtr dolnoprzepustowy i zaniża wynik w górze pasma.
 W metodzie z szumem odcinki nagrania porównywane z odcinkami pobudzenia o
 tym samym położeniu coraz bardziej się względem siebie przesuwają, co obniża
 koherencję i zaniża $H_1$. Sweep wykładniczy jest na przesunięcie zegarów
 niewrażliwy: zmiana skali czasu o $\varepsilon$ przesuwa jego częstotliwość
-chwilową o tę samą względną wartość, co dla $|\varepsilon|$ rzędu $10^{-4}$
+chwilową o względną wartość tego samego rzędu, co dla $|\varepsilon|$ rzędu $10^{-4}$
 jest pomijalne. Pomiar metodą MLS lub szumem przy dwóch urządzeniach wymaga
 więc wyznaczenia $\varepsilon$ z nagrania i usunięcia jego skutków przed
 analizą. Służą temu trzy kroki, opisane niżej: pomiar opóźnienia fragmentów
@@ -679,14 +702,14 @@ C'_k = \frac{X_k^{*} Y_k}{\left|X_k^{*} Y_k\right|}. \label{eq:phat}
 $$
 
 Dla sygnału opóźnionego o $\tau_0$ próbek zostaje wtedy sam czynnik fazowy
-$e^{\,j 2\pi k \tau_0 / N}$, a jego odwrotna transformata jest pojedynczym
+$e^{-j 2\pi k \tau_0 / N}$, a jego odwrotna transformata jest pojedynczym
 impulsem w miejscu $\tau_0$ [@itsp2022]. Wszystkie prążki ważą jednakowo,
 więc maksimum jest wąskie niezależnie od barwy sygnału i charakterystyki
 toru. Długość okna jest kompromisem: dłuższe okno daje wyraźniejsze maksimum
 korelacji, ale w jego obrębie samo przesunięcie zegarów zmienia skalę czasu
 o $\varepsilon N$ próbek, co poszerza maksimum. Dla sygnału okresowego (MLS)
-okno krótsze od okresu pasuje do każdego okresu, więc pierwsze okno trzeba
-szukać w obrębie jednego okresu.
+okno krótsze od okresu pasuje do każdego okresu, więc pierwszego
+okna trzeba szukać w obrębie jednego okresu.
 
 **Dopasowanie prostej.** Opóźnienia $d_i$ okien położonych w chwilach $t_i$
 leżą zgodnie z [@eq:opoznienie] na prostej o nachyleniu $\varepsilon$.
@@ -706,9 +729,10 @@ rozkład, każda z tych $\binom{n}{2}$ wielkości ($n$ - liczba punktów) ma
 medianę równą prawdziwemu nachyleniu; za oszacowanie nachylenia przyjmuje
 więc medianę z próby wszystkich $\Delta(ij)$ ([@theil1950], cz. I p. 1.3
 s. 389-390, cz. III p. 6.1 s. 1412). Mediana nie zależy od wartości
-skrajnych: kilka błędnych punktów zmienia ją tylko o kilka pozycji w
-uporządkowanym ciągu nachyleń, a im więcej okien, tym większy udział błędnych
-punktów estymator toleruje. Rysunek 2.4 porównuje oba dopasowania na
+skrajnych. Jeden błędny punkt zmienia tylko $n - 1$ spośród $n(n-1)/2$ nachyleń,
+więc przesuwa medianę o niewiele pozycji w uporządkowanym ciągu; estymator
+zawodzi dopiero wtedy, gdy błędne są nachylenia ponad połowy par, czyli przy
+udziale błędnych punktów przekraczającym ok. 29%. Rysunek 2.4 porównuje oba dopasowania na
 przykładzie z jednym błędnym oknem. Gdy prosta jest już znana, maksimum
 korelacji każdego okna można wyszukać ponownie, tylko w jej pobliżu, i do
 tak poprawionych opóźnień dopasować prostą metodą najmniejszych kwadratów,
@@ -722,12 +746,12 @@ skorygować przepróbkowaniem.
 **Przepróbkowanie.** Nagranie przelicza się z powrotem do zegara
 odtwarzania dokładnie w zmierzonym stosunku, co wymaga znajomości jego
 wartości w chwilach leżących między próbkami. Sygnał o ograniczonym paśmie,
-próbkowany z okresem $T$ zgodnie z twierdzeniem o próbkowaniu, jest w każdej
+próbkowany z okresem $T_s = 1/f_s$ zgodnie z twierdzeniem o próbkowaniu, jest w każdej
 chwili $t$ wyznaczony przez swoje próbki $x[n]$ wzorem interpolacyjnym
 ([@oppenheim1975], wzór (1.32), s. 29):
 
 $$
-x(t) = \sum_{n=-\infty}^{\infty} x[n]\,\frac{\sin\left[\pi (t - nT)/T\right]}{\pi (t - nT)/T}, \label{eq:interpolacja}
+x(t) = \sum_{n=-\infty}^{\infty} x[n]\,\frac{\sin\left[\pi (t - nT_s)/T_s\right]}{\pi (t - nT_s)/T_s}, \label{eq:interpolacja}
 $$
 
 czyli sumą przesuniętych funkcji $\sin(u)/u$ (*sinc*) ważonych próbkami.
@@ -740,8 +764,8 @@ okno, które łagodnie sprowadza je do zera:
 
 $$
 x(t) \approx \sum_{n = n_0 - K + 1}^{n_0 + K} x[n]\,
-\frac{\sin\left[\pi (t - nT)/T\right]}{\pi (t - nT)/T}\; w(t - nT),
-\qquad n_0 = \lfloor t/T \rfloor. \label{eq:interpolacja-okno}
+\frac{\sin\left[\pi (t - nT_s)/T_s\right]}{\pi (t - nT_s)/T_s}\; w(t - nT_s),
+\qquad n_0 = \lfloor t/T_s \rfloor. \label{eq:interpolacja-okno}
 $$
 
 Jest to metoda okien z podrozdziału 2.5.1 zastosowana do funkcji
@@ -759,6 +783,11 @@ Niezależnie od metody pomiar jest wiarygodny tylko w tym zakresie
 częstotliwości, w którym sygnał pomiarowy jest wyraźnie silniejszy od szumu
 tła pomieszczenia. Widmo tła można wyznaczyć z nagrania wykonanego w ciszy,
 bezpośrednio przed pobudzeniem, i porównać z widmem nagrania pobudzenia.
+Moce sygnału i nieskorelowanego z nim tła się sumują, więc przy stosunku sygnału
+do szumu 10 dB tło zawyża zmierzony poziom o $10\log_{10}(1 + 10^{-1}) \approx
+0{,}4$ dB, a przy 0 dB już o 3 dB. Stosunek 10 dB można więc przyjąć za dolną
+granicę zakresu, w którym korekcja z dokładnością rzędu ułamka decybela ma
+podstawy.
 
 ## Krzywa docelowa
 
@@ -791,11 +820,14 @@ Wymagania w rozdziale 4 powołują się na nie oznaczeniami W1-W10.
 - **W3 - pasmo głośnika.** Korekcja nie powinna obejmować spadku
   charakterystyki poza pasmem przenoszenia głośnika (podrozdział 2.2.4).
 - **W4 - filtry IIR.** Rezonanse modalne korygują sekcje dwukwadratowe o
-  swobodnie dobieranej częstotliwości i dobroci rzędu dobroci modów (do ok.
-  10), a nie stałe pasma korektora graficznego (podrozdziały 2.2.1 i 2.4.2);
+  swobodnie dobieranej częstotliwości i dobroci, a nie stałe pasma korektora
+  graficznego. Dobroć modu rośnie z częstotliwością (przy $T_{60}$ = 0,4 s ok. 7
+  przy 40 Hz i 12 przy 66 Hz); wyżej mody zaczynają się nakładać i koryguje się
+  ich wspólną obwiednię, więc wystarczają dobroci do ok. 12 (podrozdziały 2.2.1 i
+  2.4.2);
   współczynniki i stan filtrów należy liczyć w podwójnej precyzji
   (podrozdział 2.4.4).
-- **W5 - filtr FIR.** Filtr FIR do korekcji w zakresie modalnym musi mieć
+- **W5 - filtr FIR.** Filtr FIR do korekcji w zakresie modalnym powinien mieć
   rozdzielczość ok. 3 Hz, czyli 16 384 współczynniki przy 48 kHz i
   proporcjonalnie więcej przy wyższych częstotliwościach próbkowania;
   szczegółowość jego krzywej w górze pasma ogranicza się wygładzaniem
@@ -814,7 +846,7 @@ Wymagania w rozdziale 4 powołują się na nie oznaczeniami W1-W10.
   zegarów trzeba wyznaczyć odpornym estymatorem i usunąć przepróbkowaniem, a
   nagranie z przerwą w strumieniu danych - powtórzyć (podrozdział 2.6).
 - **W9 - szum tła.** Korekcja powinna pomijać zakres, w którym sygnał
-  pomiarowy nie przewyższa wyraźnie szumu tła (podrozdział 2.6.5).
+  pomiarowy przewyższa szum tła o mniej niż ok. 10 dB (podrozdział 2.6.5).
 - **W10 - krzywa docelowa.** Domyślną krzywą docelową jest charakterystyka
   płaska; inne krzywe są opcją, a charakterystyki porównuje się względem
   wspólnego poziomu odniesienia (podrozdział 2.7).

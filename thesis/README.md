@@ -33,8 +33,8 @@ pole” (spis jest polem, Pandoc go nie wypełnia).
 | `styles/pg-header.tex`, `pg-before.tex` | odpowiednik dla LaTeX-a |
 | `styles/eqnum.lua` | numeruje wzory `$$ ... $$` jako (rozdział.numer); etykieta `\label{eq:nazwa}` we wzorze, odwołanie `[@eq:nazwa]` w tekście |
 | `figures/make_figures.py` | wykresy liczone funkcjami `curvegen` |
-| `figures/przebieg17.py` → `przebieg17.json` | porównanie z miernikiem XL2 (rys. 7.4, tabela 7.4), liczone z nagrań spoza repozytorium |
-| `figures/petle.py` → `petle.json` | krzywe przed / po z raportów programu, przebiegi 16 i 17 (rys. 7.3 i 7.5), spoza repozytorium |
+| `figures/przebieg17.py` → `przebieg17.json` | porównanie z miernikiem XL2 (rys. 7.5, tabela 7.5), liczone z nagrań spoza repozytorium |
+| `figures/petle.py` → `petle.json` | krzywe przed / po z raportów programu, przebiegi 16 i 17 (rys. 7.4 i 7.6), spoza repozytorium |
 | `figures/*.svg` → `figures/out/*.png` | diagramy (`svg_to_png.ps1`) |
 | `title/` | **poza repozytorium** - dane osobowe, patrz niżej |
 
@@ -55,8 +55,12 @@ Bez nich budowanie działa, ale strona tytułowa jest zastępcza.
   6.7: `figures/out/gui_*.png`) są gotowe; przy zmianie GUI trzeba je zrobić
   ponownie.
 - Dziedzina OECD w streszczeniu - sprawdzić z opiekunem.
-- Testy L7.5, L7.6 i uruchamianie przy logowaniu - po ich wykonaniu
-  zaktualizować rozdział 7 i tabelę 7.6.
+- Testy L6, L7.6 i uruchamianie przy logowaniu - po ich wykonaniu
+  zaktualizować rozdziały 7 i 8 oraz tabelę 7.7.
+- Model mikrofonu pomiarowego (podrozdział 7.5.3) - jeśli jest to mikrofon
+  przewidziany przez producenta do XL2, można potwierdzić klasę 1 zestawu.
+- Model głośników i wzmacniacza z przebiegów 1 i 16 oraz głośnika z przebiegu
+  14 (tabela 7.3).
 - Tekst jest pierwszą wersją przygotowaną z pomocą narzędzia AI na podstawie
   dokumentacji repozytorium: wymaga przeczytania, weryfikacji i ewentualnej
   deklaracji użycia AI zgodnie z aktualnymi zasadami PG.

@@ -58,9 +58,9 @@ rozdział 3.
 
 Niniejsza praca dotyczy przypadku, w którym użytkownik chce połączyć pomiar,
 wyznaczenie korekcji, jej zastosowanie i sprawdzenie wyniku w jednym pakiecie
-o otwartym kodzie, działającym w systemach Windows i Linux, przy użyciu
-posiadanego sprzętu (przetwornika cyfrowo-analogowego, zestawu głośnikowego
-i mikrofonu).
+o publicznie dostępnym kodzie źródłowym, działającym w systemach Windows i
+Linux, przy użyciu posiadanego sprzętu (przetwornika cyfrowo-analogowego,
+zestawu głośnikowego i mikrofonu).
 
 ## Cel i zakres pracy
 
@@ -105,8 +105,8 @@ Zakres prac obejmował:
   w pomieszczeniu rzeczywistym oraz w komorze bezechowej (rozdział 7).
 
 Praca dotyczy korekcji charakterystyki amplitudowej w jednym punkcie
-odsłuchu. Ograniczenia wynikające z tego założenia omówiono w rozdziałach 2
-i 4, a w rozdziale 8 - kierunki dalszego rozwoju.
+odsłuchu. Podstawy tego założenia omówiono w rozdziałach 2 i 4, a wynikające z
+niego ograniczenia i kierunki dalszego rozwoju - w rozdziale 8.
 
 ## Układ pracy
 

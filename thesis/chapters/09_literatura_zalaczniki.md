@@ -6,7 +6,7 @@
 # WYKAZ RYSUNKÓW {.unnumbered}
 
 | Nr | Tytuł |
-|---|---|
+|-|---------------|
 | 2.1 | Model pokoju: odpowiedź impulsowa i charakterystyka amplitudowa |
 | 2.2 | Charakterystyki amplitudowe sekcji dwukwadratowych |
 | 2.3 | Sygnały pobudzenia |
@@ -23,13 +23,16 @@
 | 6.6 | Karta Measure & Test: raport porównania metod pomiaru |
 | 6.7 | Karta EQ: warstwowy projekt korekcji |
 | 7.1 | Największy błąd silników względem modelu CurveGen w testach cyfrowych |
-| 7.2 | Odchylenie RMS w pomieszczeniu rzeczywistym przed korekcją i po każdej krzywej (przebieg 16) |
-| 7.3 | Miernik NTi XL2 a pomiar programem w komorze bezechowej, wspólny mikrofon pomiarowy (przebieg 17) |
+| 7.2 | Układ pomiarowy przebiegów 16 i 17 |
+| 7.3 | Odchylenie RMS w pomieszczeniu rzeczywistym przed korekcją i po każdej krzywej (przebieg 16) |
+| 7.4 | Charakterystyki w pomieszczeniu rzeczywistym przed korekcją i po nałożeniu każdej krzywej (przebieg 16) |
+| 7.5 | Miernik NTi XL2 a pomiar programem w komorze bezechowej (przebieg 17) |
+| 7.6 | Pętla korekcji programu w komorze bezechowej, cel płaski i krzywa Harman (przebieg 17) |
 
 # WYKAZ TABEL {.unnumbered}
 
 | Nr | Tytuł |
-|---|---|
+|-|---------------|
 | 3.1 | Porównanie istniejących rozwiązań z celem projektu |
 | 4.1 | Zastosowane technologie |
 | 5.1 | Polecenia protokołu sterującego eq-daemon |
@@ -37,10 +40,11 @@
 | 6.2 | Warstwy projektu korekcji |
 | 7.1 | Poziomy weryfikacji |
 | 7.2 | Testy automatyczne |
-| 7.3 | Pętla korekcji w pomieszczeniu rzeczywistym (przebieg 16, seria końcowa) |
-| 7.4 | Charakterystyka głośnika w komorze bezechowej według miernika XL2 i według programu (przebieg 17) |
-| 7.5 | Defekty wykryte w testach na żywo, do których odwołuje się praca |
-| 7.6 | Spełnienie wymagań |
+| 7.3 | Przebiegi akustyczne |
+| 7.4 | Pętla korekcji w pomieszczeniu rzeczywistym (przebieg 16) |
+| 7.5 | Charakterystyka głośnika w komorze bezechowej według miernika XL2 i według programu (przebieg 17) |
+| 7.6 | Defekty wykryte w testach na żywo, do których odwołuje się praca |
+| 7.7 | Spełnienie wymagań |
 
 # Załącznik A: Protokół sterujący eq-daemon {#zalacznik-a .unnumbered}
 
@@ -50,7 +54,9 @@ znakiem nowej linii; linia może mieć do 4 MiB, co wystarcza na polecenie
 `/tmp/eq-daemon.sock` (Linux) lub potok nazwany `\\.\pipe\eq-daemon`
 (Windows); opcja `--ipc` wybiera inną nazwę.
 
-Przykładowe polecenia i odpowiedzi:
+Przykładowe polecenia i odpowiedzi (dłuższe wiadomości złamano tu dla
+czytelności; w protokole każda zajmuje jedną linię, a trzy współczynniki FIR są
+tylko ilustracją zapisu):
 
 ```
 {"cmd":"set_filters","filters":[
@@ -65,10 +71,17 @@ Przykładowe polecenia i odpowiedzi:
 {"cmd":"set_enabled","enabled":true}
 {"ok":true}
 {"cmd":"get_state"}
-{"preamp_db":-6.5,"enabled":true,"sample_rate":48000,"channels":2,
+{"gains_db":[0,0,0,0,0,0,0,0,0,0],"preamp_db":-6.5,"enabled":true,
+ "sample_rate":48000,"channels":2,"fir_length":3,
  "fir":{"taps":3,"sample_rate":48000,"dropped_for_rate":0},
  "running":true,"underruns":0,"overruns":0,"latency_frames":1920,
- "curve":"filters","filters":[...],"channel_gains_db":[0,-1.5], ...}
+ "curve":"filters","filters":[
+   {"type":"PK","fc":62.4,"q":4.2,"gain_db":-6.1,"enabled":true},
+   {"type":"LSC","fc":80,"q":0.7,"gain_db":3,"enabled":true,
+    "channels":[0]}],
+ "channel_gains_db":[0,-1.5]}
+{"cmd":"clear_fir"}
+{"ok":true}
 {"cmd":"set_bands","gains_db":[0,0,0,"x"]}
 {"ok":false,"error":"invalid gains_db array"}
 ```
@@ -79,11 +92,11 @@ Reguły:
   ostatnie z nich, a `get_state` podaje które (`"curve"`).
 - Lista filtrów z jednym błędnym wpisem (nieznany typ, wartość nieskończona,
   częstotliwość poza zakresem, pusta lista kanałów) jest odrzucana w całości.
-- `set_fir` z częstotliwością inną niż bieżąca częstotliwość strumienia jest
-  odrzucane; FIR zainstalowany wcześniej jest usuwany, gdy strumień zmieni
+- `set_fir` z podanym polem `sample_rate`, które różni się od bieżącej
+  częstotliwości strumienia, jest odrzucane; FIR zainstalowany wcześniej jest usuwany, gdy strumień zmieni
   częstotliwość, co `get_state` zgłasza jako `fir.dropped_for_rate`.
 - `set_preamp` przyjmuje wartości od -60 do +20 dB; wartości nieskończone są
-  odrzucane, bo przeniosłyby się do całego toru jako NaN.
+  odrzucane, bo zniekształciłyby cały sygnał.
 - Liczniki `underruns` / `overruns` (most WASAPI) pozwalają klientowi odrzucić
   pomiar wykonany w trakcie zakłócenia.
 
@@ -107,7 +120,8 @@ Reguły:
 Pole `channels` zawęża filtr do wymienionych kanałów (0 - lewy, 1 - prawy,
 dalej w kolejności Equalizer APO); brak pola oznacza wszystkie kanały.
 `channel_gains_db` to wzmocnienia kanałów stosowane po filtrach. Pole `fir`
-jest opcjonalne; jego `sample_rate` musi być równe częstotliwości strumienia.
+jest opcjonalne; jego `sample_rate` musi być równe częstotliwości strumienia, a
+trzy współczynniki w przykładzie są tylko ilustracją zapisu.
 Ten sam plik przyjmuje demon (`eq-curvegen send`, `--preset`) i własne APO
 (`%ProgramData%\SystemEqualizer\apo_preset.json`).
 
@@ -136,7 +150,7 @@ dist\GUI\EqualizerGUI.exe
 cmake -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build -j$(nproc)
 ctest --test-dir build --output-on-failure
-./build/eq-daemon
+./build/daemon/eq-daemon
 ```
 
 **CurveGen**:
@@ -156,6 +170,16 @@ eq-curvegen autoeq --ir pomiar_ir.wav --mode fir --correct-range 20 300 \
 (`parametric` - domyślny, `hybrid`, `fir`, `inverse`), a `--correct-range`
 ogranicza korekcję do podanego zakresu częstotliwości (poza nim 0 dB);
 ten sam argument przyjmuje `eqapo`.
+
+**Własne APO w Windows** (konsola PowerShell z uprawnieniami administratora; `-List` i `-DryRun`
+nie zmieniają systemu, a skrypt przed instalacją prosi o potwierdzenie):
+
+```
+.\installer\install_apo.ps1 -List
+.\installer\install_apo.ps1 -Device "Speakers" -DryRun
+.\installer\install_apo.ps1 -Device "Speakers"
+.\installer\uninstall_apo.ps1      # przywraca poprzednie ustawienia
+```
 
 **Demon jako most WASAPI** (kabel wirtualny ustawiony jako domyślne wyjście
 systemu):

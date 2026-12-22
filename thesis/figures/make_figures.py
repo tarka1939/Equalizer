@@ -148,19 +148,25 @@ def fig_run1():
 
 
 def fig_verification():
-    items = [("L2 Equalizer APO\n(VM i host)", 0.000),
+    items = [("L2 Equalizer APO,\nfiltry", 0.000),
              ("L4 własne APO\nw audiodg", 0.014),
              ("L4.5 APO, preset\nparametryczny", 0.006),
-             ("L5 demon\nPipeWire", 0.05),
-             ("L7.1 demon WASAPI\nbypass", 0.050),
-             ("L7.2 demon WASAPI\nkrzywa per kanał", 0.097),
+             ("L5 demon\nPipeWire", 0.027),
+             ("L7.1 demon WASAPI\nobejście", 0.050),
+             ("L7.2 demon WASAPI\nkrzywa dla kanałów", 0.097),
              ("L7.3 demon WASAPI\nFIR 16384", 0.052)]
     fig, ax = plt.subplots(figsize=(6.3, 2.8))
     y = np.arange(len(items))
     vals = [v for _, v in items]
     ax.barh(y, vals, color=C[0], height=0.55)
     for yi, v in zip(y, vals):
-        ax.text(v + 0.004, yi, f"{v:.3f} dB".replace(".", ","), va="center", fontsize=7)
+        text = f"{v:.3f} dB".replace(".", ",") if v else "poniżej 0,001 dB"
+        l5 = items[yi][0].startswith("L5")
+        ax.text(0.054 if l5 else v + 0.004, yi, text, va="center", fontsize=7)
+    # L5 ma własny, ostrzejszy próg
+    y5 = next(i for i, (n, _) in enumerate(items) if n.startswith("L5"))
+    ax.plot([0.05, 0.05], [y5 - 0.42, y5 + 0.42], color=C[1], ls="--", lw=1)
+    ax.text(0.082, y5, "próg L5: 0,05 dB", color=C[1], va="center", fontsize=7)
     ax.axvline(0.25, color=C[1], ls="--", lw=1)
     ax.text(0.245, len(items) - 1, "próg zaliczenia 0,25 dB", color=C[1], ha="right", fontsize=7)
     ax.set_yticks(y)
@@ -241,7 +247,7 @@ def fig_harman():
     ax.plot(flatten._HARMAN_HZ, flatten._HARMAN_DB, "o", color=C[0], ms=3.5, label="11 punktów zapisanych w programie")
     log_axis(ax)
     ax.set_ylim(-10, 6)
-    ax.set_ylabel("Poziom względem 1 kHz [dB]")
+    ax.set_ylabel("Poziom docelowy [dB]")
     ax.legend(fontsize=7, loc="lower left")
     fig.tight_layout()
     save(fig, "rys_harman")
@@ -279,7 +285,9 @@ def fig_transition():
     log_axis(a)
     a.set_ylabel("Korekcja względem 1 kHz [dB]")
     a.set_title("(a) korekcja dopasowana w punkcie A0", fontsize=8)
-    a.legend(fontsize=6.5, loc="lower left")
+    lo_, hi_ = a.get_ylim()
+    a.set_ylim(lo_, hi_ + 0.28 * (hi_ - lo_))
+    a.legend(fontsize=6.5, loc="upper left")
 
     x = np.arange(len(labels))
     w = 0.38
@@ -291,7 +299,9 @@ def fig_transition():
     b.set_ylabel("RMS 300 Hz-16 kHz [dB]")
     b.grid(axis="x", visible=False)
     b.set_title("(b) pozostałe punkty, wygładzanie 1/6 okt.", fontsize=8)
-    b.legend(fontsize=6.5, loc="lower right")
+    b.set_ylim(0, 1.35 * max(other_off + other_on))
+    b.legend(fontsize=6.5, loc="upper right")
+    fig.tight_layout()
     save(fig, "rys_przejscie")
     return dict(other_off=np.mean(other_off), other_on=np.mean(other_on),
                 better=sum(n < f for n, f in zip(other_on, other_off)), n=len(labels),
@@ -353,7 +363,7 @@ def _loop_ticks(ax):
 
 
 def fig_run16_curves():
-    """Rys. 7.3: przebieg 16, charakterystyki przed / po dla każdej krzywej."""
+    """Rys. 7.4: przebieg 16, charakterystyki przed / po dla każdej krzywej."""
     data = json.loads(Path(__file__).with_name("petle.json").read_text("utf-8"))
     f = np.array(data["freq_hz"])
     fig, axes = plt.subplots(3, 2, figsize=(6.3, 6.6), sharex=True, sharey=True)
@@ -377,7 +387,7 @@ def fig_run16_curves():
 
 
 def fig_run17_loop():
-    """Rys. 7.5: przebieg 17, pętla programu w komorze, cel płaski i Harman."""
+    """Rys. 7.6: przebieg 17, pętla programu w komorze, cel płaski i Harman."""
     data = json.loads(Path(__file__).with_name("petle.json").read_text("utf-8"))
     f = np.array(data["freq_hz"])
     flat, harman = data["run17"].values()
@@ -563,17 +573,19 @@ def fig_interpolation():
         a0.plot(t, comp, lw=0.4, color="0.6")
     a0.plot(t, total, lw=1.1, color=C[0], label="suma funkcji sinc")
     a0.stem(n, x, linefmt=C[1], markerfmt="o", basefmt=" ", label="próbki $x[n]$")
-    a0.set_xlabel("Czas [okresy próbkowania $T$]")
+    a0.set_xlabel("Czas [okresy próbkowania $T_s$]")
     a0.set_title("Próbki i przesunięte funkcje sinc", fontsize=8)
-    a0.legend(fontsize=7, loc="lower left")
+    a0.set_ylim(-1.5, 2.1)
+    a0.legend(fontsize=7, loc="upper left", ncol=2)
     K, beta = 8, 9.0
     u = np.linspace(-10, 10, 2000)
     win = np.where(np.abs(u) < K, np.i0(beta * np.sqrt(np.clip(1 - (u / K) ** 2, 0, None))) / np.i0(beta), 0.0)
     a1.plot(u, np.sinc(u), lw=0.8, color="0.5", label="sinc (nieskończona)")
     a1.plot(u, np.sinc(u) * win, lw=1.1, color=C[0], label=f"z oknem Kaisera, 2K = {2 * K}, β = {beta:g}")
     a1.plot(u, win, lw=0.7, ls="--", color=C[2], label="okno Kaisera")
-    a1.set_xlabel("$(t - nT)/T$")
+    a1.set_xlabel("$(t - nT_s)/T_s$")
     a1.set_title("Funkcja interpolująca", fontsize=8)
+    a1.set_ylim(-0.3, 1.75)
     a1.legend(fontsize=7, loc="upper right")
     fig.tight_layout()
     save(fig, "rys_interpolacja")
