@@ -113,6 +113,14 @@ Ten sam plik przyjmuje demon (`eq-curvegen send`, `--preset`) i własne APO
 
 # Załącznik C: Budowanie i uruchomienie {#zalacznik-c .unnumbered}
 
+Kod źródłowy znajduje się w repozytorium
+<https://github.com/tarka1939/Equalizer> [@equalizer_repo]. Stan opisany w
+pracy pobiera się poleceniem:
+
+```
+git clone --branch praca-inzynierska https://github.com/tarka1939/Equalizer.git
+```
+
 **Windows** (Visual Studio 2022 lub nowsze z MSVC i Windows SDK, .NET 8 SDK,
 Python 3.11+):
 
@@ -164,5 +172,5 @@ nie ma (np. przetwornik USB podłączony po zalogowaniu), zamiast kończyć się
 błędem; na urządzenie odłączone w trakcie pracy czeka zawsze. Tak uruchamia
 go polecenie autostartu zapisywane przez GUI.
 
-Kod źródłowy, pełna dokumentacja (w językach polskim i angielskim) oraz zapisy
-wszystkich przebiegów testów znajdują się w repozytorium projektu.
+Pełna dokumentacja (w językach polskim i angielskim) oraz zapisy wszystkich
+przebiegów testów znajdują się w tym samym repozytorium, w katalogu `docs/`.

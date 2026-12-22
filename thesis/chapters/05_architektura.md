@@ -2,8 +2,9 @@
 
 ## Przegląd modułów
 
-System składa się z czterech modułów rozwijanych w jednym repozytorium
-(rysunek 5.1). Ich odpowiedzialności są rozdzielone tak, aby każdy dało się
+System składa się z czterech modułów rozwijanych w jednym, publicznie
+dostępnym repozytorium [@equalizer_repo] (rysunek 5.1). Stan opisany w pracy
+oznaczono w nim tagiem `praca-inzynierska`. Odpowiedzialności modułów są rozdzielone tak, aby każdy dało się
 zbudować i przetestować niezależnie:
 
 - **Rdzeń DSP** (`DSP/`, C++17) - biblioteka statyczna bez zależności od
