@@ -306,14 +306,18 @@ mógłby pozostać niezauważony. W trzecim przebiegu akustycznym (przebieg 17,
 14 grudnia 2026 r.) efekt korekcji zmierzono dlatego także przyrządem
 niezależnym od projektu.
 
-**Stanowisko.** W komorze bezechowej ustawiono jeden głośnik, zasilany z
-wyjścia L interfejsu ESI MAYA44 USB (48 kHz). Przyrządem odniesienia był analizator NTi Audio XL2 z
-mikrofonem pomiarowym M2230. Ten sam mikrofon służył do pomiarów programem,
-który nagrywał jego sygnał z wejścia liniowego tego samego interfejsu, bez
+**Stanowisko.** W komorze bezechowej ustawiono jeden głośnik,
+Silvercrest SLXL20 A1, zasilany z wyjścia L interfejsu ESI MAYA44 USB
+(48 kHz), a w odległości 1 m od niego mikrofon pomiarowy. Przyrządem
+odniesienia był analizator NTi Audio XL2. Oba przyrządy korzystały z tego
+samego mikrofonu, który przez całe porównanie stał w tym samym miejscu;
+program nagrywał jego sygnał z wejścia liniowego tego samego interfejsu, bez
 pliku kalibracji. Według nagłówków raportów zapisanych przez miernik miał on
 oprogramowanie 4.21 w wersji „Type Approved” (z zatwierdzeniem typu), a tor z
 mikrofonem był ostatnio kalibrowany przez użytkownika 12 listopada 2025 r.
-Według producenta taki zestaw spełnia wymagania klasy 1 normy IEC 61672 dla mierników poziomu
+Według
+producenta miernik w tej wersji, w zestawie z przewidzianym do niego
+mikrofonem pomiarowym, spełnia wymagania klasy 1 normy IEC 61672 dla mierników poziomu
 dźwięku, a jego filtry tercjowe - klasy 1 normy IEC 61260 [@ntixl2].
 
 **Korekcja.** Zastosowano tryb odwrotny z płaską krzywą docelową: jeden filtr
@@ -361,7 +365,7 @@ przypisanie jest jednoznaczne.
 
 : Tabela 7.4. Charakterystyka głośnika w komorze bezechowej według miernika XL2 i według programu (przebieg 17; pasma 1/3 oktawy, 125 Hz-10 kHz, średnia z zapisów; odchylenie RMS względem średniego poziomu)
 
-![Rys. 7.3. Miernik NTi XL2 a pomiar programem w komorze bezechowej, wspólny mikrofon M2230: (a) charakterystyka głośnika bez korekcji i z korekcją, (b) różnica obu przyrządów; szare pola - pasma poza oceną (przebieg 17)](figures/out/rys_miernik.png){width=100%}
+![Rys. 7.3. Miernik NTi XL2 a pomiar programem w komorze bezechowej, wspólny mikrofon pomiarowy: (a) charakterystyka głośnika bez korekcji i z korekcją, (b) różnica obu przyrządów; szare pola - pasma poza oceną (przebieg 17)](figures/out/rys_miernik.png){width=100%}
 
 **Wyniki.** Charakterystyka wyznaczona przez program pokrywa się ze wskazaniami
 miernika klasy 1 (tabela 7.4, rysunek 7.3): różnica RMS wynosi 0,16-0,26 dB, a
@@ -376,8 +380,7 @@ warunków kolejnych pomiarów. Wynikają z tego trzy wnioski:
   przyrząd odniesienia. Potwierdza to poprawność nagrywania i całej
   analizy w programie, od dekonwolucji po uśrednianie w pasmach. Nie jest to
   natomiast sprawdzenie mikrofonu: jego charakterystyka wchodzi jednakowo do
-  obu wyników, więc jej ewentualny błąd nie ujawniłby się w różnicy. Za
-  dokładność mikrofonu odpowiada klasa zestawu XL2 z M2230.
+  obu wyników, więc jej ewentualny błąd nie ujawniłby się w różnicy.
 - **Korekcja działa w polu akustycznym, a nie tylko w modelu.** Według
   miernika odchylenie charakterystyki od płaskiej zmalało z 3,36 do 0,13 dB
   RMS (MLS), a wszystkie pasma zmieściły się w około ±0,25 dB od średniej.
@@ -389,8 +392,7 @@ warunków kolejnych pomiarów. Wynikają z tego trzy wnioski:
 Największe różnice występują przy 6,3 i 8 kHz bez korekcji, na zboczach
 głębokiego wycięcia charakterystyki głośnika (około 6 kHz). W takim miejscu
 wynik w paśmie silnie zależy od kształtu zboczy filtru tercjowego, które w
-obliczeniach są tylko przybliżone (wzór [@eq:tercja]), oraz od położenia
-mikrofonu, jeśli zmieniło się ono między pomiarami; po korekcji, gdy wycięcia nie ma, różnice te maleją.
+obliczeniach są tylko przybliżone (wzór [@eq:tercja]); po korekcji, gdy wycięcia nie ma, różnice te maleją.
 Poza ocenianym zakresem, na stromych spadkach przy 100 Hz i 16 kHz, miernik
 wskazywał o 0,8-1,3 dB mniej niż program.
 
@@ -399,8 +401,7 @@ podejściu szumem różowym: pierwsze z trzech nie zawierało sygnału, a drugie
 było przesterowane. Podejście to różni się jednak od iloczynu
 charakterystyki bez korekcji i filtru FIR najwyżej o 0,32 dB w pasmach. Zapisy
 miernika były krótkie (3-14 s); najkrótszy odbiega od programu o 0,39 dB RMS,
-pozostałe o 0,14-0,27 dB. Nie zanotowano odległości mikrofonu od głośnika ani tego, czy przy
-przełączaniu między przyrządami pozostał on w tym samym miejscu, a zgodność potwierdzono dla jednego głośnika i jednego kanału.
+pozostałe o 0,14-0,27 dB. Zgodność potwierdzono dla jednego głośnika, jednego kanału i jednego położenia mikrofonu.
 
 **Pętla programu w tej samej sesji.** Przed użyciem miernika wykonano
 pełną pętlę w programie. W ocenie gęstej, czyli liczonej co 1/6 oktawy na

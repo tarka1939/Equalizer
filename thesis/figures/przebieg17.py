@@ -7,7 +7,7 @@ KATALOG_SERII to seria programu (20261214-112240). Nagrania nie są w
 repozytorium, więc wynik trafia do przebieg17.json, z którego make_figures.py
 rysuje rys. 7.3; liczby w rozdziale 7 i w docs/*/TEST_RESULTS.md są stąd.
 
-Oba przyrządy miały ten sam mikrofon (M2230) i te same pobudzenia: "white" to
+Oba przyrządy miały ten sam mikrofon pomiarowy i te same pobudzenia: "white" to
 sekwencja MLS, "pink" szum różowy programu; check_excitation() potwierdza to
 na nagraniach audio miernika. Miernik podaje poziomy LAeq w pasmach
 tercjowych, a program odpowiedź impulsową. Dlatego widmo mocy odpowiedzi jest mnożone przez widmo szumu

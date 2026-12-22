@@ -1392,12 +1392,14 @@ tym przebiegu: charakterystyka wygładzona do 1/6 oktawy, co 1/6 oktawy od
 
 ## Przebieg 17 — 2026-12-14, na żywo: własny głośnik w komorze bezechowej, APO z repozytorium, sprawdzone miernikiem klasy 1 NTi XL2
 
-**Układ:** komora bezechowa, jeden głośnik na wyjściu L interfejsu ESI MAYA44
-USB (4 kan., 48 kHz), mikrofon pomiarowy na jego wejściu Line 1, bez pliku
+**Układ:** komora bezechowa, jeden głośnik (Silvercrest SLXL20 A1) na
+wyjściu L interfejsu ESI MAYA44 USB (4 kan., 48 kHz), mikrofon pomiarowy 1 m od
+głośnika, na jego wejściu Line 1, bez pliku
 kalibracji mikrofonu. Silnik: APO z repozytorium (`Equalizer.dll`) na MAYA44.
-Drugi przyrząd: NTi Audio XL2 (FW4.21 Type Approved) z mikrofonem NTi M2230,
-kalibrowany przez użytkownika 2025-11-12 (z nagłówków jego raportów); program
-używał tego samego mikrofonu, a oba analizowały te same nagrane pobudzenia; według
+Drugi przyrząd: NTi Audio XL2 (FW4.21 Type Approved); nagłówki
+jego raportów podają mikrofon M2230, kalibrowany przez użytkownika 2025-11-12,
+ale model nie jest potwierdzony. Program używał tego samego mikrofonu w tym
+samym miejscu, a oba analizowały te same nagrane pobudzenia; według
 specyfikacji NTi klasa 1 IEC 61672, filtry tercjowe klasy 1 IEC 61260.
 **Pliki:** `Documents\SystemEqualizer\LiveTests\20261214-112240\` (107 kroków)
 i raporty miernika (21 zapisów SLM, 8 FFT), poza repozytorium. Porównanie
@@ -1437,8 +1439,8 @@ jedna stała, więc sprawdzany jest kształt, a nie dB SPL.
 - Trzech dalszych zapisów (014-016, pasma oktawowe lub inny poziom) nie użyto.
 - Mikrofon jest wspólny, więc jego charakterystyka nie jest sprawdzana: jej błąd
   nie ujawniłby się w różnicy.
-- Nie zanotowano odległości mikrofonu ani tego, czy przy przełączaniu między
-  przyrządami pozostał w tym samym miejscu.
+- Model mikrofonu nie jest potwierdzony. Klasę 1 NTi podaje dla XL2 z
+  mikrofonem M2230.
 
 ---
 

@@ -333,7 +333,7 @@ def fig_run16():
 
 
 def fig_run17():
-    """Przebieg 17: XL2 wobec programu (wspólny mikrofon M2230), pasma tercjowe
+    """Przebieg 17: XL2 wobec programu (wspólny mikrofon pomiarowy), pasma tercjowe
     (przebieg17.json, liczony skryptem przebieg17.py)."""
     data = json.loads(Path(__file__).with_name("przebieg17.json").read_text("utf-8"))
     f = np.array(data["bands_hz"])

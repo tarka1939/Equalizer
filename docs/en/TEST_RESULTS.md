@@ -1332,13 +1332,14 @@ passband the auto-EQ finds (16.1 kHz here), relative to its mean level
 
 ## Run 17 — 2026-12-14, live: own speaker in the anechoic chamber, the in-repo APO, checked with an NTi XL2 class 1 meter
 
-**Setup:** anechoic chamber, one speaker on output L of the ESI MAYA44 USB
-(4 ch, 48 kHz), the measurement microphone on its Line input 1, no microphone
+**Setup:** anechoic chamber, one speaker (Silvercrest SLXL20 A1) on output L
+of the ESI MAYA44 USB (4 ch, 48 kHz), the measurement microphone 1 m from the
+speaker, on its Line input 1, no microphone
 calibration file. Engine: the in-repo APO (`Equalizer.dll`) on the MAYA44.
-The second
-instrument: NTi Audio XL2 (FW4.21 Type Approved) with an NTi M2230
-microphone, user calibrated 2025-11-12 (from its report headers); the software
-used the same microphone and both analysed the same recorded excitations; per NTi's specifications
+The second instrument: NTi Audio XL2 (FW4.21 Type Approved); its
+report headers name an M2230 microphone, user calibrated 2025-11-12, but the
+model is not confirmed. The software used the same microphone in the same
+place, and both analysed the same recorded excitations; per NTi's specifications
 class 1 of IEC 61672, 1/3-octave filters class 1 of IEC 61260. **Files:**
 `Documents\SystemEqualizer\LiveTests\20261214-112240\` (107 steps) and the
 meter's own reports (21 SLM records, 8 FFT), not in the repo. The comparison
@@ -1377,8 +1378,8 @@ aligns each pair, so this checks the shape, not dB SPL.
 - Three more records (014-016, octave bands or another level) were not used.
 - The microphone is common to both, so its own response is not checked: an error
   in it would not show in the difference.
-- The microphone's distance, and whether it stayed in place when switched
-  between the instruments, were not noted.
+- The microphone's model is not confirmed. NTi's class 1 statement is for the XL2
+  with its M2230.
 
 ---
 
