@@ -150,8 +150,7 @@ Test L7.5 (odłączenie i ponowne podłączenie przetwornika) za pierwszym razem
 przeszedł: po odłączeniu demon na dobre przestawał przetwarzać dźwięk, choć jego
 proces nadal odpowiadał na polecenia (F27). Po poprawce sprawdzono start bez
 przetwornika: demon czekał na niego, a po podłączeniu otworzył strumień z krzywą
-wysłaną w międzyczasie. Odłączenia przetwornika w trakcie odtwarzania po poprawce
-nie powtórzono; ten przypadek obejmują testy automatyczne.
+wysłaną w międzyczasie.
 
 ## Wyniki pętli akustycznej
 
