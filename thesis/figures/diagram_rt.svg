@@ -33,7 +33,7 @@
   <rect class="slot" x="455" y="70" width="95" height="60" rx="4"/>
   <text class="s" x="502" y="96" text-anchor="middle">slot 1</text>
   <text class="s" x="502" y="114" text-anchor="middle">(zapisywany)</text>
-  <text class="s" x="510" y="150" text-anchor="middle">std::atomic&lt;uint32_t&gt; index</text>
+  <text class="s" x="450" y="152" text-anchor="middle">std::atomic&lt;uint32_t&gt; index</text>
 
   <rect class="rt" x="620" y="30" width="260" height="150" rx="8"/>
   <text class="t" x="750" y="56" text-anchor="middle">Wątek audio (RT)</text>
@@ -43,8 +43,8 @@
   <text class="s" x="750" y="134" text-anchor="middle">bez alokacji, blokad,</text>
   <text class="s" x="750" y="152" text-anchor="middle">wywołań systemowych</text>
 
-  <path class="ln" d="M280,60 C380,10 480,20 502,68"/>
-  <text class="s" x="390" y="24" text-anchor="middle">zapis</text>
+  <path class="ln" d="M280,60 C340,-8 600,-8 505,68"/>
+  <text class="s" x="318" y="22" text-anchor="middle">zapis</text>
   <path class="dl" d="M620,160 C560,225 400,225 397,132"/>
   <text class="s" x="600" y="212" text-anchor="middle" fill="#c55a11">odczyt</text>
 
@@ -60,7 +60,7 @@
   <text class="s" x="385" y="284" text-anchor="middle">partycjonowany</text>
   <rect class="rt" x="490" y="245" width="150" height="50" rx="6"/>
   <text class="s" x="565" y="267" text-anchor="middle">IIR: FilterBank</text>
-  <text class="s" x="565" y="284" text-anchor="middle">+ wzmocnienia kanałów</text>
+  <text class="s" x="565" y="284" text-anchor="middle">+ wzmocn. kanałów</text>
   <rect class="rt" x="670" y="245" width="90" height="50" rx="6"/>
   <text class="s" x="715" y="267" text-anchor="middle">obcięcie</text>
   <text class="s" x="715" y="284" text-anchor="middle">do ±1</text>
@@ -72,5 +72,5 @@
   <path class="ln" d="M640,270 L668,270"/>
   <path class="ln" d="M760,270 L788,270"/>
   <text class="s" x="450" y="330" text-anchor="middle">Etap FIR lub IIR jest pomijany, gdy nie zmienia sygnału; płaska krzywa kosztuje jedną kopię bufora.</text>
-  <text class="s" x="450" y="350" text-anchor="middle">Opóźnienie etapu FIR: B - 1 = 255 próbek (5,3 ms przy 48 kHz) niezależnie od długości filtra.</text>
+  <text class="s" x="450" y="350" text-anchor="middle">Opóźnienie etapu FIR: B - 1 = 255 próbek (5,3 ms przy 48 kHz) niezależnie od długości filtru.</text>
 </svg>

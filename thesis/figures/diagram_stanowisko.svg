@@ -1,0 +1,78 @@
+<svg viewBox="0 0 900 430" width="900" height="430" xmlns="http://www.w3.org/2000/svg" font-family="Arial, sans-serif">
+  <defs>
+    <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#333"/>
+    </marker>
+    <style>
+      .box{fill:#fff;stroke:#1f4e79;stroke-width:1.6}
+      .pc{fill:#e8eef6;stroke:#1f4e79;stroke-width:1.8}
+      .room{fill:#faf6f0;stroke:#888;stroke-width:1.4;stroke-dasharray:6 4}
+      .h{font-size:14.5px;font-weight:bold;fill:#1a1a1a}
+      .t{font-size:13px;font-weight:bold;fill:#1a1a1a}
+      .s{font-size:12px;fill:#444}
+      .ln{stroke:#333;stroke-width:1.4;fill:none;marker-end:url(#a)}
+      .ac{stroke:#c55a11;stroke-width:1.8;fill:none;stroke-dasharray:6 4;marker-end:url(#a)}
+      .l{font-size:12px;fill:#7a3a00}
+    </style>
+  </defs>
+  <rect width="900" height="430" fill="#fff"/>
+
+  <text class="h" x="10" y="20">(a) pomieszczenie odsłuchowe, przebieg 16</text>
+  <rect class="pc" x="10" y="35" width="330" height="140" rx="8"/>
+  <text class="t" x="175" y="55" text-anchor="middle">Laptop</text>
+  <rect class="box" x="25" y="68" width="140" height="42" rx="5"/>
+  <text class="s" x="95" y="86" text-anchor="middle">CurveGen</text>
+  <text class="s" x="95" y="101" text-anchor="middle">pobudzenie, analiza</text>
+  <rect class="box" x="195" y="68" width="130" height="42" rx="5"/>
+  <text class="s" x="260" y="86" text-anchor="middle">eq-daemon</text>
+  <text class="s" x="260" y="101" text-anchor="middle">krzywa korekcji</text>
+  <rect class="box" x="195" y="124" width="130" height="42" rx="5"/>
+  <text class="s" x="260" y="142" text-anchor="middle">wbudowany</text>
+  <text class="s" x="260" y="157" text-anchor="middle">zestaw mikrofonów</text>
+  <path class="ln" d="M165,89 L193,89"/>
+  <path class="ln" d="M195,145 L95,145 L95,112"/>
+  <rect class="box" x="385" y="68" width="150" height="42" rx="5"/>
+  <text class="s" x="460" y="86" text-anchor="middle">iBasso DC04U</text>
+  <text class="s" x="460" y="101" text-anchor="middle">przetwornik C/A (USB)</text>
+  <path class="ln" d="M325,89 L383,89"/>
+  <rect class="box" x="570" y="68" width="100" height="42" rx="5"/>
+  <text class="s" x="620" y="94" text-anchor="middle">wzmacniacz</text>
+  <path class="ln" d="M535,89 L568,89"/>
+  <rect class="box" x="705" y="68" width="120" height="42" rx="5"/>
+  <text class="s" x="765" y="94" text-anchor="middle">głośniki</text>
+  <path class="ln" d="M670,89 L703,89"/>
+  <path class="ac" d="M765,110 L765,145 L328,145"/>
+  <text class="l" x="550" y="163" text-anchor="middle">droga akustyczna; laptop stoi w miejscu odsłuchu</text>
+
+  <text class="h" x="10" y="215">(b) komora bezechowa, przebieg 17</text>
+  <rect class="pc" x="10" y="230" width="330" height="140" rx="8"/>
+  <text class="t" x="175" y="250" text-anchor="middle">Komputer</text>
+  <rect class="box" x="25" y="263" width="140" height="42" rx="5"/>
+  <text class="s" x="95" y="281" text-anchor="middle">CurveGen</text>
+  <text class="s" x="95" y="296" text-anchor="middle">pobudzenie, analiza</text>
+  <rect class="box" x="195" y="263" width="130" height="42" rx="5"/>
+  <text class="s" x="260" y="281" text-anchor="middle">własne APO</text>
+  <text class="s" x="260" y="296" text-anchor="middle">krzywa korekcji</text>
+  <path class="ln" d="M165,284 L193,284"/>
+  <rect class="box" x="385" y="250" width="150" height="110" rx="5"/>
+  <text class="s" x="460" y="283" text-anchor="middle">ESI MAYA44 USB</text>
+  <text class="s" x="460" y="300" text-anchor="middle">wyjście L (C/A)</text>
+  <text class="s" x="460" y="340" text-anchor="middle">wejście Line 1 (A/C)</text>
+  <path class="ln" d="M325,284 L383,284"/>
+  <path class="ln" d="M385,336 L95,336 L95,307"/>
+  <rect class="room" x="590" y="230" width="300" height="140" rx="8"/>
+  <text class="t" x="740" y="250" text-anchor="middle">Komora bezechowa</text>
+  <rect class="box" x="640" y="263" width="200" height="38" rx="5"/>
+  <text class="s" x="740" y="287" text-anchor="middle">głośnik SLXL20 A1</text>
+  <rect class="box" x="640" y="323" width="200" height="38" rx="5"/>
+  <text class="s" x="740" y="347" text-anchor="middle">mikrofon pomiarowy</text>
+  <path class="ln" d="M535,284 L638,284"/>
+  <path class="ac" d="M740,301 L740,321"/>
+  <text class="l" x="752" y="316">1 m</text>
+  <path class="ln" d="M640,336 L537,336"/>
+  <rect class="box" x="640" y="386" width="200" height="38" rx="5"/>
+  <text class="s" x="740" y="410" text-anchor="middle">miernik NTi Audio XL2</text>
+  <path class="ln" d="M740,361 L740,384"/>
+  <text class="l" x="620" y="402" text-anchor="end">mikrofon podłączany do miernika</text>
+  <text class="l" x="620" y="418" text-anchor="end">albo do interfejsu, bez zmiany miejsca</text>
+</svg>

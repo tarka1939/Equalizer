@@ -28,9 +28,9 @@
 
   <rect class="box" x="375" y="40" width="160" height="110" rx="8"/>
   <text class="t" x="455" y="66" text-anchor="middle">3. Generowanie</text>
-  <text class="s" x="455" y="88" text-anchor="middle">solver filtrów</text>
-  <text class="s" x="455" y="105" text-anchor="middle">(graficzny / param. /</text>
-  <text class="s" x="455" y="122" text-anchor="middle">FIR / odwrotność),</text>
+  <text class="s" x="455" y="88" text-anchor="middle">solver: graficzny,</text>
+  <text class="s" x="455" y="105" text-anchor="middle">parametryczny,</text>
+  <text class="s" x="455" y="122" text-anchor="middle">hybrydowy, FIR, odwrotny;</text>
   <text class="s" x="455" y="139" text-anchor="middle">preamp, przewidywanie</text>
 
   <rect class="box" x="555" y="40" width="160" height="110" rx="8"/>

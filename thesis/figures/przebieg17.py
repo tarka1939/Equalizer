@@ -5,7 +5,7 @@
 KATALOG_XL2 zawiera raporty miernika (*_SLM_NNN_RTA_3rd_Report.txt),
 KATALOG_SERII to seria programu (20261214-112240). Nagrania nie są w
 repozytorium, więc wynik trafia do przebieg17.json, z którego make_figures.py
-rysuje rys. 7.3; liczby w rozdziale 7 i w docs/*/TEST_RESULTS.md są stąd.
+rysuje rys. 7.5; liczby w rozdziale 7 i w docs/*/TEST_RESULTS.md są stąd.
 
 Oba przyrządy miały ten sam mikrofon pomiarowy i te same pobudzenia: "white" to
 sekwencja MLS, "pink" szum różowy programu; check_excitation() potwierdza to
@@ -34,7 +34,7 @@ BANDS = 1000 * 10 ** (np.arange(-22, 14) / 10)  # 6,3 Hz-20 kHz, podstawa 10
 USED = slice(13, 33)                            # 125 Hz-10 kHz, 20 pasm
 
 # Rekordy miernika według sygnału i stanu korekcji. Stan odczytany z samego
-# widma: druga najlepsza hipoteza pasuje co najmniej 3 dB RMS gorzej.
+# widma: druga najlepsza hipoteza pasuje o ponad 2,5 dB RMS gorzej.
 RECORDS = {
     ("white", "off"): [1, 6, 7, 8, 19],
     ("white", "on"): [0, 2, 3, 4, 5, 9, 18],

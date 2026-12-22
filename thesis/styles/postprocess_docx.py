@@ -5,7 +5,11 @@
    Do oddania i tak drukuje się stronę z Moja PG; ta jest jej kopią roboczą.
 2. Osobna sekcja dla stron 1-2 bez stopki; dalej numer strony na dole,
    numeracja ciągła, więc STRESZCZENIE wypada na stronie 3.
-3. Tabele: siatka i czcionka 9 pt; obrazy wyśrodkowane.
+3. Tabele: siatka i czcionka 9 pt, wiersz nagłówka pogrubiony i powtarzany na
+   każdej stronie, wiersze niedzielone między strony, odstęp za tabelą;
+   obrazy wyśrodkowane.
+4. Bloki kodu do lewej, bez odstępów między wierszami (wyjustowane, bo Pandoc
+   wyprowadza ich styl z Normal, rozstrzeliwały litery krótkich wierszy).
 
 Użycie: python postprocess_docx.py praca.docx katalog_title
 """
@@ -22,6 +26,7 @@ from docx.enum.text import WD_ALIGN_PARAGRAPH, WD_BREAK
 from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
 from docx.shared import Cm, Pt
+from docx.text.paragraph import Paragraph
 
 
 def add_page_field(paragraph):
@@ -131,7 +136,11 @@ def main(path: str, title_dir: str) -> None:
         for old in tblPr.findall(qn("w:tblBorders")):
             tblPr.remove(old)
         tblPr.append(borders)
-        for row in t.rows:
+        for i, row in enumerate(t.rows):
+            trPr = row._tr.get_or_add_trPr()
+            for tag in ("w:cantSplit",) + (("w:tblHeader",) if i == 0 else ()):
+                if trPr.find(qn(tag)) is None:
+                    trPr.append(OxmlElement(tag))
             for cell in row.cells:
                 for para in cell.paragraphs:
                     para.paragraph_format.line_spacing = 1.0
@@ -139,6 +148,22 @@ def main(path: str, title_dir: str) -> None:
                     para.paragraph_format.alignment = WD_ALIGN_PARAGRAPH.LEFT
                     for r in para.runs:
                         r.font.size = Pt(9)
+                        if i == 0:
+                            r.font.bold = True
+        after = t._tbl.getnext()
+        if after is not None and after.tag == qn("w:p"):
+            nxt = Paragraph(after, t._parent)
+            if not nxt.style.name.startswith("Heading"):
+                nxt.paragraph_format.space_before = Pt(10)
+    # bloki kodu
+    for para in doc.paragraphs:
+        if para.style.name == "Source Code":
+            para.alignment = WD_ALIGN_PARAGRAPH.LEFT
+            para.paragraph_format.line_spacing = 1.0
+            para.paragraph_format.space_before = Pt(4)
+            para.paragraph_format.space_after = Pt(8)
+            for r in para.runs:
+                r.font.size = Pt(8.5)
     # obrazy wyśrodkowane
     for para in doc.paragraphs:
         if para._p.findall(".//" + qn("w:drawing")) and para.style.name != "Normal":

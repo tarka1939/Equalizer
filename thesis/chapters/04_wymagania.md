@@ -3,38 +3,48 @@
 ## Wymagania funkcjonalne
 
 Wymagania wyprowadzono z celu pracy (rozdział 1) i z wytycznych projektowych
-W1-W10 (podrozdział 2.8); przy każdym wymaganiu podano wytyczne, z których
-wynika. Wymagania funkcjonalne:
+W1-W10 (podrozdział 2.8). Tam, gdzie wymaganie wynika z teorii, wytyczne podano w
+nawiasie; pozostałe wynikają z celu pracy i sposobu użycia programu. Spełnienie
+każdego wymagania sprawdzono w podrozdziale 7.7. Wymagania funkcjonalne:
 
-- **WF1 - pomiar.** System odtwarza sygnał testowy wybraną metodą (sweep
-  wykładniczy, MLS, szum), nagrywa go mikrofonem z wybranego wejścia i wyznacza
-  odpowiedź impulsową oraz widmo tła. Przesunięcie zegarów przetwornika i mikrofonu
-  jest usuwane przed analizą, a podejście zepsute (przesterowane, zagłuszone
-  głośnym zdarzeniem w tle lub ze zgubionym buforem) jest odtwarzane ponownie.
-  Kilka pomiarów można porównać, by ocenić ich powtarzalność (W8, W9).
+- **WF1 - pomiar.** System odtwarza sygnał testowy wybraną metodą, nagrywa go
+  mikrofonem z wybranego wejścia i wyznacza odpowiedź impulsową oraz widmo tła.
+  Domyślną metodą jest MLS, która przy danym poziomie szczytowym dostarcza
+  najwięcej energii, co jest ważne przy cichym pomiarze (podrozdział 2.6.2).
+  Metodą odniesienia jest sweep wykładniczy: oddziela zniekształcenia nieliniowe
+  od odpowiedzi liniowej i jest najmniej wrażliwy na przesunięcie zegarów
+  (podrozdział 2.6.1). Trzecią możliwością jest pomiar szumem. Przesunięcie zegarów
+  przetwornika i mikrofonu jest usuwane przed analizą tam, gdzie wpływa na wynik.
+  Pojedyncze odtworzenie i nagranie sygnału, nazywane dalej podejściem, jest
+  powtarzane, jeśli zostało zakłócone (przesterowanie, głośne zdarzenie w tle,
+  utrata fragmentu nagrania). Kilka pomiarów można porównać, by ocenić ich
+  powtarzalność (W8, W9).
 - **WF2 - generowanie korekcji.** Z odpowiedzi impulsowej system wyznacza
-  zestaw filtrów: graficzny (stałe pasma ISO), parametryczny (dowolna
-  częstotliwość, dobroć i wzmocnienie, z półkami), FIR albo hybrydowy (kilka
-  szerokich filtrów i FIR), do krzywej płaskiej, nachylonej albo wczytanej z
-  pliku. Korekcja nie obejmuje pasma poza zakresem głośnika ani zakresu o
+  zestaw filtrów w jednym z pięciu trybów:
+  graficznym (dziesięć filtrów o stałych częstotliwościach środkowych co oktawę,
+  od 31 Hz do 16 kHz, według szeregu ISO), parametrycznym (dowolna częstotliwość,
+  dobroć i wzmocnienie, z półkami), hybrydowym (kilka szerokich filtrów i FIR),
+  FIR albo odwrotnym (FIR odwracający charakterystykę wygładzoną słabiej niż w
+  trybie FIR). Celem jest charakterystyka płaska, nachylona albo wczytana z pliku. Korekcja nie obejmuje pasma poza zakresem głośnika ani zakresu o
   niskim stosunku sygnału do szumu; użytkownik może ją dodatkowo ograniczyć
-  do wybranego zakresu częstotliwości (w GUI domyślnie 20-300 Hz, poniżej
-  obszaru przejściowego pomieszczenia). Filtry IIR mają swobodnie dobieraną
-  częstotliwość i dobroć, a filtr FIR - rozdzielczość wystarczającą do
-  odwzorowania modów pomieszczenia (W1-W5, W9, W10).
+  do wybranego zakresu częstotliwości (w interfejsie graficznym domyślnie 20-300 Hz, co obejmuje zakres modalny i sięga
+  środka typowego obszaru przejściowego). Filtr FIR ma rozdzielczość
+  nie gorszą niż ok. 3 Hz przy częstotliwości próbkowania do 48 kHz, czyli 16 384
+  współczynniki; silnik przyjmuje też filtry o innej długości, do 65 536
+  współczynników, więc użytkownik może zastosować filtr zaprojektowany
+  innym programem (W1-W6, W9, W10).
 - **WF3 - korekcja osobna dla kanałów.** Każdy głośnik może mieć własną
-  krzywą; wspólny preamp chroni przed przesterowaniem bez przesuwania obrazu
-  stereo.
-- **WF4 - zastosowanie w czasie rzeczywistym.** Korekcja obejmuje cały dźwięk
-  systemu: w Windows przez własne APO, przez demona pracującego jako most
-  WASAPI albo przez Equalizer APO; w Linuksie przez demona w grafie PipeWire.
-  Zmiana krzywej nie wymaga restartu usługi audio i nie powoduje przerw w
-  dźwięku.
+  krzywą; wzmocnienie wstępne (preamp) jest wspólne, więc chroni przed
+  przesterowaniem bez zmiany proporcji poziomów między kanałami.
+- **WF4 - zastosowanie w czasie rzeczywistym.** Korekcja obejmuje dźwięk
+  wszystkich programów, a nie tylko jednego odtwarzacza, w systemach Windows i
+  Linux. Zmiana krzywej nie wymaga ponownego uruchomienia systemu dźwięku i nie
+  powoduje przerw w odtwarzaniu.
 - **WF5 - weryfikacja.** Przed zastosowaniem system przewiduje
   charakterystykę po korekcji; po zastosowaniu mierzy ją ponownie i porównuje
   z przewidywaniem (W7).
 - **WF6 - edycja ręczna.** Użytkownik może dodać własne filtry, korektor
-  graficzny i dowolne punkty krzywej oraz zaimportować konfigurację Equalizer
+  graficzny (10, 15 albo 31 pasm) i dowolne punkty krzywej oraz zaimportować konfigurację Equalizer
   APO lub eksport z REW.
 - **WF7 - sterowanie programowe.** Działający silnik przyjmuje nową krzywą i
   zwraca swój stan przez udokumentowany protokół, z którego korzystają GUI i
@@ -42,40 +52,52 @@ wynika. Wymagania funkcjonalne:
 
 ## Wymagania niefunkcjonalne
 
-- **WN1 - bezpieczeństwo czasu rzeczywistego.** Kod wykonywany w wywołaniu
-  zwrotnym audio nie może alokować pamięci, blokować się na muteksach ani
-  wykonywać wywołań systemowych o nieograniczonym czasie, ponieważ każde
-  przekroczenie czasu bufora oznacza słyszalną przerwę.
+- **WN1 - bezpieczeństwo czasu rzeczywistego.** System dźwięku co kilka
+  milisekund wywołuje funkcję programu, która musi przetworzyć kolejną porcję
+  próbek (bufor), zanim skończy się odtwarzanie poprzedniej; przekroczenie tego
+  czasu oznacza słyszalną przerwę. Kod tej funkcji, nazywanej wywołaniem
+  zwrotnym (*callback*), nie może więc przydzielać pamięci, czekać na blokady
+  zajęte przez inne wątki ani wykonywać wywołań systemowych, których czas nie
+  jest ograniczony.
 - **WN2 - dokładność.** Silnik ma stosować krzywą zgodnie z modelem z
-  dokładnością co najmniej 0,25 dB w zakresie 20 Hz-20 kHz (próg testów L2,
-  L4 i L7), a w stanie obejścia (*bypass*) być przezroczysty.
+  dokładnością co najmniej 0,25 dB w zakresie 20 Hz-20 kHz, a w stanie obejścia
+  (*bypass*) przepuszczać sygnał bez zmian. Próg przyjęto tak, by błąd silnika był o rząd
+  wielkości mniejszy od korygowanych nierównomierności, sięgających kilku
+  decybeli.
 - **WN3 - opóźnienie.** Etap IIR nie dodaje opóźnienia; etap FIR - co najwyżej
   jeden blok (255 próbek, 5,3 ms przy 48 kHz), niezależnie od długości
-  filtru (W6). Most WASAPI utrzymuje konfigurowalny bufor między dwoma
-  zegarami (domyślnie 40 ms). Przy odtwarzaniu muzyki opóźnienie samo w
-  sobie nie jest istotne, lecz dźwięk odtwarzany przez system towarzyszy
-  też obrazowi (filmy, gry); wymaganie ogranicza więc opóźnienie dodawane
-  przez korekcję do pojedynczych milisekund, a w przypadku mostu - do
-  wartości, którą użytkownik może dobrać.
+  filtru (W6). Przy samym odtwarzaniu muzyki opóźnienie nie jest istotne, ale
+  korekcja obejmuje cały dźwięk systemu, także towarzyszący obrazowi w filmach i
+  grach, dlatego samo filtrowanie może wnieść najwyżej kilka milisekund. Jeżeli
+  dźwięk trzeba przenieść między dwoma urządzeniami o niezależnych zegarach,
+  potrzebny jest dodatkowy bufor wyrównujący; jego długość (domyślnie 40 ms)
+  użytkownik może zmienić, wybierając między opóźnieniem a odpornością na
+  przerwy.
 - **WN4 - bezpieczeństwo słuchu i sprzętu.** Nic nie jest odtwarzane bez
-  kliknięcia i potwierdzenia, które podaje urządzenie, metodę i poziom. Testy
-  akustyczne zaczynają się od -30 dBFS, poziom jest ograniczony do -6 dBFS i
-  oznaczany jako głośny powyżej -20 dBFS. Automatyczny preamp gwarantuje, że
-  suma filtrów nie przesteruje sygnału.
+  kliknięcia i potwierdzenia, które podaje urządzenie, metodę i poziom. Program
+  nie zna wzmocnienia wzmacniacza, więc testy akustyczne zaczynają się od niskiego
+  poziomu -30 dBFS, który użytkownik podnosi stopniowo. Powyżej -20 dBFS
+  potwierdzenie ostrzega, że będzie głośno, a poziomu wyższego niż -3 dBFS nie da
+  się ustawić. Preamp jest dobierany automatycznie tak, by wzmocnienie sumy
+  filtrów nie przekraczało 0 dB przy żadnej częstotliwości; przekroczenia
+  szczytowe, które mimo to powstaną (zmiana faz może podnieść szczyt sygnału),
+  są obcinane do pełnej skali.
 - **WN5 - nieinwazyjność.** Program nie może trwale zmieniać konfiguracji
   użytkownika: zmiany w `config.txt` Equalizer APO odbywają się w ramach sesji
   testowej z kopią zapasową i przywróceniem, a zmiany rejestru przy instalacji
   APO są zapisywane i cofane.
 - **WN6 - przenośność.** Rdzeń DSP i protokół sterujący nie zależą od
-  platformy; zależne od systemu są wyłącznie backendy audio i instalacja APO.
+  platformy; zależne od systemu są wyłącznie moduły współpracujące z
+  systemem dźwięku (dalej: backendy audio) i instalacja korektora w systemie.
 - **WN7 - testowalność.** Każdy moduł ma testy automatyczne niewymagające
   sprzętu audio; to, czego nie da się sprawdzić bez sprzętu, jest objęte
-  udokumentowanymi testami na żywo z kryteriami liczbowymi.
+  udokumentowanymi testami na działającym systemie, z kryteriami liczbowymi.
+  Testów odsłuchowych nie przewidziano: ocena opiera się wyłącznie na pomiarach.
 - **WN8 - odporność na awarie.** Utrata urządzenia audio nie może trwale
-  wyłączyć korekcji: demon w Windows (most WASAPI) po odłączeniu urządzenia
-  czeka na jego powrót i
-  wznawia przetwarzanie bez ponownego uruchamiania, a niepoprawny plik
-  presetu przy starcie powoduje start z płaską krzywą, nie odmowę startu.
+  wyłączyć korekcji: po odłączeniu urządzenia program czeka na jego powrót i
+  wznawia przetwarzanie bez ponownego uruchamiania. Niepoprawny plik z zapisaną
+  krzywą (dalej: preset) powoduje start z płaską krzywą, a nie odmowę startu,
+  ponieważ brak silnika oznaczałby ciszę.
 
 ## Założenia i ograniczenia
 
@@ -86,37 +108,33 @@ wynika. Wymagania funkcjonalne:
 - Pomiar odbywa się w jednym punkcie. Uśrednianie przestrzenne jest możliwe
   przez wykonanie kilku pomiarów, ale nie jest automatyzowane.
 - Korekcja jest minimalnofazowa; faza nadmiarowa nie jest korygowana.
-  Odpowiedź toru można zapisać jako iloczyn części minimalnofazowej i
-  wszechprzepustowej, $H = M \cdot A$ [@neely1979]. Część minimalnofazowa jest
-  wyznaczona przez sam moduł i to ją odwraca korekcja amplitudowa. Część
-  wszechprzepustowa, czyli faza nadmiarowa, ma płaski moduł i bierze się z
-  opóźnień: z drogi dźwięku od głośnika do mikrofonu (czyste opóźnienie,
-  nieszkodliwe), z silnych odbić, które sumują się z dźwiękiem bezpośrednim
-  (podrozdział 2.2.3), oraz z filtrów zwrotnicy głośnika. Odwrotność tej części
-  jest niestabilna albo nieprzyczynowa [@neely1979], więc dałoby się ją
-  przybliżyć tylko filtrem FIR z dodatkowym opóźnieniem, sprzecznym z
-  wymaganiem WN3. Byłaby też ważna tylko w punkcie pomiaru: to, czy odpowiedź
-  pomieszczenia jest minimalnofazowa, zależało w symulacji Neely'ego i Allena
-  od odbijalności ścian i od położenia źródła i odbiornika [@neely1979], a
-  projekt mierzy w jednym punkcie. Po odwróceniu samej części minimalnofazowej
-  odpowiedzi niebędącej minimalnofazową zostaje to, czego filtr nie usunął; w
-  ich eksperymencie było to słyszalne jako ton „jak dzwonek” w tle
-  [@neely1979]. Dlatego projekt koryguje tylko moduł, w ograniczonym paśmie i
-  po wygładzeniu (wytyczne W1-W3, podrozdział 2.8).
-- Instalacja własnego APO wymaga uprawnień administratora i, wobec braku
-  podpisu cyfrowego, wyłączenia ochrony procesu `audiodg` (rozdział 6).
+  Jej
+  korekcja wymagałaby dodatkowego opóźnienia, sprzecznego z wymaganiem WN3, i
+  byłaby ważna tylko w punkcie pomiaru (podrozdział 2.2.3). Dlatego projekt
+  koryguje sam moduł charakterystyki, w ograniczonym paśmie i po wygładzeniu
+  (W1-W3).
+- Korektor działający wewnątrz silnika dźwięku Windows (własne APO) wymaga do
+  instalacji uprawnień administratora. Biblioteka nie ma podpisu cyfrowego, więc
+  może być też konieczne wyłączenie ochrony procesu `audiodg.exe`, w którym działa
+  silnik dźwięku (podrozdział 6.2).
 
 ## Wybór technologii
 
+Wybrane technologie zestawiono w tabeli 4.1. Demonem nazywa się w niej i dalej
+program działający w tle, bez okna, który stosuje korekcję; silniki korekcji
+działają w Windows jako APO (podrozdział 3.1) albo jako demon korzystający z
+interfejsu dźwięku WASAPI, a w Linuksie - jako demon dołączony do serwera
+dźwięku PipeWire.
+
 | Moduł | Technologia | Uzasadnienie |
 |----|-----|----------|
-| Rdzeń DSP, APO, demon | C++17, CMake, MSVC / GCC | deterministyczny czas wykonania bez garbage collectore'a; interfejsy COM i PipeWire są w C/C++; jedna biblioteka dla wszystkich hostów |
+| Rdzeń DSP, APO, demon | C++17, CMake, MSVC / GCC | deterministyczny czas wykonania bez automatycznego odzyskiwania pamięci, które mogłoby wstrzymać wątek dźwięku; interfejsy COM i PipeWire są w C/C++; jedna biblioteka dla wszystkich silników |
 | FFT | KissFFT [@kissfft] (licencja BSD) | mała, dołączana w źródłach; nie alokuje pamięci w trakcie transformacji, jeśli rozmiar FFT rozkłada się na czynniki pierwsze 2, 3 i 5 (np. $512 = 2^9$, $480 = 2^5 \cdot 3 \cdot 5$), a projekt dobiera taki rozmiar funkcją `kiss_fftr_next_fast_size_real` |
-| Backend Linux | PipeWire [@pipewire] | współczesny serwer dźwięku Linuksa, węzeł filtra wstawiany w graf |
+| Backend Linux | PipeWire [@pipewire] | współczesny serwer dźwięku Linuksa, filtr dołączany do grafu połączeń między programami a urządzeniami |
 | Backend Windows | WASAPI [@ms_wasapi], APO [@ms_apo] | natywne interfejsy silnika audio Windows |
 | CurveGen | Python 3.11+, NumPy, SciPy [@virtanen2020], Matplotlib | szybkie prototypowanie algorytmów numerycznych, optymalizacja z ograniczeniami (`lsq_linear`, `least_squares`) |
 | GUI | C# / .NET 8, Avalonia 11 [@avalonia], ReactiveUI | wieloplatformowy interfejs w modelu MVVM: widok połączony z modelem widoku wiązaniami danych (*data binding*), więc logikę interfejsu można testować bez otwierania okien |
-| Testy | własne makra C++ i CTest, pytest, xUnit | testy bez zewnętrznego frameworka po stronie C++, uruchamiane jednym poleceniem |
+| Testy | własne makra C++ i CTest, pytest, xUnit | testy bez zewnętrznego frameworka po stronie C++; w Windows wszystkie zestawy uruchamia jedno polecenie |
 | Środowiska testowe | VirtualBox, jednorazowe maszyny Ubuntu i Windows | powtarzalny stan początkowy dla testów modyfikujących system |
 
 : Tabela 4.1. Zastosowane technologie
