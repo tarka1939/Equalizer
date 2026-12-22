@@ -23,7 +23,7 @@ New-Item -ItemType Directory -Force build | Out-Null
 if (-not (Test-Path styles\reference.docx)) { & $py styles\make_reference_docx.py $pandoc }
 $chapters = Get-ChildItem chapters -Filter *.md | Sort-Object Name | ForEach-Object { $_.FullName }
 $common = @('--from=markdown+raw_attribute+pipe_tables+tex_math_dollars', '--metadata-file=metadata.yaml',
-            '--lua-filter=styles/eqnum.lua', '--citeproc', '--resource-path=.;figures/out')
+            '--lua-filter=styles/eqnum.lua', '--lua-filter=styles/tablerules.lua', '--citeproc', '--resource-path=.;figures/out')
 
 if (-not $PdfOnly) {
     & $pandoc @common @chapters --number-sections --reference-doc=styles/reference.docx -o build/praca.docx

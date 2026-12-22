@@ -32,6 +32,17 @@
 % Tabele: interlinia pojedyncza i mniejsza czcionka, jak w szablonie (9 pt).
 \usepackage{etoolbox}
 \AtBeginEnvironment{longtable}{\small\linespread{1.0}\selectfont}
+% Cienka szara linia między wierszami (wstawia ją styles/tablerules.lua). \nobreak:
+% strona może się skończyć pod linią, ale nie nad nią, więc linia nie trafia pod
+% powtórzony nagłówek na następnej stronie.
+\usepackage{xcolor}
+\makeatletter
+% Linia jako wiersz przez wszystkie kolumny (jak \hline w longtable), by miała
+% szerokość tabeli, a nie strony (tabela 6.1 jest węższa).
+\newcommand{\pgrowrule}{\noalign{\nobreak\vskip 2.5pt}%
+  \multispan\LT@cols\unskip{\color{black!45}\leaders\hrule height 0.4pt\hfill}\cr
+  \noalign{\vskip 2.5pt}}
+\makeatother
 % Bez dzielenia wyrazów: całe słowo przechodzi do następnej linii (także przy
 % łącznikach); \sloppy powyżej pozwala na szersze odstępy w justowaniu.
 \AtBeginDocument{\hyphenpenalty=10000\exhyphenpenalty=10000}
