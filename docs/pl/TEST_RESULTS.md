@@ -1306,12 +1306,12 @@ tym przebiegu: charakterystyka wygładzona do 1/6 oktawy, co 1/6 oktawy od
   tej samej oceny parametryczne auto-EQ tego przebiegu daje 4,39 -> 1,28 ->
   0,84 dB, najgorsze pasmo 2,51 -> 1,23 dB.
 - Każda krzywa zmierzyła się tak, jak przewidywano: błąd modelu w pasmach
-  to 0,5-0,6 dB poza trybem fir (1,86 dB przy 125 Hz, w zostawionym
-  wycięciu), a gęste pary po/przewidywane zgadzają się w 0,15 dB.
+  to 0,5-0,6 dB poza trybem fir (1,86 dB przy 125 Hz, w dołku głębszym
+  niż dozwolone 12 dB podbicia), a gęste pary po/przewidywane zgadzają się w 0,15 dB.
 - Oceny nie zgadzają się, która krzywa jest najbardziej płaska. Tryb fir
   mieści się na wykresie w około +-1 dB wokół 0 od 280 Hz do 13 kHz i
-  wygrywa w ocenie gęstej, ale jego pasma 125 / 250 Hz wypadają w
-  wycięciach, które zostawia, a 16 kHz na spadku głośnika (-4,49 dB), więc
+  wygrywa w ocenie gęstej, ale jego pasma 125 / 250 Hz wypadają w dołkach
+  głębszych niż 12 dB podbicia, a 16 kHz na spadku głośnika (-4,49 dB), więc
   ocena pasmowa daje mu trzecie miejsce. Inverse jest płaski w około
   +-0,5 dB od 300 Hz do 12 kHz tylko poza wycięciami, które zostawia; to
   przy 1 kHz obniża poziom odniesienia, więc pasma 500 Hz i 2-8 kHz wypadają o

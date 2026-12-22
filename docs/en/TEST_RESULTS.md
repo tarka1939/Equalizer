@@ -1251,12 +1251,13 @@ passband the auto-EQ finds (16.1 kHz here), relative to its mean level
   run's parametric auto-EQ gets 4.39 -> 1.28 -> 0.84 dB, worst band 2.51
   -> 1.23 dB.
 - Every curve measured as predicted: the band model error is 0.5-0.6 dB
-  but for FIR mode (1.86 dB at 125 Hz, in the notch it leaves alone), and
+  but for FIR mode (1.86 dB at 125 Hz, in a dip deeper than
+  the 12 dB of boost allowed), and
   the dense after/predicted pairs agree within 0.15 dB.
 - The scores disagree on which curve is flattest. FIR mode is within about
   +-1 dB of 0 from 280 Hz to 13 kHz on the plot and best on the dense
-  score, but its 125 / 250 Hz bands fall in notches it leaves alone and
-  16 kHz on the speaker's roll-off (-4.49 dB), so the band score ranks it
+  score, but its 125 / 250 Hz bands fall in dips deeper than 12 dB of
+  boost and 16 kHz on the speaker's roll-off (-4.49 dB), so the band score ranks it
   third. Inverse is flat within about +-0.5 dB from 300 Hz to 12 kHz only
   outside the notches it leaves; the one at 1 kHz lowers the reference, so
   the 500 Hz and 2-8 kHz bands read 2.3-3.4 dB high and it scores 3.20 dB on the bands.
